@@ -173,6 +173,11 @@
 #             also run before the Store's temporary FRAM bus (every bus open, ADR-011).
 # v1.31 (Sue): DEV-249 — factory reset also wipes the Store key "thirdparty" (third-party
 #             board namings + OLED height the app saved), like roles and settings.
+# v1.33 (Sue): DEV-302 — Store writes allocate no record-sized block: the record is encoded
+#             piece by piece (_RecWriter) into ONE 4 KB buffer taken at the first Store use,
+#             the event ring is trimmed in place. The old path built each ~4 KB record 4-6
+#             times (dumps, encode, header concat, _fit) and failed with MemoryError after
+#             every module update of the daily OTA pass. Record format unchanged.
 # v1.32 (Sue): DEV-298 — USB stage-1 bootloader update (CH32V203, bootloader 2.0.0 /
 #             flash layout 4). usb_fw_pass() reads 0xB1 of every module it finds in its
 #             bootloader (kept as "bl" in the USB Store record, None = 1.x) and carries
@@ -202,7 +207,7 @@ import json
 import os
 import struct
 
-__version__ = "1.32"
+__version__ = "1.33"
 
 try:
     import storage            # CircuitPython only; absent on a host Python
@@ -689,9 +694,52 @@ def _crc32(data):
         crc = _crc_table[(crc ^ b) & 0xFF] ^ (crc >> 8)
     return crc ^ 0xFFFFFFFF
 
+STORE_REC_BYTES = 4096        # the one record buffer (DEV-302): >= nvm cap and FRAM slot
+
+class _RecFull(Exception):
+    pass
+
+class _RecWriter:
+    """Writes compact JSON for a Store record straight into a fixed buffer,
+    starting after the 16-byte header. Only small pieces are allocated (one
+    escaped string or number at a time), never the whole record (DEV-302).
+    Output is plain JSON: json.loads() reads it back like json.dumps() output."""
+    def __init__(self, buf, cap):
+        self.mv, self.cap, self.n = memoryview(buf), cap, 16
+
+    def _w(self, b):
+        e = self.n + len(b)
+        if e > self.cap:
+            raise _RecFull()
+        self.mv[self.n:e] = b
+        self.n = e
+
+    def put(self, v):
+        if isinstance(v, dict):
+            self._w(b"{")
+            first = True
+            for k in v:
+                if not first:
+                    self._w(b",")
+                first = False
+                self._w(json.dumps(str(k)).encode())
+                self._w(b":")
+                self.put(v[k])
+            self._w(b"}")
+        elif isinstance(v, (list, tuple)):
+            self._w(b"[")
+            for i, x in enumerate(v):
+                if i:
+                    self._w(b",")
+                self.put(x)
+            self._w(b"]")
+        else:
+            self._w(json.dumps(v).encode())
+
 class Store:
     def __init__(self):
         self._data, self._seq = None, 0
+        self._buf = None            # record buffer, allocated on first load (DEV-302)
         self._backend = None        # "fram" | "nvm"
         self._bus = None            # a Conductor's busio.I2C when one exists
         self._fram_slot = 0         # slot the current record lives in
@@ -782,10 +830,37 @@ class Store:
         except Exception:
             return None
 
+    # ── record building without big allocations (DEV-302) ────────────────────
+    # The old path built every record as json.dumps() str -> .encode() bytes ->
+    # header + body bytes, and _fit() encoded it once more per write: four to
+    # six separate ~4 KB blocks per event. After the daily OTA pass the heap has
+    # no 4 KB hole left, so every [FW] event failed with MemoryError. Now the
+    # record is written piece by piece into ONE buffer allocated when the Store
+    # is first used (early in boot, heap still clean); the largest allocation
+    # per write is a single JSON-escaped string (an event line, ~120 B).
+    def _build(self, cap):
+        """Encode seq + data into self._buf. Returns the record length.
+        Raises _RecFull when the record does not fit cap bytes."""
+        buf = self._buf
+        if buf is None:
+            buf = self._buf = bytearray(STORE_REC_BYTES)
+        w = _RecWriter(buf, min(cap, len(buf)))
+        w.put(self._data)
+        n = w.n - 16
+        buf[0:4]   = STORE_MAGIC
+        buf[4:8]   = self._seq.to_bytes(4, "little")
+        buf[8:12]  = n.to_bytes(4, "little")
+        buf[12:16] = _crc32(memoryview(buf)[16:16 + n]).to_bytes(4, "little")
+        return 16 + n
+
     # ── load / flush ─────────────────────────────────────────────────────────
     def _load(self):
         if self._data is not None:
             return
+        if self._buf is None:
+            # First Store use is early in boot: the one 4 KB block every later
+            # write reuses is taken while the heap is still unfragmented (DEV-302).
+            self._buf = bytearray(STORE_REC_BYTES)
         self._data, self._seq = {}, 0
         # FRAM only when the maker opts in (settings.toml NOKNOK_FRAM = 1, DEV-101).
         # Default is nvm: an unrelated EEPROM/FRAM a maker wires to 0x50 must
@@ -820,36 +895,48 @@ class Store:
         except Exception:
             pass
 
+    def _cap(self):
+        if self._backend == "fram":
+            return FRAM_SLOT_BYTES
+        try:
+            import microcontroller
+            return min(len(microcontroller.nvm), 4096) - STORE_NVM_OFFSET
+        except ImportError:
+            return 4096 - STORE_NVM_OFFSET          # host tests
+
+    def _fit_build(self):
+        """Build the record, trimming the event ring until it fits the backend.
+        Returns the record length (bytes in self._buf)."""
+        cap = self._cap()
+        while True:
+            try:
+                return self._build(cap)
+            except _RecFull:
+                ev = self._data.get("events")
+                if not ev:
+                    raise ValueError("store record too large")
+                del ev[0:max(1, len(ev) // 8)]      # few rebuilds even for a full ring
+
     def _flush(self):
         self._seq += 1
-        blob = self._encode(self._seq, self._data)
+        n = self._fit_build()
+        rec = memoryview(self._buf)[:n]
         if self._backend == "fram":
             slot = 1 - self._fram_slot
-            if len(blob) > FRAM_SLOT_BYTES:
-                raise ValueError("store record too large for FRAM slot")
             def w(i2c):
-                self._fram_write(i2c, slot * FRAM_SLOT_BYTES, blob)
-                back = self._fram_read(i2c, slot * FRAM_SLOT_BYTES, len(blob))
-                if bytes(back) != blob:
+                self._fram_write(i2c, slot * FRAM_SLOT_BYTES, rec)
+                back = self._fram_read(i2c, slot * FRAM_SLOT_BYTES, n)
+                if bytes(back) != bytes(rec):
                     raise OSError("FRAM verify failed")
             self._with_bus(w)
             self._fram_slot = slot
         else:
             import microcontroller
-            cap = len(microcontroller.nvm) - STORE_NVM_OFFSET
-            if len(blob) > cap:
-                raise ValueError("store record too large for nvm")
-            microcontroller.nvm[STORE_NVM_OFFSET:STORE_NVM_OFFSET + len(blob)] = blob
+            microcontroller.nvm[STORE_NVM_OFFSET:STORE_NVM_OFFSET + n] = rec
 
     def _fit(self):
-        """Trim the event ring until the record fits the backend."""
-        cap = FRAM_SLOT_BYTES if self._backend == "fram" else 4096 - STORE_NVM_OFFSET
-        while len(self._encode(self._seq, self._data)) > cap:
-            ev = self._data.get("events")
-            if ev:
-                del ev[0]
-            else:
-                raise ValueError("store record too large")
+        """Kept for callers/benches: trim the event ring until the record fits."""
+        self._fit_build()
 
     # ── public API ───────────────────────────────────────────────────────────
     @property
@@ -868,8 +955,7 @@ class Store:
             return True
         self._data[key] = value
         try:
-            self._fit()
-            self._flush()
+            self._flush()                   # trims the event ring itself
             return True
         except Exception as e:
             _print("[store] write failed: %r" % (e,))
@@ -877,9 +963,18 @@ class Store:
 
     def append(self, key, item, max_items=40):
         self._load()
-        lst = list(self._data.get(key) or [])
-        lst.append(item)
-        return self.set(key, lst[-max_items:])
+        lst = self._data.get(key)
+        if not isinstance(lst, list):
+            lst = self._data[key] = list(lst or [])
+        lst.append(item)                    # in place: no copy of the ring (DEV-302)
+        if len(lst) > max_items:
+            del lst[0:len(lst) - max_items]
+        try:
+            self._flush()
+            return True
+        except Exception as e:
+            _print("[store] write failed: %r" % (e,))
+            return False
 
     def delete(self, key):
         self._load()

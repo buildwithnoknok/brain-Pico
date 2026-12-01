@@ -1,5 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.54 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.55 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.55 (Sue): DEV-302 — the product starts by IMPORT from its folder (_start_product), not
+#   exec(open().read()): exec needed the whole 37 KB Smart Lamp Maxi source as one string and
+#   failed with MemoryError (26-35 KB) on fragmented boots, 3x = parked. Runs as module "product".
+#   Needs noknok.py 1.33 (Store writes without record-sized allocations).
 #
 # v0.54 (Sue): DEV-298 — the daily update pass installs a newer CH32V203 USB stage-1
 #   (bootloader 2.0.0, layout 4). _usb_stage1_plan() schedules bootloader visits (one
@@ -554,7 +559,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.54"
+CODE_VERSION = "0.55"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3139,6 +3144,31 @@ def _boot_hold_reset_check():
 
 # ── Main flow ──────────────────────────────────────────────────────────────────
 
+def _start_product(path):
+    """Run the product script by IMPORTING it, not exec(open().read()) (DEV-302).
+    exec() needs the whole source as ONE string first: the 37 KB Smart Lamp Maxi
+    asked for a 26-35 KB block and failed with MemoryError on boots whose heap was
+    fragmented (first boots after the module set changed), three times = parked.
+    An import compiles straight from the file in small chunks, so no block the
+    size of the source is ever needed. The script runs as module "product"
+    instead of "__main__" (no product checks __name__); every run is a fresh VM,
+    so sys.modules never holds a stale copy."""
+    import sys
+    folder, _, fname = path.rpartition("/")
+    folder = folder or "/"
+    name = fname[:-3] if fname.endswith(".py") else fname
+    sys.modules.pop(name, None)
+    sys.path.insert(0, folder)
+    gc.collect()
+    try:
+        __import__(name)
+    finally:
+        try:
+            sys.path.remove(folder)
+        except ValueError:
+            pass
+
+
 def run_product(connected):
     """Run product.py with three-strikes crash recovery (see the crash-recovery
     block above). Never returns on the happy path — a product loops forever."""
@@ -3149,7 +3179,7 @@ def run_product(connected):
     log(f"[boot] product.py present — running {product_script_path()}"
         + (f" (strike {strikes}/{CRASH_MAX})" if strikes else ""))
     try:
-        exec(open(product_script_path()).read(), {"__name__": "__main__"})
+        _start_product(product_script_path())
         # A product that returns is a product that stopped: treat like a crash
         # so a script that falls off the end gets the same three tries.
         raise RuntimeError("product.py returned")

@@ -115,6 +115,11 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
    with module state re-enumerated, the event history empty and **product settings back to
    their defaults**. Every key is deliberately self-healing for that reason; credentials
    also live in `/data/wifi.json`. Bench-measured write: ~79 ms.
+   **Memory (DEV-302, noknok.py 1.33):** the Store takes ONE 4 KB record buffer at its first
+   use (early in boot) and every write encodes into it piece by piece, so a write never needs
+   a new record-sized block. (Before, each write built the ~4 KB record 4-6 times and failed
+   with `MemoryError` once the heap was fragmented, e.g. after every module update of the
+   daily OTA pass.)
    **nvm byte map** (one 4 KB sector; a write that sets any bit erases and rewrites all of it):
    `nvm[0]` crash strikes, `nvm[1:5]` last OTA check (unix time), `nvm[5]` post-OTA marker,
    `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason (planned,
@@ -283,6 +288,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   coming back, no power cycle (module updates wait for the next due boot). Only the
   factory-reset gesture removes them. (It used to wipe them after three attempts and fall into
   AP mode — a router hiccup meant a full re-setup, and no product until then.)
+- **How the product runs (DEV-302, code.py 0.55):** `product.py` is *imported* from its folder
+  (`/data`), as module `product`, not `exec()`'d from one string: the import compiles from the
+  file in small chunks, so a big product (Smart Lamp Maxi, 37 KB) no longer needs a block the
+  size of its source. A product script must therefore not rely on `__name__ == "__main__"`.
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
   lives in `microcontroller.nvm` and clears on a real power-on. After three, a clean boot parks
   in a safe idle that still answers the knob-hold factory reset and, if online, fetches a fresh
