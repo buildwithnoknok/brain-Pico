@@ -173,6 +173,8 @@
 #             also run before the Store's temporary FRAM bus (every bus open, ADR-011).
 # v1.31 (Sue): DEV-249 — factory reset also wipes the Store key "thirdparty" (third-party
 #             board namings + OLED height the app saved), like roles and settings.
+# v1.34 (Sam): DEV-316 — _entry_bus() resolves the module's own bus by UID when an entry has no
+#             "i2c_bus" (it fell back to bus A: a bus-B module's 0xB0 went to the wrong bus).
 # v1.33 (Sue): DEV-302 — Store writes allocate no record-sized block: the record is encoded
 #             piece by piece (_RecWriter) into ONE 4 KB buffer taken at the first Store use,
 #             the event ring is trimmed in place. The old path built each ~4 KB record 4-6
@@ -207,7 +209,7 @@ import json
 import os
 import struct
 
-__version__ = "1.33"
+__version__ = "1.34"
 
 try:
     import storage            # CircuitPython only; absent on a host Python
@@ -1939,10 +1941,20 @@ class Conductor:
     # Both are lazily imported so a single-bus product never loads the other stack.
 
     def _entry_bus(self, entry):
-        """The busio.I2C an I2C firmware_report() entry lives on (DEV-74)."""
-        bus = self._bus(entry.get("i2c_bus") or "A")
+        """The busio.I2C an I2C firmware_report() entry lives on (DEV-74).
+
+        DEV-316: an entry without "i2c_bus" (the daily stage-1 pass built one
+        until code 0.56; bench scripts still do) resolves the module's own bus
+        by UID before falling back to A. Defaulting to A sent a bus-B module's
+        0xB0 to the wrong bus: "bootloader did not appear at 0x7E"."""
+        name = entry.get("i2c_bus")
+        if not name and entry.get("uid"):
+            m = self.by_uid(entry.get("uid"))
+            name = getattr(m, "i2c_bus", None) if m is not None else None
+        name = name or "A"
+        bus = self._bus(name)
         if bus is None:
-            raise OSError("I2C bus %s is not up" % (entry.get("i2c_bus") or "A"))
+            raise OSError("I2C bus %s is not up" % name)
         return bus
 
     # ── USB firmware: around a hard reset (DEV-133) ───────────────────────────

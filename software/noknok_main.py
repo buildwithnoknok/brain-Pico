@@ -1,5 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.55 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.56 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.56 (Sam): DEV-316 - _stage1_pass() puts the module's "i2c_bus" into the entry it hands to
+#   bootloader_version() / stage1_update(). Without it _entry_bus() fell back to bus A, so every
+#   bus-B module got its 0xB0 on the wrong bus and failed "bootloader did not appear at 0x7E"
+#   (v1.5.0 gate, 2 Dec 2026: Buzzer, Knob, LED Button on bus B). Needs noknok.py 1.34.
 #
 # v0.55 (Sue): DEV-302 — the product starts by IMPORT from its folder (_start_product), not
 #   exec(open().read()): exec needed the whole 37 KB Smart Lamp Maxi source as one string and
@@ -559,7 +564,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.55"
+CODE_VERSION = "0.56"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -2336,7 +2341,8 @@ def _stage1_pass(c, s1_by_layout):
         m = c.by_uid(uid) if uid else None
         if m is None:
             continue
-        entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key}
+        entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key,
+                 "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
         if not hasattr(m, "bootloader"):
             log(f"[bl] {mf_key} {uid}: reading stage-1 version (once)")
             try:
@@ -2380,7 +2386,8 @@ def _stage1_pass(c, s1_by_layout):
             continue
 
         m = c.by_uid(uid)
-        entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key}
+        entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key,
+                 "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:

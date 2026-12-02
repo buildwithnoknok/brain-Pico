@@ -171,6 +171,30 @@ class ModuleFlasher:
         self._write(runtime_addr, [APP_CMD_ENTER])
         time.sleep(settle)   # warm reset + bootloader I2C bring-up (immediate, no enum backoff)
 
+    def enter_and_wait(self, runtime_addr):
+        """0xB0 to a running module, then wait for 0x7E - asking TWICE (DEV-316).
+
+        DEV-147: a healthy module sometimes misses the first 0xB0 (2-3 of ~12
+        passes on the bench); Conductor.bootloader_version() already asked twice,
+        flash() and flash_stage1() asked once. A module already at 0x7E does not
+        hear the second 0xB0 at its runtime address: harmless. The error says
+        whether anything ACKed the 0xB0, so a wrong bus or address (nothing
+        ACKs) reads differently from a module that ACKed and did not come up."""
+        acked = self._write(runtime_addr, [APP_CMD_ENTER])
+        time.sleep(0.20)
+        try:
+            return self.wait_for_bootloader()
+        except FlashError:
+            pass
+        acked2 = self._write(runtime_addr, [APP_CMD_ENTER])
+        time.sleep(0.20)
+        try:
+            return self.wait_for_bootloader()
+        except FlashError:
+            raise FlashError("bootloader did not appear at 0x%02X (0xB0 to 0x%02X %s, asked twice)" %
+                             (BL_ADDR, runtime_addr,
+                              "ACKed" if (acked or acked2) else "NOT acknowledged - wrong bus or address?"))
+
     def wait_for_bootloader(self, timeout=2.0):
         """Block until 0x7E answers. Returns True, or raises FlashError on timeout."""
         deadline = time.monotonic() + timeout
@@ -298,8 +322,9 @@ class ModuleFlasher:
             raise FlashError("empty stage-1 image")
 
         if runtime_addr is not None:
-            self.enter_bootloader(runtime_addr)
-        self.wait_for_bootloader()
+            self.enter_and_wait(runtime_addr)       # DEV-316: 0xB0 asked twice
+        else:
+            self.wait_for_bootloader()
 
         before = self.get_version()
         if before is None:
@@ -338,8 +363,9 @@ class ModuleFlasher:
             raise FlashError("empty image")
 
         if runtime_addr is not None:
-            self.enter_bootloader(runtime_addr)
-        self.wait_for_bootloader()
+            self.enter_and_wait(runtime_addr)       # DEV-316: 0xB0 asked twice
+        else:
+            self.wait_for_bootloader()
 
         self.erase()
 
