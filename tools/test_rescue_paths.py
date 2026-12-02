@@ -42,7 +42,7 @@ class _Any:
 
 for name in ("busio", "board", "digitalio", "socketpool", "ssl", "adafruit_requests"):
     stub(name)
-stub("microcontroller", nvm=bytearray(4096))
+stub("microcontroller", nvm=bytearray(4096), cpu=types.SimpleNamespace(uid=bytes(range(8)), temperature=25.0))
 stub("supervisor", reload=lambda: None, runtime=_Any())
 stub("wifi", radio=_Any())
 acm = stub("adafruit_connection_manager",
