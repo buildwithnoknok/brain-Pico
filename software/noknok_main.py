@@ -2387,7 +2387,7 @@ def _stage1_pass(c, s1_by_layout):
 
         m = c.by_uid(uid)
         entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key,
-             "i2c_bus": getattr(m, "i2c_bus", "A")}          # DEV-316: bus B modules
+                 "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:

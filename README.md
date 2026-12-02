@@ -258,6 +258,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   monolithic bootloader is logged once and left for SWD. Each module's stage-1 version is
   read **once** (a bootloader round-trip) and remembered with the module state in the Store
   (`"bl"`), so later checks and the layout gate are a free comparison.
+  The `0xB0` goes out on the module's own I²C bus (A or B, `i2c_bus`) and is asked twice if 0x7E does not answer (DEV-316, code.py 0.56).
 - **USB bootloader updates (DEV-298, code.py 0.54).** A CH32V203 USB module on bootloader
   2.0.0 (flash layout 4: frozen stage-0 + self-updating stage-1; registry
   `bootloader.stage1.CH32V203`) gets a newer stage-1 in the same daily pass, through

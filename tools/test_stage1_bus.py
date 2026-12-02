@@ -260,5 +260,56 @@ check("unknown UID, no i2c_bus -> bus A (unchanged default)", bus is rig.i2c)
 bus = rig._entry_bus({"bus": "i2c", "address": 0x0C, "uid": "uidB", "i2c_bus": "A"})
 check("explicit i2c_bus wins", bus is rig.i2c)
 
+# -- 5. review additions (Sue): same address on both buses, other callers, error text --
+print("\nDEV-316 case 5: the SAME runtime address on bus A and bus B (UID decides the bus)")
+dA, dB = FakeV003(0x0A), FakeV003(0x0A)
+rig = run_pass([("uidA2", 0x0A, "A", dA), ("uidB2", 0x0A, "B", dB)])
+check("both modules at 0x0A updated, each on its own bus",
+      dA.s1[:4] == (1, 1, 3, 0) and dB.s1[:4] == (1, 1, 3, 0) and dA.mode == dB.mode == "app",
+      "A=%r/%s B=%r/%s" % (dA.s1, dA.mode, dB.s1, dB.mode))
+check("each module saw exactly one 0xB0", dA.b0_seen == 1 and dB.b0_seen == 1,
+      "A=%d B=%d" % (dA.b0_seen, dB.b0_seen))
+bus = rig._entry_bus({"bus": "i2c", "address": 0x0A, "uid": "uidB2"})
+check("bus-less entry, address shared with bus A: UID resolves bus B", bus is rig.i2c_b)
+
+print("\nDEV-316 case 6: stage1_update() / bootloader_version() called WITHOUT i2c_bus (bench scripts)")
+dX = FakeV003(0x0C); dX.app_valid = True      # a healthy module: BOOT goes back to its app
+rig = Rig([("uidX", 0x0C, "B", dX)])
+ent = {"bus": "i2c", "address": 0x0C, "uid": "uidX", "type": "buzzer"}
+try:
+    ver = rig.bootloader_version(dict(ent))
+    check("bootloader_version() reaches the bus-B module, app running again",
+          ver is not None and dX.mode == "app", "ver=%r mode=%s" % (ver, dX.mode))
+except Exception as e:
+    check("bootloader_version() reaches the bus-B module, app running again", False, repr(e))
+res = None
+try:
+    res = rig.stage1_update(dict(ent), b"\x11" * 3504, app_image=b"\x22" * 3048)
+except Exception as e:
+    res = repr(e)
+check("stage1_update() without i2c_bus: module on 1.3.0, app running",
+      dX.s1[:4] == (1, 1, 3, 0) and dX.mode == "app", "s1=%r mode=%s res=%r" % (dX.s1, dX.mode, res))
+
+print("\nDEV-316 case 7: error text and time budget of enter_and_wait()")
+import time as _t
+dZ = FakeV003(0x0C, miss_b0=9)
+rigz = Rig([("uidZ", 0x0C, "B", dZ)])
+fl = mf.ModuleFlasher(rigz.i2c)                    # wrong bus on purpose: nobody ACKs
+t0 = _t.monotonic()
+try:
+    fl.enter_and_wait(0x0C); msg = ""
+except mf.FlashError as e:
+    msg = str(e)
+dt = _t.monotonic() - t0
+check("wrong bus: 'NOT acknowledged' in the error", "NOT acknowledged" in msg, msg)
+check("wrong bus: gives up after about 2 x (0.2 + 2.0) s", dt < 5.0, "%.1f s" % dt)
+fl = mf.ModuleFlasher(rigz.i2c_b)                  # right bus, module ACKs but never enters
+try:
+    fl.enter_and_wait(0x0C); msg = ""
+except mf.FlashError as e:
+    msg = str(e)
+check("right bus, ACKed but never enters: 'ACKed' (not NOT) in the error",
+      "ACKed" in msg and "NOT" not in msg, msg)
+
 print("\n%s - %d failure(s)" % ("ALL PASS" if not fails else "FAILED", fails))
 sys.exit(1 if fails else 0)
