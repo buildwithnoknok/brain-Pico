@@ -6,6 +6,8 @@
 #   (_cache_open -> noknok_fetch.CachedImage) instead of fh.read() of the whole file, which
 #   needed one free block of the image size (MemoryError at ~16 KB on a fragmented heap).
 #   Needs noknok_usb 1.5 (crc32 takes the already-checked known_crc32).
+#   DEV-289 - the online OTA pass streams a cached .bin against its sidecar before it skips the
+#   download (_cache_damage); a damaged/truncated/missing .bin is fetched again (self-heal).
 #
 # v0.56 (Sam): DEV-316 - _stage1_pass() puts the module's "i2c_bus" into the entry it hands to
 #   bootloader_version() / stage1_update(). Without it _entry_bus() fell back to bus A, so every
@@ -2725,6 +2727,17 @@ def _cache_open(mtype):
     from noknok_fetch import open_cached
     return open_cached(_cache_paths(mtype)[0], meta), meta
 
+def _cache_damage(mtype, meta):
+    """None when the cached .bin matches its sidecar (size + crc32, streamed in
+    1 KB chunks, read-only), else the reason as a short string (DEV-289). Used by
+    the online OTA pass only, which imports noknok_fetch anyway."""
+    from noknok_fetch import open_cached
+    try:
+        open_cached(_cache_paths(mtype)[0], meta).close()
+        return None
+    except ValueError as e:
+        return str(e)
+
 def _cached_image(entry):
     """Rescue image for a parked module: the cache for entry['type'], layout-
     checked against the module's own bootloader layout. A wrong-layout image
@@ -2962,7 +2975,16 @@ def check_and_flash_modules(module_firmware):
         cached = _cache_meta(mtype)
         if cached and cached.get("version") == spec.get("version") \
                   and cached.get("crc32") == spec.get("crc32"):
-            continue
+            # DEV-289: the sidecar says "current", but is the FILE intact? A .bin
+            # damaged after its sidecar was written (bit-rot, a bad write) was
+            # refused at flash time on every boot and never fetched again, so the
+            # module stayed outdated until a new version was published. Stream it
+            # once against the sidecar (read-only); a bad one is simply fetched
+            # again below, and fetch_to_cache replaces it via tmp + rename.
+            bad = _cache_damage(mtype, cached)
+            if bad is None:
+                continue
+            log(f"[fw] cached {mtype} {cached.get('version')} is damaged ({bad}) — fetching it again")
         url = spec.get("url")
         if not url:
             continue
