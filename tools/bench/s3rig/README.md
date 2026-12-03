@@ -1,0 +1,49 @@
+<!--
+SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# ESP32-S3 brain test rig (DEV-326)
+
+Drive an ESP32-S3 brain from a Linux bench host **without anyone's hands**: console and logs, real power
+cuts, BLE setup with the setup code (PoP) read from a file, and Wi-Fi on an open test network. Site-specific
+facts (host, plug, port, MAC, network) live in the bench notes, not here.
+
+## Wiring
+
+| What | How |
+|---|---|
+| Console | 3.3 V USB-UART adapter on the host: adapter RX to S3 **GPIO43** (TX), adapter TX to **GPIO44** (RX), GND to GND. **Do NOT connect the adapter's VCC**: the adapter stays powered by the host, so it keeps logging through a power cut, and the cut is real. 115200 baud. The DevKitC has this adapter on board (its "UART" USB port). |
+| USB host | S3 USB (the Zero's USB-C, the DevKitC's "USB/OTG" port) to the upstream port of a **self-powered** hub; LEDs 16x on the hub. The CircuitPython build must be a host build with the REPL on UART0. |
+| Power | The S3 (5 V pin) and the hub's power supply hang on ONE switchable Shelly plug, so one cut powers down the whole rig at once. |
+| BLE | The host's Bluetooth adapter (bluez), within a few metres of the S3. |
+| Wi-Fi | Open test network (no password), with the S3's Wi-Fi MAC on its allow-list. |
+
+## Host setup (once)
+
+1. Python venv with `bleak`, `cryptography`, `pyserial` (`python3 -m venv --system-site-packages ~/s3rig/venv`,
+   then `pip install bleak cryptography pyserial`); `bluez` installed and the adapter powered (`bluetoothctl show`).
+2. Copy `tools/pico.py`, `tools/bench/rig/shelly.py` and this folder with the same relative paths.
+3. `~/.config/noknok/s3rig.json` (nothing secret in it):
+   `{"port": "/dev/serial/by-id/<adapter>", "plug": "Test1", "ble_prefix": "noknok-setup", "ssid": "<open test SSID>", "pop_file": "~/.config/noknok/s3-ble-pop", "board": "s3-devkitc", "mac": "<S3 wifi mac>"}`
+4. Setup code: `s3_pop.py init` creates a random 8-digit code in a mode-600 file (only its path is printed);
+   `s3_pop.py install` writes it to the brain as `NOKNOK_BLE_POP` (the same setting a label code uses, brain-Pico
+   PR #4) and restarts code.py. The value is never printed, logged, committed or typed.
+
+## Use (reserve the rig first)
+
+| Task | Command (`V=~/s3rig/venv/bin/python`) | Verdict |
+|---|---|---|
+| Preflight | `$V s3_check.py [--ble]` | `RESULT READY` |
+| Brain's Wi-Fi MAC | `$V s3_console.py mac` | `RESULT mac aa:bb:...` |
+| Log capture | `$V s3_console.py capture 120 --out ~/runs/s3/x.log` | time-stamped lines |
+| Wait for a log line | `$V s3_console.py wait "Connected" --timeout 120` | exit 0 = seen |
+| REPL (run / exec / put / reset) | `PICO_PORT=<port> python3 tools/pico.py ...` | as on a Pico |
+| Power cut | `$V s3_cut.py --off 5 --capture 90` | PASS = ROM `rst:0x1 (POWERON` + code.py banner |
+| BLE session only | `$V s3_ble_setup.py check` | PASS = encrypted hello with the file's code |
+| Wrong code refused | `$V s3_ble_setup.py wrongpop` | PASS = refused |
+| BLE setup | `$V s3_ble_setup.py provision` then `s3_console.py wait "Connected"` | provision accepted + join seen |
+
+Every script prints one `RESULT` line and exits 0 PASS / 1 FAIL / 2 rig problem (missing adapter, file, plug).
+The app's hotspot path on the S3 runs through the app-flow runner with a rig profile whose `serial` is the
+console port path (`pico.py` accepts a `/dev/...` path as `PICO_SERIAL`).

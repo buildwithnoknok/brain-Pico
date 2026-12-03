@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# s3_cut.py - DEV-326: a real power cut of the ESP32-S3 brain + the console log of its restart, in one call.
+#   s3_cut.py [--off 5] [--capture 90] [--expect REGEX] [--out FILE]
+# 1. opens the UART console first (the adapter is host-powered, so it keeps listening through the cut)
+# 2. cuts the brain's supply with the rig's Shelly plug (shelly.py cycle: the PLUG switches itself back on
+#    after --off seconds, so a crashed host cannot leave the brain dark)
+# 3. logs the restart and decides:
+#    PASS = the ESP32-S3 ROM printed "rst:0x1 (POWERON" (a real power-on, not a soft reset: the ROM line is
+#           the hardware's own reset cause) AND, if --expect is given, that regex appeared afterwards
+#           (default: CircuitPython's code.py banner).
+# Exit 0 PASS, 1 FAIL, 2 setup problem. Plug name from s3rig.json "plug" (Test1/Test2; shelly.py guards
+# the others). Reserve the rig first: ~/bench/rig reserve s3 ...
+import argparse, json, os, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "rig"))           # tools/bench/rig/shelly.py
+from s3rig_conf import conf  # noqa: E402
+import s3_console  # noqa: E402
+
+
+def main():
+    c = conf()
+    ap = argparse.ArgumentParser(description="DEV-326 S3 power cut + restart log")
+    ap.add_argument("--off", type=float, default=5, help="seconds without power")
+    ap.add_argument("--capture", type=float, default=90, help="seconds of console log after the cut")
+    ap.add_argument("--expect", default=r"code\.py output:", help="regex that must follow the power-on")
+    ap.add_argument("--plug", default=c.get("plug"))
+    ap.add_argument("--out", default=os.path.expanduser("~/runs/s3/cut_%s.log" % time.strftime("%Y%m%d_%H%M%S")))
+    a = ap.parse_args()
+    if not a.plug:
+        print("RESULT SETUP no plug: set \"plug\" in ~/.config/noknok/s3rig.json")
+        return 2
+    import serial
+    import shelly
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    ser = serial.Serial(s3_console.port(), s3_console.BAUD, timeout=0.5)
+    ser.reset_input_buffer()
+    before = shelly.status(a.plug)
+    if not before.get("output"):
+        print("RESULT SETUP plug %s is OFF before the test - not cutting" % a.plug)
+        return 2
+    t_cut = time.strftime("%H:%M:%S")
+    shelly.cycle(a.plug, a.off, wait=False)       # plug restores itself after a.off s
+    with open(a.out, "a") as f:
+        f.write("=== power cut %s, plug %s, %.0f s off ===\n" % (t_cut, a.plug, a.off))
+    hit_rom = s3_console.stream(a.off + 30, a.out, r"rst:0x1 \(POWERON", ser=ser)
+    hit_exp = s3_console.stream(a.capture, a.out, a.expect, ser=ser) if (hit_rom and a.expect) else None
+    ser.close()
+    after = shelly.status(a.plug)
+    ok = bool(hit_rom) and (bool(hit_exp) or not a.expect) and bool(after.get("output"))
+    res = {"verdict": "PASS" if ok else "FAIL", "cut_at": t_cut, "off_s": a.off, "plug": a.plug,
+           "rom_poweron": bool(hit_rom), "expect": a.expect, "expect_seen": bool(hit_exp),
+           "plug_on_after": bool(after.get("output")), "log": a.out}
+    print("RESULT " + json.dumps(res))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

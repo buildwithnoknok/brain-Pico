@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# s3_ble_setup.py - DEV-326: BLE setup of an ESP32-S3 brain from the bench host, the way the app does it.
+# No typed code, no debug hook: the setup code (PoP) is read from a host-local file that is never printed,
+# never committed. Protocol = brain-Pico PR #4 (noknok_ble_session.py): Nordic UART service, one JSON object
+# per line; plaintext session.start (X25519 + nonces), then every line is an encrypted frame
+# {"c","e","m"} (AES-256-CTR, HMAC-SHA256[:16]). The crypto is the Explorer's ble_secure_client.py
+# (exploration/esp32s3-brain/ble/), proven against the real brain on 24 Nov 2026.
+#
+#   s3_ble_setup.py check                 scan -> connect -> session.start with the PoP -> encrypted hello
+#   s3_ble_setup.py provision [--ssid S]  ... then provision {ssid, password ""} (open test network, default
+#                                         from s3rig.json, usually agent24-open). The join itself is checked on
+#                                         the console (s3_console.py wait "Connected").
+#   s3_ble_setup.py wrongpop              a session with a WRONG code must fail (encrypted hello refused)
+#   common: --prefix noknok-setup-xxxx (pick one brain), --scan 10, --json out.json
+# Exit 0 = PASS, 1 = FAIL, 2 = setup problem (no PoP file, no adapter, no brain advertising).
+# Needs: bleak + cryptography (venv on agent-hq: ~/s3rig/venv, see README.md).
+import argparse, asyncio, hashlib, hmac, json, os, stat, sys, time
+
+from s3rig_conf import conf
+
+NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"   # app -> brain (write)
+NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"   # brain -> app (notify)
+LABEL = b"noknok-ble-v1"
+
+
+def read_pop(path):
+    """The setup code, from a mode-600 file. Returned as bytes; NEVER print it."""
+    path = os.path.expanduser(path)
+    if not os.path.exists(path):
+        raise SystemExit2("no PoP file %s - create it with s3_pop.py init (README)" % path)
+    if os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise SystemExit2("PoP file %s is readable by others - chmod 600 it" % path)
+    pop = open(path, "rb").read().strip()
+    if not pop:
+        raise SystemExit2("PoP file %s is empty" % path)
+    return pop
+
+
+class SystemExit2(Exception):
+    pass
+
+
+def iv(direction, counter):
+    return bytes([direction]) + bytes(7) + counter.to_bytes(8, "big")
+
+
+class AppSession:
+    """App side of noknok_ble_session.Session (independent implementation, Python `cryptography`)."""
+
+    def __init__(self, pop):
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        self.pop = pop
+        self.priv = X25519PrivateKey.generate()
+        self.pub = self.priv.public_key().public_bytes_raw()
+        self.nonce = os.urandom(16)
+        self.tx = self.rx = 0
+
+    def finish(self, brain_pub_hex, brain_nonce_hex):
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+        bpub = bytes.fromhex(brain_pub_hex)
+        shared = self.priv.exchange(X25519PublicKey.from_public_bytes(bpub))
+        k = hashlib.sha256(LABEL + shared + self.pub + bpub + self.nonce +
+                           bytes.fromhex(brain_nonce_hex) + self.pop).digest()
+        self.k_enc = hashlib.sha256(k + b"enc").digest()
+        self.k_mac = hashlib.sha256(k + b"mac").digest()
+
+    def _ctr(self, direction, counter, data):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        return Cipher(algorithms.AES(self.k_enc), modes.CTR(iv(direction, counter))).encryptor().update(data)
+
+    def seal(self, obj):
+        self.tx += 1
+        ct = self._ctr(1, self.tx, json.dumps(obj).encode())
+        mac = hmac.new(self.k_mac, bytes([1]) + self.tx.to_bytes(8, "big") + ct, "sha256").digest()[:16]
+        return {"c": self.tx, "e": ct.hex(), "m": mac.hex()}
+
+    def open(self, frame):
+        c, ct = int(frame["c"]), bytes.fromhex(frame["e"])
+        mac = hmac.new(self.k_mac, bytes([2]) + c.to_bytes(8, "big") + ct, "sha256").digest()[:16]
+        if not hmac.compare_digest(mac, bytes.fromhex(frame["m"])):
+            raise ValueError("brain reply: bad mac (wrong setup code?)")
+        if c <= self.rx:
+            raise ValueError("brain reply: replay")
+        self.rx = c
+        return json.loads(self._ctr(2, c, ct))
+
+
+class Link:
+    def __init__(self, client):
+        self.c, self.buf, self.lines = client, b"", asyncio.Queue()
+
+    def _on_notify(self, _h, data):
+        self.buf += bytes(data)
+        while b"\n" in self.buf:
+            line, _, self.buf = self.buf.partition(b"\n")
+            self.lines.put_nowait(line)
+
+    async def start(self):
+        await self.c.start_notify(NUS_TX, self._on_notify)
+
+    async def raw(self, obj, timeout=40):
+        data = json.dumps(obj).encode() + b"\n"
+        size = max(20, min(self.c.mtu_size - 3, 180))
+        for i in range(0, len(data), size):
+            await self.c.write_gatt_char(NUS_RX, data[i:i + size], response=False)
+        return json.loads(await asyncio.wait_for(self.lines.get(), timeout))
+
+    async def secure(self, s, mid, op, args=None, timeout=40):
+        r = await self.raw(s.seal({"id": mid, "op": op, "args": args or {}}), timeout)
+        return s.open(r) if "e" in r else r     # a plaintext reply = the brain refused the frame
+
+
+async def find(prefix, scan_s):
+    from bleak import BleakScanner
+    found = await BleakScanner.discover(timeout=scan_s, return_adv=True)
+    hits = [(d, a) for d, a in found.values() if (a.local_name or d.name or "").startswith(prefix)]
+    if not hits:
+        return None, None
+    d, a = max(hits, key=lambda x: x[1].rssi)
+    return d, {"name": a.local_name or d.name, "address": d.address, "rssi": a.rssi, "count": len(hits)}
+
+
+async def run(mode, prefix, scan_s, pop, ssid, res):
+    from bleak import BleakClient
+    t0 = time.monotonic()
+    dev, info = await find(prefix, scan_s)
+    if dev is None:
+        res["error"] = "no brain advertising %s* (BLE setup mode on? adapter powered?)" % prefix
+        return 2
+    res["brain"] = info
+    async with BleakClient(dev, timeout=20) as c:
+        res["connect_s"] = round(time.monotonic() - t0, 2)
+        link = Link(c)
+        await link.start()
+        s = AppSession(pop if mode != "wrongpop" else pop + b"-wrong")
+        r = await link.raw({"id": 1, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+        if not r.get("ok"):
+            res["error"] = "session.start refused: %s" % json.dumps(r)
+            return 1
+        res["brain_pop"] = r.get("pop")
+        if r.get("pop") is not True:
+            res["error"] = "brain has NO setup code configured (pop=false): set NOKNOK_BLE_POP (s3_pop.py install)"
+            return 1
+        s.finish(r["pub"], r["nonce"])
+        try:
+            h = await link.secure(s, 2, "hello")
+            ok_hello = bool(h.get("ok"))
+        except ValueError as e:
+            h, ok_hello = {"error": str(e)}, False
+        except asyncio.TimeoutError:
+            h, ok_hello = {"error": "no reply"}, False
+        res["hello"] = {k: h.get(k) for k in ("ok", "carrier", "state", "device", "error") if k in h}
+        if mode == "wrongpop":
+            res["verdict_detail"] = "wrong code refused" if not ok_hello else "wrong code ACCEPTED"
+            return 0 if not ok_hello else 1
+        if not ok_hello:
+            res["error"] = "encrypted hello failed with the code from the file"
+            return 1
+        if mode == "check":
+            return 0
+        p = await link.secure(s, 3, "provision", {"ssid": ssid, "password": "", "join_id": "dev326-%d" % int(time.time())}, 60)
+        res["provision"] = {k: p.get(k) for k in ("ok", "accepted", "mode", "join_id", "reason", "error") if k in p}
+        return 0 if (p.get("accepted") or p.get("ok")) else 1
+
+
+def main():
+    c = conf()
+    ap = argparse.ArgumentParser(description="DEV-326 BLE setup client for the S3 rig (setup code from a file)")
+    ap.add_argument("mode", choices=["check", "provision", "wrongpop"])
+    ap.add_argument("--prefix", default=c.get("ble_prefix", "noknok-setup"))
+    ap.add_argument("--scan", type=float, default=10)
+    ap.add_argument("--ssid", default=c.get("ssid", "agent24-open"))
+    ap.add_argument("--pop-file", default=c.get("pop_file", "~/.config/noknok/s3-ble-pop"))
+    ap.add_argument("--json", help="write the result as JSON to this file")
+    a = ap.parse_args()
+    res = {"mode": a.mode, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "ssid": a.ssid if a.mode == "provision" else None}
+    try:
+        pop = read_pop(a.pop_file)
+        rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res))
+    except SystemExit2 as e:
+        res["error"], rc = str(e), 2
+    except Exception as e:  # noqa: BLE001 - one verdict line, never a traceback with secrets in locals
+        res["error"] = "%s: %s" % (type(e).__name__, e)
+        rc = 2 if "BluetoothNotAvailable" in type(e).__name__ else 1   # no adapter = rig problem, not a brain FAIL
+    res["verdict"] = {0: "PASS", 1: "FAIL", 2: "SETUP"}[rc]
+    line = json.dumps(res)
+    print("RESULT " + line)
+    if a.json:
+        with open(a.json, "w") as f:
+            f.write(line + "\n")
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

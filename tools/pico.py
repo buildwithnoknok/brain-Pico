@@ -34,6 +34,7 @@
 import os, sys, time, glob, signal, serial
 
 # PICO_SERIAL=<serial> picks one board when several Picos are plugged in (else the first found).
+# PICO_PORT=<path> (or PICO_SERIAL=/dev/...) uses that port as is: ESP32-S3 brain on a UART adapter.
 PORT_GLOB = '/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00' % os.environ.get('PICO_SERIAL', '')
 BAUD      = 115200
 
@@ -41,6 +42,14 @@ CTRL_A, CTRL_B, CTRL_C, CTRL_D = b'\x01', b'\x02', b'\x03', b'\x04'
 
 
 def find_port():
+    # DEV-326: a board on a USB-UART adapter (ESP32-S3 brain, UART0 console) has no Pico by-id name.
+    # PICO_PORT=/dev/serial/by-id/... (or PICO_SERIAL given as a full /dev/ path, so rig profiles of
+    # the app-flow runner work unchanged) names the port directly.
+    direct = os.environ.get('PICO_PORT') or (os.environ.get('PICO_SERIAL', '') if os.environ.get('PICO_SERIAL', '').startswith('/dev/') else '')
+    if direct:
+        if not os.path.exists(direct):
+            sys.exit('serial port %s not found - is the USB-UART adapter plugged in?' % direct)
+        return direct
     hits = glob.glob(PORT_GLOB)
     if not hits:
         sys.exit('no Pico serial port found (%s) — is it plugged into the Pi?' % PORT_GLOB)
