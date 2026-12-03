@@ -58,7 +58,19 @@ def find_port():
 
 class Pico:
     def __init__(self, port=None, timeout=1.0):
-        self.ser = serial.Serial(port or find_port(), BAUD, timeout=timeout)
+        port = port or find_port()
+        if 'ttyUSB' in os.path.realpath(port):
+            # DEV-326: a USB-UART bridge (CH340/CP210x) on an ESP32 DevKit drives EN and IO0 through
+            # DTR/RTS (auto-reset circuit). pyserial asserts both on open, which holds the board in
+            # reset: the port reads nothing at all. Open with both released. Native USB CDC ports
+            # (ttyACM, the Pico) keep the default: CircuitPython uses DTR there to see a console.
+            self.ser = serial.Serial(None, BAUD, timeout=timeout)
+            self.ser.port = port
+            self.ser.dtr = False
+            self.ser.rts = False
+            self.ser.open()
+        else:
+            self.ser = serial.Serial(port, BAUD, timeout=timeout)
 
     # ── low level ──────────────────────────────────────────────────────────
     def _read_until(self, marker, timeout=10.0, echo=False):
