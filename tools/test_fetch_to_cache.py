@@ -190,8 +190,10 @@ except ValueError as e:
     bad = e
 check("no sidecar: rejected", bad is not None, repr(bad))
 src_cp = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read()
-check("code.py get_image flashes I2C modules from the file",
-      "from noknok_fetch import open_cached" in src_cp and 'entry.get("bus") == "i2c"' in src_cp)
+# DEV-209: I2C and USB both go through _cache_open() -> open_cached (page by page)
+check("code.py get_image flashes I2C + USB modules from the file",
+      "from noknok_fetch import open_cached" in src_cp
+      and 'image, meta = _cache_open(entry["type"])' in src_cp)
 
 print("\n%s (%d failure%s)" % ("PASS" if not fails else "FAIL", fails, "" if fails == 1 else "s"))
 sys.exit(1 if fails else 0)

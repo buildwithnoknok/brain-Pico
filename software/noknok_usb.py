@@ -23,7 +23,8 @@
 import time
 import struct
 
-__version__ = "1.4"   # 1.4 = DEV-298: bootloader 0xB1 get_version(), flash_stage1(), boot_only()
+__version__ = "1.5"   # 1.5 = DEV-209: crc32() takes a file-backed image's known_crc32
+# 1.4 = DEV-298: bootloader 0xB1 get_version(), flash_stage1(), boot_only()
                       # 1.3 = DEV-178: console output through noknok._print (never blocks)
                       # 1.2 = DEV-133: discover() notes bootloader devices, request_bootloader()
                       # 1.1 = DEV-46: LEDs 16x + dispatch on the 0xF0 type byte
@@ -586,6 +587,11 @@ def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6):
 
 def crc32(data):
     """zlib CRC32 (poly 0xEDB88320). Matches the bootloader and binascii.crc32."""
+    # DEV-209: a noknok_fetch.CachedImage (file-backed, read page by page) supports
+    # slices only; its CRC32 was already streamed and checked against the sidecar.
+    known = getattr(data, "known_crc32", None)
+    if known is not None:
+        return known
     try:
         import binascii
         return binascii.crc32(data) & 0xFFFFFFFF

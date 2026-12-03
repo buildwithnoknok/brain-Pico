@@ -1,5 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.56 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.57 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.57 (Sue): DEV-209 - the parked-module rescue (_cached_image), USB app images
+#   (_cached_usb_image) and the OTA pass's USB get_image read the cached image page by page
+#   (_cache_open -> noknok_fetch.CachedImage) instead of fh.read() of the whole file, which
+#   needed one free block of the image size (MemoryError at ~16 KB on a fragmented heap).
+#   Needs noknok_usb 1.5 (crc32 takes the already-checked known_crc32).
 #
 # v0.56 (Sam): DEV-316 - _stage1_pass() puts the module's "i2c_bus" into the entry it hands to
 #   bootloader_version() / stage1_update(). Without it _entry_bus() fell back to bus A, so every
@@ -564,7 +570,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.56"
+CODE_VERSION = "0.57"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -949,7 +955,7 @@ def _cached_usb_image(entry):
     """Image for a USB module from the on-device cache (size/crc32-checked). USB
     images carry no flash layout (the V203 bootloader has one fixed layout).
     Hands the version back so usb_fw_pass() can check it one boot later."""
-    image, meta = _cache_read(entry["type"])
+    image, meta = _cache_open(entry["type"])       # page by page, not one block (DEV-209)
     entry["version"] = meta.get("version")
     log(f"[usb] using cached {entry['type']} {meta.get('version')} ({len(image)} B)")
     return image
@@ -2705,11 +2711,25 @@ def _cache_read(mtype):
     _verify_image(image, meta.get("size"), meta.get("crc32"))
     return image, meta
 
+def _cache_open(mtype):
+    """(image, meta) like _cache_read(), but the image is a file-backed
+    noknok_fetch.CachedImage: len(), slices and known_crc32, read from the file
+    page by page (DEV-209). _cache_read()'s fh.read() needs ONE free block of the
+    image size, which a fragmented heap often lacks (MemoryError at ~16 KB).
+    Same integrity rule: size and crc32 are streamed and checked against the
+    sidecar before anything is returned. Raises ValueError with the reason.
+    noknok_fetch is imported here, so only a boot that really flashes loads it."""
+    meta = _cache_meta(mtype)
+    if not meta:
+        raise ValueError("no cached image for %r" % mtype)
+    from noknok_fetch import open_cached
+    return open_cached(_cache_paths(mtype)[0], meta), meta
+
 def _cached_image(entry):
     """Rescue image for a parked module: the cache for entry['type'], layout-
     checked against the module's own bootloader layout. A wrong-layout image
     would just hang it again."""
-    image, meta = _cache_read(entry["type"])
+    image, meta = _cache_open(entry["type"])       # page by page, not one block (DEV-209)
     have, need = entry.get("bootloader_layout"), meta.get("layout")
     if need is None or have is None or have != need:
         raise ValueError("cached image layout %s != module layout %s" % (need, have))
@@ -3021,12 +3041,8 @@ def check_and_flash_modules(module_firmware):
     # The files stay afterwards — they ARE the rescue cache.
     def get_image(entry):
         spec = resolved.get(entry["type"]) or {}
-        if entry.get("bus") == "i2c":          # DEV-205: flash from the file, page by page
-            from noknok_fetch import open_cached
-            meta = _cache_meta(entry["type"]) or {}
-            image = open_cached(_cache_paths(entry["type"])[0], meta)
-        else:
-            image, meta = _cache_read(entry["type"])
+        # flash from the file, page by page: I2C since DEV-205, USB since DEV-209
+        image, meta = _cache_open(entry["type"])
         if meta.get("version") != spec.get("version"):
             raise ValueError("cache holds %s, current is %s (fetch failed?)"
                              % (meta.get("version"), spec.get("version")))

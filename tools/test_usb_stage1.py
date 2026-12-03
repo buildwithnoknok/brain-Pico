@@ -326,6 +326,8 @@ def _cache_read(slot):
 
 
 ns["_cache_meta"], ns["_cache_read"] = _cache_meta, _cache_read
+# DEV-209: app images are opened page by page (_cache_open); same (image, meta) shape
+ns["_cache_open"] = _cache_read
 
 
 class Leds16:

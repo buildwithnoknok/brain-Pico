@@ -23,7 +23,7 @@ over I2C.
 | `module_flasher.py` | I2C OTA flasher — streams a module application `.bin` to the CH32V003 bootloader (`ModuleFlasher`). Shared by the bench tool and (later) the provisioning flow. |
 | `noknok_thirdparty.py` + `noknok_tp_*.py` | Third-party Qwiic / Stemma QT boards (DEV-248): core + one small driver per chip, imported only by products that use them. See [Third-party boards](#third-party-qwiic--stemma-qt-boards-dev-248). Ships as `.mpy`. |
 | `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers. Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (5.9 KB). See [Data feeds](#data-feeds-noknok_feeds). |
-| `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C flasher read the cached image page by page (`CachedImage`). Imported only inside the daily OTA pass, so a normal boot loads nothing extra. |
+| `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
 | `trio_demo.py` | Light & Sound Controller demo — uses all three I2C modules. |
 | `noknok_setup_roles.py` | One-time role-assignment wizard. |
@@ -366,7 +366,8 @@ Earlier features:
   Images are streamed into the cache in 1 KB chunks and flashed from the cache file page by page
   (`noknok_fetch.py`, code.py 0.42, DEV-205): the old `resp.content` / whole-file read needed one
   free block of the image size and failed at ~16 KB on a booted brain (largest free block measured
-  at 11 KB with 117 KB free).
+  at 11 KB with 117 KB free). Since code.py 0.57 (DEV-209) the parked-module rescue and USB images
+  (LEDs, LEDs 16x) use the same page-by-page path; only stage-1 images are still read whole (small).
 - **`_bootloader_gate()` refuses an image the module cannot run.** Backwards compatibility is a
   promise about the *protocol*, not about *installability* — an app relinked to a new base
   address is wire-compatible and still hangs a module whose bootloader writes elsewhere, and
