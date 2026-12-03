@@ -34,6 +34,33 @@
 import os
 import storage
 
+
+def _usb_host_at_boot():
+    """ESP32-S2/S3 brain (DEV-319): make the one USB port a HOST for the noknok USB
+    modules. On these chips the same controller is either a USB device (CIRCUITPY
+    drive + USB console) or a host, and CircuitPython only lets boot.py choose
+    (creating usb_host.Port here; code.py then gets the same port back). Runs only
+    when settings.toml sets the USB host pins (NOKNOK_USB_DP / NOKNOK_USB_DM =
+    "IO20" / "IO19" on the S3) AND the brain passed the fail-open checks above, so a
+    damaged brain stays a USB device and can be recovered over USB.
+    Way back to device mode on a host-mode brain: safe mode (hold BOOT while
+    pressing RESET) skips boot.py, or remove the two keys from settings.toml.
+    The Pico (RP2) brain's PIO host port is created later by noknok_usb: nothing here."""
+    import sys
+    if sys.platform != "Espressif":
+        return
+    dp, dm = os.getenv("NOKNOK_USB_DP"), os.getenv("NOKNOK_USB_DM")
+    if not dp or not dm:
+        return
+    try:
+        import board
+        import usb_host
+        usb_host.Port(getattr(board, str(dp).strip()), getattr(board, str(dm).strip()))
+        print("noknok boot: USB port is a host (NOKNOK_USB_DP/DM set), no USB drive or USB console")
+    except Exception as e:
+        print("noknok boot: USB host not started, USB stays a device:", e)
+
+
 try:
     v = os.getenv("NOKNOK_USB_DRIVE")                      # int 0/1, or None if absent
     hide = v is not None and int(v) == 0                   # absent key -> visible
@@ -67,5 +94,6 @@ try:
         print("noknok boot: CIRCUITPY drive hidden (NOKNOK_USB_DRIVE = 0), filesystem read-only to code")
     else:
         print("noknok boot: CIRCUITPY drive visible (maker mode)")
+    _usb_host_at_boot()
 except Exception as e:
     print("noknok boot: fail-open, drive visible:", e)

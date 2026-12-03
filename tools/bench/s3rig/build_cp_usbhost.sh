@@ -7,6 +7,12 @@
 # No fork, no patches. Unattended: logs to ~/runs/cpbuild/<time>.log, verdict to ~/runs/cpbuild/VERDICT.
 #   nohup bash build_cp_usbhost.sh [commit] > /dev/null 2>&1 &
 # Output: ~/runs/cpbuild/out/<board>-<short>-usbhost.{bin,uf2} + SHA256SUMS
+#
+# BENCH console variant (DEV-319, 3 Dec 2026): CONSOLE_UART=1 bash build_cp_usbhost.sh
+# The upstream DevKitC / Zero board files have NO UART console: the REPL runs only on the USB port, so a
+# board whose USB port is a HOST has no console at all. This variant adds the console on UART0
+# (TX GPIO43, RX GPIO44) through build flags only (COPT), source still unchanged, separate build dir;
+# output <board>-<short>-usbhost-uartcon.{bin,uf2}. For bench rigs; the product image question is D-020.
 set -u
 PIN=${1:-8a92441725222be40f2b3ae5649dccd150859588}
 BOARDS="waveshare_esp32_s3_zero espressif_esp32s3_devkitc_1_n8r8"
@@ -26,11 +32,18 @@ cd ports/espressif && make fetch-port-submodules >/dev/null || verdict "FAIL sub
 pip install -q -r $SRC/requirements-dev.txt || verdict "FAIL pip"
 make -C $SRC/mpy-cross -j4 >/dev/null || verdict "FAIL mpy-cross"
 SHORT=${PIN:0:7}
+SUF=usbhost; COPTS=""
+if [ "${CONSOLE_UART:-0}" = 1 ]; then
+  SUF=usbhost-uartcon
+  # single quotes INSIDE the value: make pastes CFLAGS into a shell command line, where ( and & are special
+  COPTS="'-DCIRCUITPY_CONSOLE_UART_TX=(&pin_GPIO43)' '-DCIRCUITPY_CONSOLE_UART_RX=(&pin_GPIO44)'"
+fi
 for B in $BOARDS; do
   echo "== build $B"
-  make -j3 BOARD=$B CIRCUITPY_USB_HOST=1 || verdict "FAIL build $B"
-  for e in bin uf2; do cp build-$B/firmware.$e $R/out/$B-$SHORT-usbhost.$e 2>/dev/null; done
-  grep -a -q usb_host build-$B/firmware.bin || verdict "FAIL $B built but no usb_host module in it"
+  D=build-$B; [ -n "$COPTS" ] && D=build-$B-uartcon
+  make -j3 BOARD=$B BUILD=$D CIRCUITPY_USB_HOST=1 ${COPTS:+COPT="$COPTS"} || verdict "FAIL build $B"
+  for e in bin uf2; do cp $D/firmware.$e $R/out/$B-$SHORT-$SUF.$e 2>/dev/null; done
+  grep -a -q usb_host $D/firmware.bin || verdict "FAIL $B built but no usb_host module in it"
 done
-(cd $R/out && sha256sum *-$SHORT-usbhost.* > SHA256SUMS)
+(cd $R/out && sha256sum *-$SHORT-usbhost* > SHA256SUMS)
 verdict "PASS"
