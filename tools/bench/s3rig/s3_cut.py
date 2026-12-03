@@ -47,13 +47,32 @@ def main():
     shelly.cycle(a.plug, a.off, wait=False)       # plug restores itself after a.off s
     with open(a.out, "a") as f:
         f.write("=== power cut %s, plug %s, %.0f s off ===\n" % (t_cut, a.plug, a.off))
-    hit_rom = s3_console.stream(a.off + 30, a.out, r"rst:0x1 \(POWERON", ser=ser)
-    hit_exp = s3_console.stream(a.capture, a.out, a.expect, ser=ser) if (hit_rom and a.expect) else None
-    ser.close()
+    try:
+        hit_rom = s3_console.stream(a.off + 30, a.out, r"rst:0x1 \(POWERON", ser=ser)
+        hit_exp = s3_console.stream(a.capture, a.out, a.expect, ser=ser) if (hit_rom and a.expect) else None
+        port_dropped = False
+    except Exception:          # board-powered UART chip (DevKitC on-board CH340): the port vanished with the cut
+        hit_rom, hit_exp, port_dropped = None, None, True
+    try:
+        ser.close()
+    except Exception:  # noqa: BLE001
+        pass
+    reason = None
+    if port_dropped:
+        # The ROM line is lost while the port re-enumerates. Wait for the port, log the rest of the boot,
+        # then ask CircuitPython for the reset cause (stops code.py briefly, restarted by reset()).
+        t_end = time.time() + a.off + 30
+        while time.time() < t_end and not os.path.exists(s3_console.port_path()):
+            time.sleep(0.5)
+        time.sleep(1.0)
+        hit_exp = s3_console.stream(a.capture, a.out, a.expect) if a.expect else None
+        reason = s3_console.reset_reason()
+        hit_rom = reason if reason and "POWER_ON" in reason else None
     after = shelly.status(a.plug)
     ok = bool(hit_rom) and (bool(hit_exp) or not a.expect) and bool(after.get("output"))
     res = {"verdict": "PASS" if ok else "FAIL", "cut_at": t_cut, "off_s": a.off, "plug": a.plug,
-           "rom_poweron": bool(hit_rom), "expect": a.expect, "expect_seen": bool(hit_exp),
+           "poweron_proof": ("cpu.reset_reason " + str(reason)) if port_dropped else ("ROM rst:0x1" if hit_rom else None),
+           "port_dropped": port_dropped, "expect": a.expect, "expect_seen": bool(hit_exp),
            "plug_on_after": bool(after.get("output")), "log": a.out}
     print("RESULT " + json.dumps(res))
     return 0 if ok else 1

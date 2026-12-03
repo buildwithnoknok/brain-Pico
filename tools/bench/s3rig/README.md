@@ -13,7 +13,7 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
 
 | What | How |
 |---|---|
-| Console | 3.3 V USB-UART adapter on the host: adapter RX to S3 **GPIO43** (TX), adapter TX to **GPIO44** (RX), GND to GND. **Do NOT connect the adapter's VCC**: the adapter stays powered by the host, so it keeps logging through a power cut, and the cut is real. 115200 baud. The DevKitC has this adapter on board (its "UART" USB port). |
+| Console | 3.3 V USB-UART adapter on the host: adapter RX to S3 **GPIO43** (TX), adapter TX to **GPIO44** (RX), GND to GND. **Do NOT connect the adapter's VCC**: the adapter stays powered by the host, so it keeps logging through a power cut, and the cut is real. 115200 baud. The DevKitC has one on board (its "UART" USB port): use a DATA-ONLY cable there (5 V contact taped), or the host powers the board and a cut is not a cut. |
 | USB host | S3 USB (the Zero's USB-C, the DevKitC's "USB/OTG" port) to the upstream port of a **self-powered** hub; LEDs 16x on the hub. The CircuitPython build must be a host build with the REPL on UART0. |
 | Power | The S3 (5 V pin) and the hub's power supply hang on ONE switchable Shelly plug, so one cut powers down the whole rig at once. |
 | BLE | The host's Bluetooth adapter (bluez), within a few metres of the S3. |
@@ -39,7 +39,7 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
 | Log capture | `$V s3_console.py capture 120 --out ~/runs/s3/x.log` | time-stamped lines |
 | Wait for a log line | `$V s3_console.py wait "Connected" --timeout 120` | exit 0 = seen |
 | REPL (run / exec / put / reset) | `PICO_PORT=<port> python3 tools/pico.py ...` | as on a Pico |
-| Power cut | `$V s3_cut.py --off 5 --capture 90` | PASS = ROM `rst:0x1 (POWERON` + code.py banner |
+| Power cut | `$V s3_cut.py --off 5 --capture 90` | PASS = ROM `rst:0x1 (POWERON` + code.py banner. With the DevKitC's on-board UART chip the port disappears with the power: the script re-opens it and takes `cpu.reset_reason == POWER_ON` as the proof instead |
 | BLE session only | `$V s3_ble_setup.py check` | PASS = encrypted hello with the file's code |
 | Wrong code refused | `$V s3_ble_setup.py wrongpop` | PASS = refused |
 | BLE setup | `$V s3_ble_setup.py provision` then `s3_console.py wait "Connected"` | provision accepted + join seen |

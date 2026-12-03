@@ -21,8 +21,27 @@ from s3rig_conf import conf  # noqa: E402
 BAUD = 115200
 
 
+def port_path():
+    return os.environ.get("PICO_PORT") or conf().get("port") or ""
+
+
+def reset_reason():
+    """microcontroller.cpu.reset_reason as text (e.g. 'microcontroller.ResetReason.POWER_ON'), then restart code.py."""
+    os.environ.setdefault("PICO_PORT", port())
+    import pico
+    p = pico.Pico()
+    p.enter_raw()
+    try:
+        out, _ = p.exec_raw("import microcontroller as m;print('RR=' + str(m.cpu.reset_reason))", echo=False, timeout=10)
+    finally:
+        p.exit_raw()
+    p.reset()
+    m = re.search(r"RR=(\S+)", out.decode("utf-8", "replace"))
+    return m.group(1) if m else None
+
+
 def port():
-    p = os.environ.get("PICO_PORT") or conf().get("port")
+    p = port_path()
     if not p:
         sys.exit("no console port: set \"port\" in ~/.config/noknok/s3rig.json or PICO_PORT")
     if not os.path.exists(p):
