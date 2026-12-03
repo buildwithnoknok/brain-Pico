@@ -56,6 +56,12 @@ going to another person, or when the Store itself is suspect).
 
 ## Checks
 
+- Published release (cold reader, any PC): `python -I tools/image/check_release.py [--tag brain-0.56]`
+  downloads the release like a customer and checks every file, checksum, the fixed-name copies,
+  the UF2 structure and the public-repo rule (no /data, WiFi or secret file; repo settings.toml).
+- Bench Pico 2 W, no button press: `tools/image/bench_flash_image.sh <image.uf2|recovery|wipe>` on a
+  bench Pi puts the Pico into BOOTSEL from the REPL, copies the image, logs the console and checks
+  the Store and the file list. It replaces the brain's filesystem: back up bench files first.
 - Host: `python -I tools/test_brain_uf2.py` (needs the pinned UF2 + mpy-cross, else SKIPPED):
   two builds identical; UF2 blocks valid, numbered 0..N-1, one family; CircuitPython blocks
   unchanged; nvm untouched (or 0xFF with `--wipe-store`); the filesystem read back from the
@@ -133,8 +139,9 @@ of the released commit. Bob checks the published files as part of the story's te
    exactly the restore set (code, `.mpy` libraries, `lib/`, the repo's `settings.toml`):
    no `/data`, no `wifi.json`, no keys, no personal data. `settings.toml` must be the repo
    file (pins only). A `--settings` build with someone's own file is never published.
-5. Flash the `-wipe` image on a bench Pico 2 W and see the `noknok-setup-xxxx` hotspot
-   (README tests 1, 3, 4; test 8 when an older release is on the Pico).
+5. Flash both images on a bench Pico 2 W with `bench_flash_image.sh` (recovery: Store unchanged;
+   `-wipe`: `noknok-setup-xxxx` hotspot) and run `verify_brain.py` (README tests 1, 3, 4; test 8
+   when an older release is on the Pico). Restore the bench brain's files and Store afterwards.
 6. Make the fixed-name copies and publish (PowerShell, from `build/`):
    ```
    $v = "0.56"; $cp = "10.3.1"; $b = "noknok-brain-$v-cp$cp"
@@ -149,8 +156,7 @@ of the released commit. Bob checks the published files as part of the story's te
    The notes say which code.py / noknok.py / CircuitPython versions are inside and link the
    CHANGELOG entry. Mark it `--latest` (default) only when the brain release is meant for
    everyone; a test build goes up with `--prerelease`.
-7. Cold-reader check: download both fixed-name files from the `releases/latest/download/`
-   URLs and run the checksum check above. Both must match.
+7. Cold-reader check: `python -I tools/image/check_release.py` must say `PASS`.
 
 Git tags `brain-<version>` exist on brain-Pico only (module firmware stays tag-free: its
 `firmware/index.json` is the source of truth).
