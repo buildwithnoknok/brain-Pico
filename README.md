@@ -96,7 +96,13 @@ bricked. Only the FAT filesystem is exposed, and a brain with a broken filesyste
 shows up on a PC as a drive again (fail-open, below), so recovery is always possible:
 [`tools/restore/`](tools/restore/README.md) reformats and rebuilds a brain from this checkout
 (`restore_brain.sh`, one command, backs up first), and
-[`tools/image/`](tools/image/README.md) builds the one-file `noknok-brain-<version>.uf2` that does it in one drag-and-drop (DEV-38; hardware acceptance pending).
+[`tools/image/`](tools/image/README.md) builds the one-file `noknok-brain-<version>.uf2` that does it in one drag-and-drop (DEV-38).
+**Ready-made images (Pico 2 W):** every brain release is on the
+[Releases page](https://github.com/buildwithnoknok/brain-Pico/releases). The newest is always at
+[`noknok-brain-recovery.uf2`](https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2)
+(keeps the brain's saved settings) and
+[`noknok-brain-wipe.uf2`](https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-wipe.uf2)
+(factory state); how to check and use them: [tools/image/README.md](tools/image/README.md#use-a-published-image).
 
 ### The rules
 

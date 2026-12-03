@@ -23,6 +23,7 @@
 # Run from the repo root:   python -I tools/test_brain_uf2.py
 
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -180,7 +181,10 @@ check("every software/lib file byte-identical (%d files)" % len(libs),
 for lib in B.LIBS:
     d = f.get(lib + ".mpy", b"")
     check("%s.mpy present, mpy v6, no host path inside" % lib,
-          d[:2] == b"C\x06" and b"Users" not in d and b":/" not in d, d[:2])
+          # host path = a drive letter path (C:/ or C:\) or a home folder. Not ":/" alone:
+          # noknok_main / noknok_feeds carry https:// URLs (DEV-158 fix of a false FAIL).
+          d[:2] == b"C\x06" and b"Users" not in d and b"/home/" not in d
+          and not re.search(rb"(?<![A-Za-z])[A-Za-z]:[/\\]", d), d[:2])
     check("  ...and no %s.py next to it (a .py would win over the .mpy)" % lib, lib + ".py" not in f)
 expected = set(B.CODE_FILES) | {"settings.toml", ".fseventsd/no_log"} | {l + ".mpy" for l in B.LIBS} | set(libs)
 check("exactly the restore set: code.py, boot.py, settings.toml, %d x .mpy, lib/" % len(B.LIBS),

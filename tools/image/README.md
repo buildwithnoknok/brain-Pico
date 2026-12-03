@@ -68,7 +68,7 @@ going to another person, or when the Store itself is suspect).
 
 **Needs:** a **spare Pico 2 W** (NOT a bench brain: the image replaces its filesystem, so its
 setup and product are gone) on a PicoHub or bare, a PC or Pi with a USB port, the
-`noknok-brain-0.35-cp10.3.1.uf2` built from the commit under test (and the `-wipe` one), its
+`noknok-brain-<version>-cp10.3.1.uf2` built from the commit under test (or downloaded from the release) (and the `-wipe` one), its
 manifest. BOOTSEL = hold the white button while plugging in; the `RP2350` drive appears.
 Supply >= 5.0 V (DEV-107).
 
@@ -86,13 +86,76 @@ Supply >= 5.0 V (DEV-107).
 Known edge: RP2350-E10 - a Pico that once ran a firmware with a picotool **partition table**
 may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). Drag `flash_nuke.uf2` first.
 
-## Not done yet (rest of DEV-38, after a PASS)
+## Use a published image
 
-- Publish per release as a **GitHub Release on buildwithnoknok/brain-Pico** (decided by Christopher, 25 Oct 2026, DEV-158).
-  Tag `brain-<version>` (git tags are allowed on brain-Pico only; module firmware stays tag-free). Attach the
-  versioned files `noknok-brain-<version>-cp<cp-version>.uf2`, its `-wipe.uf2` and both `.sha256`, plus the fixed-name
-  aliases `noknok-brain-recovery.uf2` and `noknok-brain-wipe.uf2` (with `.sha256`), so
-  `https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2` always works.
-  The image must contain no credentials, WiFi data or personal data (check the file list before every publish).
-- Consumer instructions (website support page, Max) and the internal factory-flash procedure
-  (Confluence), and the optional "Recover my device" page in the app.
+**Pico 2 W only.** These images are for the Raspberry Pi Pico 2 W brain. A future ESP32-S3
+brain (DEV-320, DEV-322) needs its own image and its own download path; never drag these
+files onto anything else.
+
+Every brain release is a GitHub Release on this repo, tag `brain-<code.py version>`
+(<https://github.com/buildwithnoknok/brain-Pico/releases>). Each release has:
+
+| File | What it does |
+|---|---|
+| `noknok-brain-<version>-cp<cp-version>.uf2` | **Recovery.** Replaces CircuitPython and every file; keeps the brain's saved settings and WiFi copy (Store). |
+| `noknok-brain-<version>-cp<cp-version>-wipe.uf2` | **Factory state.** The same, and erases the Store: the brain starts the `noknok-setup-xxxx` hotspot. Use for a new Pico, or a unit going to another person. |
+| `noknok-brain-recovery.uf2`, `noknok-brain-wipe.uf2` | The same two files under a fixed name, so the newest is always at `https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2` (and `.../noknok-brain-wipe.uf2`). |
+| `*.uf2.sha256` | The SHA-256 checksum of each `.uf2`. |
+| `*.json` | The build manifest: brain-Pico commit, inputs, every file in the image with its sha256. |
+
+**Check the download** (same folder as the files):
+
+```
+# Windows PowerShell
+(Get-FileHash .\noknok-brain-wipe.uf2 -Algorithm SHA256).Hash.ToLower()
+Get-Content .\noknok-brain-wipe.uf2.sha256      # the first word must be the same
+# Linux / macOS
+sha256sum -c noknok-brain-wipe.uf2.sha256       # (macOS: shasum -a 256 -c ...)
+```
+
+**Flash it:** hold the white BOOTSEL button on the Pico 2 W while plugging it into the PC; a
+drive `RP2350` appears. Drag the `.uf2` onto it. The drive disappears and the Pico restarts
+by itself as a noknok brain (about 30 s to the hotspot with `-wipe`). Nothing else is needed:
+no CircuitPython install first, no files to copy. If the drive does not take the file, see the
+RP2350-E10 note above (drag `flash_nuke.uf2` first).
+
+## Release procedure (DEV-158)
+
+**When:** every time a new `CODE_VERSION` (noknok_main.py) reaches `main` and goes onto brains.
+**Who:** the agent that owns brain-Pico for that story (Sue by default), from a clean checkout
+of the released commit. Bob checks the published files as part of the story's test.
+
+1. `git pull --rebase`; `git status` clean; HEAD = the commit to release.
+2. Build both images (the commands under *Build*, once without and once with `--wipe-store`).
+   The build stamps the HEAD commit time into the image, so build AFTER the last commit.
+3. `python -I tools/test_brain_uf2.py` - must say `PASS`.
+4. **Public repo rule - check before every publish:** the manifest's `files` list must be
+   exactly the restore set (code, `.mpy` libraries, `lib/`, the repo's `settings.toml`):
+   no `/data`, no `wifi.json`, no keys, no personal data. `settings.toml` must be the repo
+   file (pins only). A `--settings` build with someone's own file is never published.
+5. Flash the `-wipe` image on a bench Pico 2 W and see the `noknok-setup-xxxx` hotspot
+   (README tests 1, 3, 4; test 8 when an older release is on the Pico).
+6. Make the fixed-name copies and publish (PowerShell, from `build/`):
+   ```
+   $v = "0.56"; $cp = "10.3.1"; $b = "noknok-brain-$v-cp$cp"
+   Copy-Item "$b.uf2" noknok-brain-recovery.uf2; Copy-Item "$b-wipe.uf2" noknok-brain-wipe.uf2
+   foreach ($n in "noknok-brain-recovery", "noknok-brain-wipe") {
+     "$((Get-FileHash "$n.uf2" -Algorithm SHA256).Hash.ToLower())  $n.uf2" | Set-Content -NoNewline "$n.uf2.sha256" }
+   gh release create "brain-$v" --repo buildwithnoknok/brain-Pico --target <commit> `
+     --title "noknok brain $v (Pico 2 W)" --notes-file <notes.md> `
+     "$b.uf2" "$b.uf2.sha256" "$b.json" "$b-wipe.uf2" "$b-wipe.uf2.sha256" "$b-wipe.json" `
+     noknok-brain-recovery.uf2 noknok-brain-recovery.uf2.sha256 noknok-brain-wipe.uf2 noknok-brain-wipe.uf2.sha256
+   ```
+   The notes say which code.py / noknok.py / CircuitPython versions are inside and link the
+   CHANGELOG entry. Mark it `--latest` (default) only when the brain release is meant for
+   everyone; a test build goes up with `--prerelease`.
+7. Cold-reader check: download both fixed-name files from the `releases/latest/download/`
+   URLs and run the checksum check above. Both must match.
+
+Git tags `brain-<version>` exist on brain-Pico only (module firmware stays tag-free: its
+`firmware/index.json` is the source of truth).
+
+## Still open
+
+- Consumer instructions (website support page, Max) and the optional "Recover my device"
+  page in the app (DEV-159, DEV-161). The factory procedure ticket DEV-160 was cancelled.
