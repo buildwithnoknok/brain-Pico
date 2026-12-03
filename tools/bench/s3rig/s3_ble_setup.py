@@ -15,11 +15,13 @@
 #                                         the console (s3_console.py wait "Connected").
 #   s3_ble_setup.py wrongpop              a session with a WRONG code must fail (encrypted hello refused)
 #   common: --prefix noknok-setup-xxxx (pick one brain), --scan 10, --json out.json
+#   Before every run the standard bench code (~/.bench-ble-code, D-017) is written into the brain over the
+#   console (s3_pop.install, brain restarts); --no-install skips that (brain already has it, or no console).
 # Exit 0 = PASS, 1 = FAIL, 2 = setup problem (no PoP file, no adapter, no brain advertising).
 # Needs: bleak + cryptography (venv on agent-hq: ~/s3rig/venv, see README.md).
 import argparse, asyncio, hashlib, hmac, json, os, stat, sys, time
 
-from s3rig_conf import conf
+from s3rig_conf import conf, DEFAULT_POP_FILE
 
 NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"   # app -> brain (write)
 NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"   # brain -> app (notify)
@@ -173,12 +175,20 @@ def main():
     ap.add_argument("--prefix", default=c.get("ble_prefix", "noknok-setup"))
     ap.add_argument("--scan", type=float, default=10)
     ap.add_argument("--ssid", default=c.get("ssid", "agent24-open"))
-    ap.add_argument("--pop-file", default=c.get("pop_file", "~/.config/noknok/s3-ble-pop"))
+    ap.add_argument("--pop-file", default=c.get("pop_file", DEFAULT_POP_FILE))
     ap.add_argument("--json", help="write the result as JSON to this file")
+    ap.add_argument("--no-install", action="store_true", help="do not write the bench code into the brain first")
     a = ap.parse_args()
     res = {"mode": a.mode, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "ssid": a.ssid if a.mode == "provision" else None}
     try:
         pop = read_pop(a.pop_file)
+        if not a.no_install:
+            import s3_pop
+            s3_pop.POP_FILE = os.path.expanduser(a.pop_file)
+            if s3_pop.install() != 0:
+                raise SystemExit2("could not write the bench code into the brain (console port in s3rig.json?)")
+            res["installed"] = True
+            time.sleep(8)                       # code.py restarts and starts advertising
         rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res))
     except SystemExit2 as e:
         res["error"], rc = str(e), 2

@@ -11,7 +11,7 @@ import argparse, asyncio, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "rig"))
-from s3rig_conf import conf, PATH  # noqa: E402
+from s3rig_conf import conf, DEFAULT_POP_FILE, PATH  # noqa: E402
 
 
 def sh(cmd):
@@ -38,7 +38,7 @@ def main():
     item("console", bool(p) and os.path.exists(p or ""), p or "no port configured")
     rc, out = sh(["bluetoothctl", "show"])
     item("bluetooth", rc == 0 and "Powered: yes" in out, "adapter powered" if "Powered: yes" in out else out.splitlines()[0] if out else "bluetoothctl missing")
-    pop = os.path.expanduser(c.get("pop_file", "~/.config/noknok/s3-ble-pop"))
+    pop = os.path.expanduser(c.get("pop_file", DEFAULT_POP_FILE))
     if os.path.exists(pop):
         mode = os.stat(pop).st_mode & 0o777
         item("pop-file", mode == 0o600 and os.path.getsize(pop) > 1, "mode %o, %d bytes" % (mode, os.path.getsize(pop)))

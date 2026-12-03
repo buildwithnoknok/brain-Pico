@@ -25,10 +25,12 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
    then `pip install bleak cryptography pyserial`); `bluez` installed and the adapter powered (`bluetoothctl show`).
 2. Copy `tools/pico.py`, `tools/bench/rig/shelly.py` and this folder with the same relative paths.
 3. `~/.config/noknok/s3rig.json` (nothing secret in it):
-   `{"port": "/dev/serial/by-id/<adapter>", "plug": "Test1", "ble_prefix": "noknok-setup", "ssid": "<open test SSID>", "pop_file": "~/.config/noknok/s3-ble-pop", "board": "s3-devkitc", "mac": "<S3 wifi mac>"}`
-4. Setup code: `s3_pop.py init` creates a random 8-digit code in a mode-600 file (only its path is printed);
-   `s3_pop.py install` writes it to the brain as `NOKNOK_BLE_POP` (the same setting a label code uses, brain-Pico
-   PR #4) and restarts code.py. The value is never printed, logged, committed or typed.
+   `{"port": "/dev/serial/by-id/<adapter>", "plug": "Test1", "ble_prefix": "noknok-setup", "ssid": "<open test SSID>", "pop_file": "~/.bench-ble-code", "board": "s3-devkitc", "mac": "<S3 wifi mac>"}`
+4. Setup code (D-017): ONE standard bench code for all rigs in `~/.bench-ble-code` (mode 600, like `~/.bench-wifi`):
+   never in a repo, chat, log or ticket, never on a product or customer unit. On agent-hq it exists; on a new
+   bench host copy that file (keep mode 600) - `s3_pop.py init` only creates one where none exists at all.
+   `s3_ble_setup.py` writes it into the brain (`NOKNOK_BLE_POP`, the setting a label code uses, brain-Pico PR #4)
+   before EVERY run and restarts code.py (`--no-install` skips it); `s3_pop.py install` does the same by hand.
 
 ## Use (reserve the rig first)
 

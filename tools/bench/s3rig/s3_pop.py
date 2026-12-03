@@ -3,11 +3,15 @@
 # SPDX-License-Identifier: MIT
 #
 # s3_pop.py - DEV-326: the bench brain's BLE setup code (PoP), handled without anyone typing or seeing it.
-# On a shipped brain the code comes from the label (factory); on the bench the rig makes its own random one,
-# puts it into the brain's settings.toml (NOKNOK_BLE_POP, the same setting PR #4 reads) and keeps it in a
-# mode-600 file that only the test client reads. Same mechanism as the product, no debug hook (D-006).
+# On a shipped brain the code comes from the label (factory). On the bench ALL rigs use ONE standard bench code
+# (D-017, 3 Dec 2026) kept in ~/.bench-ble-code (mode 600, like ~/.bench-wifi): never in a repo, chat, log or
+# ticket, and NEVER put on a product or customer unit. The rig writes it into the brain's settings.toml
+# (NOKNOK_BLE_POP, the same setting PR #4 reads) before every BLE run, so no session ever "loses" the code.
+# Same mechanism as the product, no debug hook (D-006).
 #
-#   s3_pop.py init        create the PoP file (8 random digits) if it does not exist; prints only its path
+#   s3_pop.py init        only on a NEW bench host with no code yet: create ~/.bench-ble-code (8 random digits).
+#                         The standard code already exists on agent-hq; copy that file (scp, keep mode 600)
+#                         to another bench host instead of running init there. Never overwrites.
 #   s3_pop.py install     write NOKNOK_BLE_POP into the brain's /settings.toml over the UART console
 #                         (atomic, other lines kept), then soft-reset; prints only OK / the error
 #   s3_pop.py status      file present? mode? length - never the value
@@ -17,10 +21,10 @@ import os, secrets, stat, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", ".."))       # tools/pico.py
-from s3rig_conf import conf  # noqa: E402
+from s3rig_conf import conf, DEFAULT_POP_FILE  # noqa: E402
 
 C = conf()
-POP_FILE = os.path.expanduser(C.get("pop_file", "~/.config/noknok/s3-ble-pop"))
+POP_FILE = os.path.expanduser(C.get("pop_file", DEFAULT_POP_FILE))
 
 # Runs ON the brain. {pop!r} is filled in on the host; output is only OK or an error line.
 _INSTALL = r'''
@@ -69,7 +73,7 @@ def status():
     return 0 if not st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) else 1
 
 
-def install():
+def install(reset=True):
     if C.get("port"):
         os.environ.setdefault("PICO_PORT", C["port"])
     import pico
@@ -85,7 +89,7 @@ def install():
     text = out.decode("utf-8", "replace").strip()
     ok = text.endswith("OK") and not err
     print("install: %s" % ("OK" if ok else "FAILED (%s)" % (text.splitlines()[-1] if text else "no output")))
-    if ok:
+    if ok and reset:
         p.reset()                     # code.py reads the setting at start
     return 0 if ok else 1
 
