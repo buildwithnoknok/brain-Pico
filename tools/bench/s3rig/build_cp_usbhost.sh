@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: MIT
 #
 # build_cp_usbhost.sh - DEV-319 / D-019: build CircuitPython for the S3 brain boards from UNCHANGED upstream
-# source at a pinned commit, with build flags only: CIRCUITPY_USB_HOST=1 (official builds leave it off) AND
-# CIRCUITPY_MAX3421E=0. The second one is required: espressif defaults MAX3421E to 1, and then TinyUSB's host
-# driver is the MAX3421E (SPI chip) driver, not the S3's own USB controller; usb_host.Port() in boot.py then
-# panics in hcd_init -> tuh_max3421_int_api (NULL, LoadProhibited). Upstream's reference board
-# espressif_esp32s3_usb_otg_n8 sets both (DEV-319, 4 Dec 2026). No fork, no patches. Unattended: logs to ~/runs/cpbuild/<time>.log, verdict to ~/runs/cpbuild/VERDICT.
+# source at a pinned commit. USB host comes from upstream itself: adafruit/circuitpython#12026 (merged 4 Dec 2026,
+# merge commit 22f8155 = the pin, first upstream commit with it; no release contains it yet) sets
+# CIRCUITPY_USB_HOST = 1 and CIRCUITPY_MAX3421E = 0 in the board files of both boards. (MAX3421E=0 matters: with
+# the espressif default 1, TinyUSB uses the MAX3421E SPI driver and usb_host.Port() panics in hcd_init.) The
+# script refuses a pin whose board files lack them. Move the pin to the first tagged release that contains
+# 22f8155 once one exists. No fork, no patches. Unattended: logs to ~/runs/cpbuild/<time>.log, verdict to ~/runs/cpbuild/VERDICT.
 #   nohup bash build_cp_usbhost.sh [commit] > /dev/null 2>&1 &
-# Output: ~/runs/cpbuild/out/<board>-<short>-usbhost.{bin,uf2} + SHA256SUMS
+# Output: ~/runs/cpbuild/out/<board>-<short>-usbhost-uartcon.{bin,uf2} + SHA256SUMS
 #
 # Console on UART0 (TX GPIO43, RX GPIO44), always: decision D-020 option B (Christopher, 4 Dec 2026) = ONE S3
 # brain image for bench and product. The upstream DevKitC / Zero board files have no UART console, so without it a
@@ -17,7 +18,7 @@
 # not pushed upstream. Output <board>-<short>-usbhost-uartcon.{bin,uf2}. Becomes part of the DEV-158 brain image
 # pipeline (CP image + our files), DEV-322.
 set -u
-PIN=${1:-8a92441725222be40f2b3ae5649dccd150859588}
+PIN=${1:-22f81551737c1cd05fdcc5249825b8645af2cc67}
 BOARDS="waveshare_esp32_s3_zero espressif_esp32s3_devkitc_1_n8r8"
 R=~/runs/cpbuild; mkdir -p $R/out; LOG=$R/$(date +%Y%m%d_%H%M%S).log
 exec >>"$LOG" 2>&1
@@ -45,8 +46,11 @@ COPTS="'-DCIRCUITPY_CONSOLE_UART_TX=(&pin_GPIO43)' '-DCIRCUITPY_CONSOLE_UART_RX=
 for B in $BOARDS; do
   echo "== build $B"
   D=build-$B-uartcon
+  MK=boards/$B/mpconfigboard.mk
+  grep -q '^CIRCUITPY_USB_HOST *= *1' $MK && grep -q '^CIRCUITPY_MAX3421E *= *0' $MK \
+    || verdict "FAIL $B: upstream board file at this pin lacks USB_HOST=1 / MAX3421E=0 (pin older than 22f8155?)"
   rm -rf $D   # always clean: make does not notice a changed flag (stale max3421e_module link error, 4 Dec)
-  make -j3 BOARD=$B BUILD=$D CIRCUITPY_USB_HOST=1 CIRCUITPY_MAX3421E=0 ${COPTS:+COPT="$COPTS"} || verdict "FAIL build $B"
+  make -j3 BOARD=$B BUILD=$D ${COPTS:+COPT="$COPTS"} || verdict "FAIL build $B"
   for e in bin uf2; do cp $D/firmware.$e $R/out/$B-$SHORT-$SUF.$e 2>/dev/null; done
   mkdir -p $R/elf && cp $D/firmware.elf $R/elf/$B-$SHORT-$SUF.elf   # to decode a crash address later
   grep -a -q usb_host $D/firmware.bin || verdict "FAIL $B built but no usb_host module in it"
