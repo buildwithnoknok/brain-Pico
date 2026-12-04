@@ -4,10 +4,10 @@
 # noknok Device Protocol v1
 
 The message protocol between a client (the noknok app, a script, `curl`) and a noknok
-brain (Pico 2 W running `software/code.py`). It covers how a request is carried, which
+brain (Pico 2 W or ESP32-S3 running `software/code.py`, one codebase). It covers how a request is carried, which
 operations exist, how settings work, and what is **not** built.
 
-This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/code.py` 0.39,
+This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/code.py` 0.39, BLE: `software/noknok_ble.py` 2.0.0,
 `software/noknok.py` 1.24). Where it and the code disagree, the code wins.
 
 **Where the details live** (one home per fact, not copied here):
@@ -18,6 +18,7 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | `config_schema` v2 (the settings schema inside a product manifest) | Ecosystem repo: `software/product-manifest.md` and `product-manifest.schema.json` |
 | Writing a product that uses settings (`c.settings`, `c.sleep`) | Ecosystem repo: `software/authoring-products.md` |
 | Env flags (`NOKNOK_MDNS`, `NOKNOK_WATCHDOG`, `NOKNOK_FRAM`) | [README.md](../README.md) |
+| ESP32-S3 brain: pins, USB host, BLE, antenna, id change with CircuitPython 11 | [esp32-s3-brain.md](esp32-s3-brain.md) |
 
 ## 1. Status
 
@@ -31,8 +32,9 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | `status`: per-module installed-vs-published firmware state | **Not built** (the op returns modules, events, strikes and link state only) |
 | `clock.set` op and a `timezone` device setting | **Not built.** A `time` setting is declarable, but nothing manages the clock behind it (online brains get NTP) |
 | Device status alerts and codes, power facts, settings state (ADR-008) | **Planned, not built** (DEV-210/211/212): names and values in [provisioning-http-api.md](provisioning-http-api.md#planned-device-status-alerts-and-codes-adr-008---not-built-yet) |
-| BLE carrier, `file.put`, `module.update`, `pair` ops | **Not built, not planned** (BLE was skipped for the launch brain) |
-| Unsolicited device-to-client messages (`event`) | **Not built.** HTTP has no push; clients poll |
+| BLE setup carrier (NUS, `session.start`, encrypted frames, setup code) | Shipped on **ESP32-S3 brains only, setup mode only** (code.py 0.59, noknok_ble 2.0.0, DEV-274/277). Pico 2 W: no BLE, hotspot only. See section 3 |
+| `file.put`, `module.update`, `pair` ops | **Not built, not planned** |
+| Unsolicited device-to-client messages (`event`) | **BLE only, setup only:** the Wi-Fi join result (`{"event": "join", ...}`). HTTP has no push; clients poll |
 
 ## 2. Messages
 
@@ -57,7 +59,9 @@ One JSON request and one JSON reply, independent of the carrier.
 
 ## 3. Carrier
 
-Only one carrier exists: HTTP.
+Two carriers feed the same `Dispatcher`: HTTP (every brain, always) and BLE (ESP32-S3 brains, setup mode only).
+
+### 3.1 HTTP
 
 - `POST /rpc`, body `application/json`, port 80. The reply is `application/json`.
 - Served on the setup hotspot (`http://192.168.4.1`) and on the home WiFi for the product's
@@ -86,7 +90,39 @@ Only one carrier exists: HTTP.
   the same RAM as Python. A client should therefore close right after reading
   `Content-Length` bytes (curl, Python urllib and Dart's `http` do). One that waits for the
   brain to close first gets its reply complete, only its close is 1 s late.
-- A second carrier would feed the same `Dispatcher`; nothing in the dispatcher is HTTP-specific.
+- Nothing in the dispatcher is HTTP-specific.
+
+### 3.2 Bluetooth LE (ESP32-S3 brains, setup mode only)
+
+Code: `software/noknok_ble.py` (carrier), `software/noknok_ble_session.py` (crypto). Wire
+details (UUIDs, key derivation, IV layout, lockout, events): [provisioning-http-api.md, "BLE
+setup carrier"](provisioning-http-api.md#ble-setup-carrier---esp32-s3-brains-only-dev-274-codepy-058-wire-v2-since-codepy-059-noknok_ble-200-dev-277).
+
+- **When:** only while the brain is in setup mode, next to the hotspot; it stops with the reset
+  that ends setup. `noknok_ble.available()` decides at run time (native `_bleio` present), so a
+  Pico 2 W simply skips it. `NOKNOK_BLE = 0` in `settings.toml` turns it off.
+- **Link and framing:** Nordic UART Service, advertised as the hotspot name
+  (`noknok-setup-XXXX`). One JSON object per line (`
+`) in both directions; the brain sends
+  20-byte notification chunks, the app joins them at `
+`. A request line is at most 2048 bytes.
+- **Session first:** a new link is plaintext and accepts only `hello` (answered without its
+  `args`) and the handshake `session.start` (X25519 public keys + nonces). Every other op
+  answers `encryption required`.
+- **Frames:** after the handshake every line is `{"c": counter, "e": ciphertext, "m": mac}`
+  (AES-256-CTR, encrypt-then-MAC with HMAC-SHA256 truncated to 16 bytes, counters strictly
+  increasing per direction). The decrypted payload is an ordinary request or reply from
+  section 2.
+- **Setup code (PoP):** the session key mixes in a setup code (`NOKNOK_BLE_POP`, default
+  `4242` until per-device label codes exist). A wrong code shows as a bad first frame: the
+  link is dropped and `session.start` is locked for 2, 4, 8 ... 60 s.
+- **Events:** the brain pushes encrypted lines without `id` for the Wi-Fi join result
+  (`joining`, then `connected` or `failed`).
+- **Limits:** a link silent for 120 s is dropped; a BLE stack that keeps failing for 30 s
+  resets the brain.
+- **Not safe yet against an active attacker in range during setup:** a short code (even per
+  device) is found offline from the app's first frame. Customer use needs a PAKE or a
+  high-entropy (QR) code first (DEV-330).
 
 ## 4. Operations
 
@@ -107,7 +143,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 
 ## 5. Authorisation: none today
 
-**Every op is open to anyone who can reach port 80**, on the setup hotspot and on the home
+**Every op is open to anyone who can reach port 80** (the BLE carrier is different: it requires its encrypted session, section 3.2), on the setup hotspot and on the home
 LAN. That includes changing settings, switching the product and `factory_reset`.
 `Dispatcher.authorize` (a function taking the message and returning a bool) is the single
 place where authorisation would be added; the code never installs one, and `token` is not

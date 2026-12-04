@@ -4,6 +4,9 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Docs: BLE carrier and ESP32-S3 brain notes - 2026-12-04
+- DEV-276 - `docs/device-protocol.md` described BLE as "not built, not planned". It now has the BLE setup carrier (section 3.2: ESP32-S3 only, setup mode only, NUS line framing, `session.start`, encrypted frames, setup code, join events, residual risk DEV-330), and the status table matches the code (noknok_ble 2.0.0). New `docs/esp32-s3-brain.md`: one codebase, per-board `settings.toml` pins, USB host and UART console, BLE, antenna, the S3 id change with CircuitPython 11. Docs only, no code change. Breaking: no.
+
 ## Brain image tools: ESP32-S3 on upstream CircuitPython with USB host - 2026-12-04
 
 - DEV-319 / DEV-322 - the S3 CircuitPython pin moves to upstream `22f8155`, the merge of adafruit/circuitpython#12026 (USB host for the Waveshare ESP32-S3-Zero and the ESP32-S3-DevKitC-1-N8R8; no release contains it yet). The USB-host flags now come from upstream's own board files, so `build_cp_usbhost.sh` adds only the console on UART0 (GPIO43/44) and refuses a pin whose board files lack USB host; `build_brain_s3.py` pins the same commit. The S3 repair page has a new "Updating a brain" box (S3: this page; Pico 2 W: the `.uf2` from the latest brain release with BOOTSEL; the product and module updates arrive over WiFi, the brain software itself only with this manual step). No brain code changed. Breaking: no.
