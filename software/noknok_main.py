@@ -3077,10 +3077,12 @@ def _is_usb_error(e):
     """True for a failure of the USB host side: a USBError (any subclass by name,
     so no import of usb.core on a brain without USB) or a product's own
     'No USB ... module found'."""
-    try:
-        for k in type(e).__mro__:
-            if k.__name__ in ("USBError", "USBTimeoutError"):
-                return True
+    try:                                 # no type.__mro__ in CircuitPython (bench 4 Dec)
+        if type(e).__name__ in ("USBError", "USBTimeoutError"):
+            return True
+        uc = sys.modules.get("usb.core")
+        if uc is not None and isinstance(e, uc.USBError):
+            return True
         return "no usb" in str(e).lower()
     except Exception:
         return False
