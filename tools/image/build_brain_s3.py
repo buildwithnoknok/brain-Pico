@@ -49,8 +49,8 @@ import build_brain_uf2 as pico                # noqa: E402  (Fat16, collect help
 REPO = pico.REPO
 SW = pico.SW
 
-# ── Pinned CircuitPython (D-019): upstream main at this commit, built by build_cp_usbhost.sh ──
-CP_COMMIT = "8a92441725222be40f2b3ae5649dccd150859588"
+# ── Pinned CircuitPython (D-019): upstream main at this commit (merge of adafruit/circuitpython#12026, which turns on USB host for both boards), built by build_cp_usbhost.sh ──
+CP_COMMIT = "22f81551737c1cd05fdcc5249825b8645af2cc67"
 CP_TAG = CP_COMMIT[:7]
 
 ESP32S3_CHIP_ID = 9                           # esp_image_header_t.chip_id
@@ -197,7 +197,7 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
         "image": name, "board": board, "code_version": code, "brain_pico_commit": commit, "dirty": dirty,
         "built_from_commit_time": epoch,
         "circuitpython": {"commit": CP_COMMIT, "board": b["cp_board"], "firmware_bin_sha256": sha256(cp),
-                          "flags": "CIRCUITPY_USB_HOST=1 CIRCUITPY_MAX3421E=0, console UART0 GPIO43/44"},
+                          "flags": "upstream board config (USB host on), console UART0 GPIO43/44"},
         "mpy_cross": ver,
         "partitions": {k: {"offset": "0x%x" % v["offset"], "size": v["size"]} for k, v in pt.items()},
         "fs_partition": {"offset": "0x%x" % ufs["offset"], "size": ufs["size"]},

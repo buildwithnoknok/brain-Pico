@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Brain image tools: ESP32-S3 on upstream CircuitPython with USB host - 2026-12-04
+
+- DEV-319 / DEV-322 - the S3 CircuitPython pin moves to upstream `22f8155`, the merge of adafruit/circuitpython#12026 (USB host for the Waveshare ESP32-S3-Zero and the ESP32-S3-DevKitC-1-N8R8; no release contains it yet). The USB-host flags now come from upstream's own board files, so `build_cp_usbhost.sh` adds only the console on UART0 (GPIO43/44) and refuses a pin whose board files lack USB host; `build_brain_s3.py` pins the same commit. The S3 repair page has a new "Updating a brain" box (S3: this page; Pico 2 W: the `.uf2` from the latest brain release with BOOTSEL; the product and module updates arrive over WiFi, the brain software itself only with this manual step). No brain code changed. Breaking: no.
+
 ## noknok 1.38, noknok_usb 1.9 - 2026-12-04
 
 - DEV-303 (bench find) - a cheap USB-A hub on J2 can drop its devices so that they stay listed by `usb.core.find()` but every read fails; a gone module was then never found again (product kept running, rings dark). `noknok_usb` 1.9: a module gone for 3 s whose re-find sees such a stale entry power-cycles the USB port through the PicoHub (`cycle_rail("usb", 500 ms)`), at most once per 30 s for all modules; a really unplugged module is not listed and never triggers it. `noknok` 1.38: `enumerate_usb()` hands the PicoHub's rail cycle to `noknok_usb.set_port_cycler()`. Without a PicoHub nothing changes. Host test `tools/test_dev303_usb_retry.py` (part 1b). Breaking: no.

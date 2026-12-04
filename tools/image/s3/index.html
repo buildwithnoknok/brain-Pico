@@ -23,6 +23,8 @@ exactly the parts listed in manifest-recovery.json / manifest-wipe.json.
   .box h2 { margin-top: 0; font-size: 1.15rem; }
   .warn { background: #fff6e5; border-color: #f0c36d; }
   .test { background: #ffecec; border-color: #e05a5a; }
+  .note { background: #f5ecff; border-color: #c79cf5; }
+  ul li { margin-bottom: .5rem; }
   code { background: #f3f3f3; padding: 0 .25rem; border-radius: 4px; }
   esp-web-install-button button { background: #8B00F3; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
   small { color: #666; }
@@ -38,6 +40,21 @@ exactly the parts listed in manifest-recovery.json / manifest-wipe.json.
 It is published so the noknok team and curious makers can try the repair path. Use it only on an
 ESP32-S3 board you are happy to experiment with. Your noknok products run on the Raspberry Pi
 Pico 2 W brain: never use this page for those.</p>
+</div>
+
+<div class="box note">
+<h2>Updating a brain</h2>
+<ul>
+  <li><b>ESP32-S3 brain:</b> use this page. The <b>Repair</b> button below also updates: it writes the newest
+      brain software over USB and keeps your WiFi and settings.</li>
+  <li><b>Raspberry Pi Pico 2 W brain:</b> download <code>noknok-brain-recovery.uf2</code> (keeps WiFi and settings)
+      from the <a href="https://github.com/buildwithnoknok/brain-Pico/releases/latest">latest brain release</a>
+      and check it against its <code>.sha256</code> file if you like. Hold the white <b>BOOTSEL</b> button while you plug the
+      Pico into the computer, then drag the file onto the <code>RP2350</code> drive that appears. The Pico restarts by
+      itself. <code>noknok-brain-wipe.uf2</code> does the same and also forgets WiFi and settings (factory reset).</li>
+  <li>With WiFi, a brain fetches its product program and its modules' updates from GitHub by itself. The brain
+      software underneath (CircuitPython and the noknok files) only changes with this manual step.</li>
+</ul>
 </div>
 
 <p>Use this page when the brain does not start any more, keeps restarting, or behaves strangely after
