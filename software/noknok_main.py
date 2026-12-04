@@ -1,6 +1,12 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.66 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.67 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.67 (Sue): DEV-335 / DEV-334 - the DEV-331 64 KB TLS block is held only in a "TLS run" (nvm[25]):
+#   a boot that finds TLS work (module update check due, product switch, product missing) reloads into
+#   one, does the work there and reloads before the product. Holding the block in the product's VM
+#   (CircuitPython adds a new 64 KB heap area for it) left the brain deaf on the network ~1 s after
+#   the product started, every boot (DEV-335), and is the VM where the product hit MemoryError after
+#   the PicoHub hard reset (DEV-334). CODE_VERSION now matches the header (was left at 0.65).
 # v0.66 (Sue): DEV-303 - a product that dies with a USB error (usb.core.USBError, or "No USB ... found") is
 #   restarted by a HARD reset (strikes kept through nvm[24]), not a soft reload: on the rev 1.0 PicoHub
 #   (RP2350-E9, no D+/D- pull-downs) a soft reload leaves the PIO-USB host blind, so the modules were
@@ -612,7 +618,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.65"
+CODE_VERSION = "0.67"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1056,7 +1062,7 @@ def _hard_reset_if_needed():
     marker is set first, so the run after the reset skips the pass (DEV-132)."""
     if _hard_reset_why is None:
         return
-    if _ota_went_online:
+    if _ota_went_online or _tls_run:
         try:
             microcontroller.nvm[POST_OTA_NVM_INDEX] = POST_OTA_MAGIC
         except Exception:
@@ -2429,6 +2435,53 @@ def _free_tls_room():
         _tls_room = None
         gc.collect()
 
+# ── TLS runs (DEV-335 / DEV-334) ────────────────────────────────────────────────
+# The 64 KB block above must NEVER be taken in a VM that then runs the product.
+# Bench, Pi4RFID, code.py 0.66, Smart Lamp Maxi + LEDs 16x (4 Dec 2026): taking it, even
+# only over the Store load and freed again before the WiFi join, left the brain deaf on
+# every boot ~1 s after the product started (no ARP answer, no ping, no /rpc, while
+# wifi.radio.connected stayed True and the product ran). Without the block: reachable
+# for the whole run (125/125 pings). The block does not come from the existing Python
+# heap: CircuitPython adds a NEW 64 KB heap area for it (gc total 278 KB -> 344 KB),
+# taken from the memory the WiFi stack and the USB host share; once the USB host has
+# come up in the boot Conductor that VM's network stack no longer receives. The same
+# VM is where the product crashed with MemoryError (3112 / 2207 bytes) after the PicoHub
+# hard reset (DEV-334). gc.collect() cannot undo it; a fresh VM does.
+# So the block is held only in a "TLS run": a boot that finds TLS work to do (the daily
+# module update check, a product switch, a missing product) sets nvm[25] and reloads;
+# the next run takes the block before the Store, does the TLS work, and then always
+# reloads (or hard-resets) before the product, with the post-OTA marker set so the pass
+# is not repeated. Costs one reload (~5 s) only on those boots; every other boot, and
+# every product, runs in a VM that never held the block.
+TLS_RUN_NVM_INDEX = 25               # one byte; free (0 crash, 1-4 OTA time, 5 post-OTA, 6-22 safe mode, 24 USB crash)
+TLS_RUN_MAGIC     = 0x5A
+_tls_run          = False            # this run IS a TLS run (block held, no product here)
+
+def _take_tls_run_marker():
+    """True (and clears it) when the previous run asked for a TLS run."""
+    try:
+        if microcontroller.nvm[TLS_RUN_NVM_INDEX] == TLS_RUN_MAGIC:
+            microcontroller.nvm[TLS_RUN_NVM_INDEX] = 0
+            return True
+    except Exception:
+        pass
+    return False
+
+def _need_tls_run(why):
+    """Called where TLS work starts. In a TLS run: return (the block is ready). Else ask
+    for one and reload (never returns); if the marker cannot be written, carry on here
+    without the block (the pre-0.63 behaviour) rather than loop."""
+    if _tls_run:
+        return
+    try:
+        microcontroller.nvm[TLS_RUN_NVM_INDEX] = TLS_RUN_MAGIC
+    except Exception as e:
+        log(f"[boot] cannot set the TLS-run marker ({e!r}) — {why} without the TLS room")
+        return
+    _release_conductor()
+    log(f"[boot] {why} — reloading into a TLS run (DEV-335)")
+    supervisor.reload()
+
 # Official module registry: module type -> where that module publishes its
 # firmware index. One fetch, and the only place a module repo's location is
 # written down — adding a module type is a line in that file, not a Pico update.
@@ -2907,8 +2960,9 @@ def _take_post_ota_marker():
     return False
 
 def _reload_for_clean_heap():
-    """After an online OTA pass: set the marker and reload. No marker, no reload."""
-    if not _ota_went_online:
+    """After an online OTA pass, or at the end of any TLS run (DEV-335): set the marker and
+    reload. No marker, no reload."""
+    if not (_ota_went_online or _tls_run):
         return
     try:
         microcontroller.nvm[POST_OTA_NVM_INDEX] = POST_OTA_MAGIC
@@ -3257,7 +3311,8 @@ def check_and_flash_modules(module_firmware):
     if not _ota_check_due():
         _rescue_from_cache("update check not due (last < 24 h ago)")
         return
-    _ota_went_online = True          # from here on the heap gets churned (DEV-132)
+    _need_tls_run("module update check due")   # DEV-335: reloads unless this is the TLS run
+    _ota_went_online = True         # from here on the heap gets churned (DEV-132)
     # Resolve the manifest's floors into concrete versions + URLs via the module
     # registry. Two small JSON fetches; everything downstream then works on the
     # {version, url} shape firmware_report() has always taken.
@@ -3802,8 +3857,13 @@ def main():
         _boot_hold_reset_check()         # v0.18: button held from power-on? wipe + AP
         nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround, see main())")
         supervisor.reload()
-    _hold_tls_room()                     # DEV-331: before the Store's first use
+    global _tls_run
+    _tls_run = _take_tls_run_marker()    # DEV-335: the block only where no product runs
+    if _tls_run or _crash_count() >= CRASH_MAX:   # parked: only re-fetches, then reloads
+        _hold_tls_room()                 # DEV-331: before the Store's first use
     log_new_boot()
+    if _tls_run:
+        log("[boot] TLS run: 64 KB held for HTTPS; reloads before the product (DEV-335)")
     log("[boot] noknok Pico W — starting")
     log("[boot] board " + _board_line())          # DEV-320: detected, never configured
     global _skip_ota_once
@@ -3869,6 +3929,7 @@ def main():
         # replace the running one. A failure keeps the old product and says so.
         switch = nk.store().get(SWITCH_STORE_KEY)
         if isinstance(switch, dict) and switch.get("script_url"):
+            _need_tls_run("product switch pending")      # DEV-335: download in a TLS run
             nk.store().delete(SWITCH_STORE_KEY)          # one attempt per request
             if install_product(switch["script_url"], switch.get("manifest_url")):
                 # Only now does the brain "become" the new product.
@@ -3898,6 +3959,7 @@ def main():
             run_product(connected=True)
         else:
             log("[boot] product.py missing — will download")
+            _need_tls_run("product download")            # DEV-335: download in a TLS run
             if install_product(creds.get("script_url"), creds.get("manifest_url")):
                 log("[boot] download OK — reloading to run product.py")
                 supervisor.reload()
@@ -3909,6 +3971,7 @@ def main():
             # Offline: the product runs anyway. No OTA, no NTP; a module parked
             # after a power cut is still rescued, from the on-device cache.
             log("[boot] offline — running the product without updates")
+            _reload_for_clean_heap()     # DEV-335: a TLS run never runs the product
             rescue_offline()
             alert_customer()
             _hard_reset_if_needed()      # DEV-133/134: a USB module was rescued

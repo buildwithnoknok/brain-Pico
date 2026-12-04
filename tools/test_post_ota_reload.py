@@ -88,6 +88,7 @@ def new_run():
     """What main() does at the start of every run."""
     ns["_ota_went_online"] = False
     ns["_skip_ota_once"] = ns["_take_post_ota_marker"]()
+    ns["_tls_run"] = ns["_take_tls_run_marker"]()      # DEV-335
 
 
 def reloads():
@@ -109,8 +110,20 @@ ns["check_and_flash_modules"]({"buzzer": {"min": "1.0.0"}})
 check("quiet boot -> no network flag", ns["_ota_went_online"] is False)
 check("  ...no reload, marker untouched", not reloads() and nvm[I] == 0)
 
+print("\ndue, not a TLS run yet (DEV-335)")
+new_run()
+ns["_ota_check_due"] = lambda: True
+ns["_release_conductor"] = lambda: None
+try:
+    ns["check_and_flash_modules"]({"buzzer": {"min": "1.0.0"}})
+    asked = False
+except Reloaded:
+    asked = True
+check("reloads into a TLS run before going online", asked and ns["_ota_went_online"] is False)
+
 print("\ndue, registry unreachable (stays due tomorrow)")
 new_run()
+check("this run is the TLS run", ns["_tls_run"] is True)
 ns["_ota_check_due"] = lambda: True
 ns["_resolve_module_firmware"] = lambda s, mf: ({}, None)
 sessions.clear(); rescues.clear()
