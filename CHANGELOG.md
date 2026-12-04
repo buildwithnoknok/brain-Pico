@@ -6,7 +6,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
 ## code.py 0.66, noknok_usb 1.8 - 2026-12-04
 
-- DEV-303 - a transient USB write error no longer costs the product. `noknok_usb` 1.8: `_send()` retries a failed write once (after the TinyUSB back-off; a module that just went gone is re-found first); it still never raises into the product (DEV-319 rule kept, which is stricter than the ticket's "raise on the second failure"). code.py 0.66: a product that dies of a USB error (`USBError`, "No USB ... found") on a brain with USB host pins is restarted with a hard reset instead of a soft reload, so the PIO-USB host on the rev 1.0 PicoHub comes back (DEV-190); the strike count survives through `nvm[24]`, so a persistent fault still parks after 3. Host test `tools/test_dev303_usb_retry.py`. Breaking: no.
+- DEV-303 - a transient USB write error no longer costs the product. `noknok_usb` 1.8: `_send()` retries a failed write once (after the TinyUSB back-off; a module that just went gone is re-found first); it still never raises into the product (DEV-319 rule kept, which is stricter than the ticket's "raise on the second failure"). code.py 0.66: a product that dies of a USB error (`USBError`, "No USB ... found") on a brain with USB host pins is restarted with a hard reset instead of a soft reload, so the PIO-USB host on the rev 1.0 PicoHub comes back (DEV-190); the strike count survives through `nvm[24]`, so a persistent fault still parks after 3. Host test `tools/test_dev303_usb_retry.py`. Bench fix the same day (e8bba6f): the USB-error check no longer uses `type.__mro__` (CircuitPython has none, so on the board the hard reset never fired). Breaking: no.
 
 ## code.py 0.65, noknok 1.37, noknok_install 1.0.0 - 2026-12-04
 

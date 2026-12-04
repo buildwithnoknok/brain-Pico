@@ -134,5 +134,20 @@ check("USBError but no USB host: soft reload", crash_with(USBError("x"), False) 
 check("other error with USB host: soft reload", crash_with(ValueError("x"), True) == "soft")
 check("subclass of USBError by name", crash_with(type("USBTimeoutError", (Exception,), {})("t"), True) == "hard")
 
+
+class _NoMro(type):
+    """CircuitPython types have no __mro__ (bench 4 Dec): the check must not need it."""
+    def __getattribute__(cls, n):
+        if n == "__mro__":
+            raise AttributeError("no __mro__ in CircuitPython")
+        return type.__getattribute__(cls, n)
+
+
+_SE = _NoMro("SystemExit", (Exception,), {})
+check("no __mro__: 'No USB' SystemExit still hard-resets",
+      crash_with(_SE("No USB LEDs module found - check wiring."), True) == "hard")
+_UE = _NoMro("USBError", (Exception,), {})
+check("no __mro__: USBError still hard-resets", crash_with(_UE("x"), True) == "hard")
+
 print("\nFAILED %d" % fails if fails else "\nall passed")
 sys.exit(1 if fails else 0)
