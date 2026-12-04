@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.38"   # 1.38 = DEV-303: enumerate_usb() lets noknok_usb power-cycle J2 via the PicoHub
+__version__ = "1.39"   # 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -2580,10 +2580,12 @@ class Conductor:
         return None                                       # nothing at 0x7E — normal
 
     # First stage-1 per flash layout (0xB1 byte 4) that answers 0xB4 at 0x7E (DEV-21
-    # rescue; DEV-22): V003 (layout 2) from 1.3.0 with the type it kept, X035 (layout 3,
-    # PicoHub) from 1.1.0 with its fixed 0x07. Older stage-1s and unknown layouts never
-    # get the new command. Versions are per chip family: never compare across layouts.
-    _BL_GET_ID_SINCE = {2: (1, 3, 0), 3: (1, 1, 0)}
+    # rescue; DEV-22): V003 (layout 2) from 1.3.0 with the type it kept. The X035 (layout 3,
+    # PicoHub) entry "from 1.1.0" is gone (1.39): that stage-1 was dropped (DEV-317 cancelled,
+    # code removed in module-I2C-bootloader 45909a0), so no PicoHub answers 0xB4. Older
+    # stage-1s and unknown layouts never get the new command. Versions are per chip family:
+    # never compare across layouts.
+    _BL_GET_ID_SINCE = {2: (1, 3, 0)}
 
     def _rescue_on(self, f, st, bus_name, get_image, logfn, bus=None):
         """rescue_parked_module() for the module parked at 0x7E on one bus."""

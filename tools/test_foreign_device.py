@@ -590,7 +590,7 @@ lines = []
 CASES = (  # (0xB1 reply = proto, maj, min, patch, layout), type at 0x7E, expected mf key / None
     ("V003 stage-1 1.3.0 (layout 2)", (1, 1, 3, 0, 2), 0x02, "knob"),
     ("V003 stage-1 1.2.0 (layout 2)", (1, 1, 2, 0, 2), 0x02, None),
-    ("X035 stage-1 1.1.0 (layout 3, PicoHub)", (1, 1, 1, 0, 3), 0x07, "picohub"),
+    ("X035 stage-1 1.1.0 (layout 3, PicoHub; dropped, noknok 1.39)", (1, 1, 1, 0, 3), 0x07, None),
     ("X035 stage-1 1.0.0 (layout 3)", (1, 1, 0, 0, 3), 0x07, None),
     ("unknown layout 9, stage-1 2.0.0", (1, 2, 0, 0, 9), 0x02, None),
 )

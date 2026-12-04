@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok 1.39 - 2026-12-05
+
+- Housekeeping (DEV-317 follow-up, reported with DEV-335) - `_BL_GET_ID_SINCE` no longer lists the X035 (PicoHub, layout 3) stage-1 1.1.0: that version was dropped when DEV-317 was cancelled (code removed in module-I2C-bootloader `45909a0`), so no PicoHub answers 0xB4 at 0x7E. A parked PicoHub missing from the module state is rescued exactly as before (by its saved state); only the never-reachable 0xB4 identify branch is gone. Breaking: no.
+
 ## code.py 0.67 - 2026-12-04
 
 - DEV-335 / DEV-334 - a Pico brain with a USB module (Smart Lamp Maxi + LEDs 16x) went deaf on the network about 1 s after the product started, on every boot: no ping, no `/rpc`, "No route to host", while WiFi stayed associated and the product kept running. Bench-bisected on Pi4RFID to the DEV-331 64 KB TLS block: CircuitPython adds a new 64 KB heap area for it, taken from the memory the WiFi stack and the USB host share, and the VM that held it lost its network receive path once the boot Conductor had started the USB host. That same VM is where the product hit `MemoryError` (3112 / 2207 bytes) after the PicoHub hard reset (DEV-334). The block is now held only in a "TLS run" (`nvm[25]`): a boot that finds TLS work (the daily module update check is due, a product switch is pending, the product is missing) reloads into one, does the HTTPS work there with the block (DEV-331 kept: the registry fetch still fails without it), and always reloads before the product. Every product now runs in a VM that never held the block. Cost: one extra reload (~5 s) on those boots only. `CODE_VERSION` (`hello` "code") now matches the file header. Host tests: new `tools/test_dev335_tls_run.py`, `tools/test_post_ota_reload.py` covers the TLS-run reload. Breaking: no.
