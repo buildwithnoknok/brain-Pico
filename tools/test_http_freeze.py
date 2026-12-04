@@ -178,7 +178,10 @@ HEAD = (b"POST /rpc HTTP/1.1\r\nHost: brain\r\nContent-Type: application/json\r\
 HEAD_KA = HEAD.replace(b"Connection: close\r\n", b"")      # HTTP/1.1: keep by default
 Safe = noknok_rpc._safe_server_class()
 DL = noknok_rpc.REQUEST_DEADLINE
-FAST = int(noknok_rpc.FIRST_WAIT * 1000) + 20          # ms: one pass may wait FIRST_WAIT
+# ms: one pass may wait FIRST_WAIT, plus host scheduler slack. DEV-294/DEV-328: 20 ms was
+# too tight on a busy Windows host (10 ms sleeps take ~16 ms; one run held 71 ms and
+# failed). 60 ms is still far below what the bugs hold (>= 500 ms, or a spin).
+FAST = int(noknok_rpc.FIRST_WAIT * 1000) + 60
 
 
 def one(script, cls=Safe, limit=4.0):

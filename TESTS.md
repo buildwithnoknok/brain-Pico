@@ -21,9 +21,10 @@ Run from the repo root on any PC with Python 3. Each prints `PASS`/`ALL PASS` or
 for t in tools/test_*.py; do python $t || echo "FAILED: $t"; done
 ```
 
-Two exceptions: `tools/test_maxi_tz.py` needs a Linux host (it uses `time.tzset`) and `TZ=UTC`;
-`tools/test_display_fallback.py` imports `display_sim` from `tools/`, so run it as `python tools/test_display_fallback.py`
-(not with `python -I`). Run the host tests after any change to `software/`. A change that touches the Store,
+All of them also run with `python -I` (isolated mode), on Windows and Linux. Some print `SKIPPED` and exit 0
+when an outside input is missing: `test_maxi_toggle.py` / `test_maxi_tz.py` need the `poc` repo cloned next to
+brain-Pico, `test_maxi_tz.py` also a tz database (Windows Python has none: `pip install tzdata`, or run it on
+Linux), `test_brain_uf2.py` the pinned UF2 and mpy-cross. Run the host tests after any change to `software/`. A change that touches the Store,
 `boot.py` or the boot path needs the bench tests below as well.
 
 ## Bench tests on the brain (power-loss policy, DEV-18 / DEV-76)

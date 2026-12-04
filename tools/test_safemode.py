@@ -65,6 +65,7 @@ class _Reason:
 mc = types.ModuleType("microcontroller")
 mc.nvm = Nvm()
 mc.reset = _reset
+mc.cpu = types.SimpleNamespace(uid=bytes([0x82, 0x32, 0xA3, 0x24]))  # DEV-294/DEV-328: code.py names its hotspot by the id
 sys.modules["microcontroller"] = mc
 sv = types.ModuleType("supervisor")
 sv.runtime = types.SimpleNamespace(safe_mode_reason=_Reason())

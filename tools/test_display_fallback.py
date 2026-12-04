@@ -6,7 +6,9 @@
 # "region 'bell' is off the panel" after a disturbed cold boot).
 #
 #   python tools/test_display_fallback.py      -> "N/N passed", exit 1 on a failure
+import os
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # DEV-294/DEV-328: python -I drops it
 from display_sim import FakeI2C, VirtualPanel, _stub_modules
 
 _stub_modules()
