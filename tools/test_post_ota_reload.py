@@ -58,7 +58,8 @@ nvm = bytearray(4096)
 for name in ("busio", "board", "digitalio", "socketpool", "ssl"):
     stub(name)
 stub("adafruit_requests", Session=Session)
-stub("microcontroller", nvm=nvm)
+stub("microcontroller", nvm=nvm,
+     cpu=types.SimpleNamespace(uid=bytes([0x82, 0x32, 0xA3, 0x24])))  # DEV-294/DEV-328: code.py names its hotspot by the id
 stub("supervisor", reload=_reload, runtime=_Any())
 stub("wifi", radio=_Any())
 stub("adafruit_connection_manager", get_radio_socketpool=lambda r: _Any(),

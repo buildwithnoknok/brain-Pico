@@ -35,7 +35,8 @@ def stub(name, **attrs):
 for name in ("busio", "board", "digitalio", "socketpool", "ssl", "adafruit_requests",
              "adafruit_connection_manager"):
     stub(name)
-stub("microcontroller", nvm=bytearray(4096))
+stub("microcontroller", nvm=bytearray(4096),
+     cpu=types.SimpleNamespace(uid=bytes([0x82, 0x32, 0xA3, 0x24])))  # DEV-294/DEV-328: code.py names its hotspot by the id
 stub("supervisor", reload=lambda: None, runtime=_Any())
 stub("wifi", radio=_Any(), AuthMode=_Any())
 stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST")

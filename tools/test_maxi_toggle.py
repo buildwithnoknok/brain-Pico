@@ -107,6 +107,9 @@ nk.Conductor = Conductor
 for n in ("BLACK", "WHITE", "GREY", "DARK_GREY", "LANDSCAPE"):
     setattr(nk, n, 0)
 
+if not os.path.exists(script):                  # DEV-294/DEV-328: no poc clone next to brain-Pico
+    print("SKIPPED: %s not found (clone poc next to brain-Pico)" % script)
+    sys.exit(0)
 src = open(script, encoding="utf-8").read()
 fails = 0
 

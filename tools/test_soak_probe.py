@@ -178,6 +178,34 @@ busio = types.ModuleType("busio")
 busio.I2C = FakeBus
 sys.modules["busio"] = busio
 mf = types.ModuleType("module_flasher")
+
+
+class FakeFlasher:
+    """DEV-294/DEV-328: the bootloader round trip noknok.Conductor._adopt_orphan() uses
+    (0xB0 -> bootloader at 0x7E -> boot -> the app restarts unassigned). A restore that
+    finds another firmware than the saved one (the glitch case) re-enumerates the module
+    this way; with an empty stub the round trip failed and the module was lost."""
+
+    def __init__(self, bus):
+        self.m = None
+
+    def enter_bootloader(self, addr):
+        for m in WIRED:
+            if not m.silent and NOW[0] >= m.up_at and m.address == addr:
+                self.m = m
+
+    def wait_for_bootloader(self, timeout=1.0):
+        if self.m is None:
+            raise OSError(19)
+
+    def boot(self):
+        self.m.address = None                 # app restarts at 0x7F, unassigned
+
+    def wait_for_bootloader_gone(self, timeout=2.0):
+        pass
+
+
+mf.ModuleFlasher = FakeFlasher
 sys.modules["module_flasher"] = mf
 
 for k, v in (("NOKNOK_I2C_SDA", "GP10"), ("NOKNOK_I2C_SCL", "GP11")):

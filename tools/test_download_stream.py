@@ -75,7 +75,8 @@ class Session:
 for name in ("busio", "board", "digitalio", "socketpool", "ssl"):
     stub(name)
 stub("adafruit_requests", Session=Session)
-stub("microcontroller", nvm=bytearray(4096))
+stub("microcontroller", nvm=bytearray(4096),
+     cpu=types.SimpleNamespace(uid=bytes([0x82, 0x32, 0xA3, 0x24])))  # DEV-294/DEV-328: code.py names its hotspot by the id
 stub("supervisor", reload=lambda: None, runtime=_Any())
 stub("wifi", radio=_Any())
 stub("adafruit_connection_manager", get_radio_socketpool=lambda r: _Any(),
