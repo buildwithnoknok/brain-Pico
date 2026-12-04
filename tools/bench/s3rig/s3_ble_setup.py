@@ -14,6 +14,10 @@
 #                                         from s3rig.json, usually agent24-open). The join itself is checked on
 #                                         the console (s3_console.py wait "Connected").
 #   s3_ble_setup.py wrongpop              a session with a WRONG code must fail (encrypted hello refused)
+#   s3_ble_setup.py plaintext             no session: hello answered, provision/factory_reset/... refused
+#   s3_ble_setup.py lockout               wrong code -> link dropped, next session.start refused ("locked")
+#   provision now also sends the DEV-141 ack and waits for the brain's pushed join events (code.py 0.58+):
+#   PASS = a "connected" event before the brain resets.
 #   common: --prefix noknok-setup-xxxx (pick one brain), --scan 10, --json out.json
 #   Before every run the standard bench code (~/.bench-ble-code, D-017) is written into the brain over the
 #   console (s3_pop.install, brain restarts); --no-install skips that (brain already has it, or no console).
@@ -163,15 +167,83 @@ async def run(mode, prefix, scan_s, pop, ssid, res):
             return 1
         if mode == "check":
             return 0
-        p = await link.secure(s, 3, "provision", {"ssid": ssid, "password": "", "join_id": "dev326-%d" % int(time.time())}, 60)
+        jid = "dev326-%d" % int(time.time())
+        p = await link.secure(s, 3, "provision", {"ssid": ssid, "password": "", "join_id": jid}, 60)
         res["provision"] = {k: p.get(k) for k in ("ok", "accepted", "mode", "join_id", "reason", "error") if k in p}
-        return 0 if (p.get("accepted") or p.get("ok")) else 1
+        if not (p.get("accepted") or p.get("ok")):
+            return 1
+        # DEV-141 ack (like the app), then the brain pushes the join result over BLE (DEV-274, code.py 0.58+):
+        # encrypted event lines {"event": "join", "state": "joining" | "connected" | "failed", ...}.
+        # Note: during the join itself (up to ~30 s) the brain does not serve BLE; the link stays up.
+        try:
+            await link.secure(s, 4, "hello", {"ack": p.get("join_id") or jid}, 10)
+        except Exception as e:                 # older brain / lost reply: the join still runs
+            res["ack_error"] = str(e)
+        res["events"] = []
+        end = time.monotonic() + 90
+        while time.monotonic() < end:
+            try:
+                line = await asyncio.wait_for(link.lines.get(), end - time.monotonic())
+            except asyncio.TimeoutError:
+                break
+            ev = s.open(json.loads(line))
+            res["events"].append({k: ev.get(k) for k in ("event", "state", "ok", "reason", "join_id", "ip") if k in ev})
+            if ev.get("state") in ("connected", "failed"):
+                break
+        last = res["events"][-1] if res["events"] else {}
+        return 0 if last.get("state") == "connected" else 1
+    return 1
+
+
+async def run_plain(mode, prefix, scan_s, pop, res):
+    """plaintext: no session -> hello answered, secret/state-changing ops refused.
+    lockout: a wrong code -> link dropped with retry_s, the next session.start is refused ("locked")."""
+    from bleak import BleakClient
+    dev, info = await find(prefix, scan_s)
+    if dev is None:
+        res["error"] = "no brain advertising %s* (BLE setup mode on? adapter powered?)" % prefix
+        return 2
+    res["brain"] = info
+    if mode == "plaintext":
+        async with BleakClient(dev, timeout=20) as c:
+            link = Link(c)
+            await link.start()
+            h = await link.raw({"id": 1, "op": "hello"})
+            res["hello"] = bool(h.get("ok"))
+            res["refused"] = {}
+            for i, (op, args) in enumerate((("provision", {"ssid": "x", "password": "y"}),
+                                            ("factory_reset", {}), ("reboot", {}), ("wifi.scan", {}),
+                                            ("settings.set", {}), ("roles.assign", {})), 2):
+                r = await link.raw({"id": i, "op": op, "args": args})
+                res["refused"][op] = r.get("error") == "encryption required"
+            return 0 if res["hello"] and all(res["refused"].values()) else 1
+    # lockout
+    async with BleakClient(dev, timeout=20) as c:
+        link = Link(c)
+        await link.start()
+        s = AppSession(pop + b"-wrong")
+        r = await link.raw({"id": 1, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+        s.finish(r["pub"], r["nonce"])
+        bad = await link.raw(s.seal({"id": 2, "op": "hello", "args": {}}))
+        res["first"] = {k: bad.get(k) for k in ("error", "retry_s") if k in bad}
+    await asyncio.sleep(2)
+    dev, _ = await find(prefix, scan_s)
+    if dev is None:
+        res["error"] = "brain did not advertise again after the dropped link"
+        return 1
+    async with BleakClient(dev, timeout=20) as c:
+        link = Link(c)
+        await link.start()
+        s = AppSession(pop)
+        r = await link.raw({"id": 3, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+        res["second"] = {k: r.get(k) for k in ("ok", "error", "retry_s") if k in r}
+    return 0 if res["first"].get("error") == "bad frame" and res["second"].get("error") == "locked" else 1
 
 
 def main():
     c = conf()
     ap = argparse.ArgumentParser(description="DEV-326 BLE setup client for the S3 rig (setup code from a file)")
-    ap.add_argument("mode", choices=["check", "provision", "wrongpop"])
+    ap.add_argument("mode", choices=["check", "provision", "wrongpop", "plaintext", "lockout"])
     ap.add_argument("--prefix", default=c.get("ble_prefix", "noknok-setup"))
     ap.add_argument("--scan", type=float, default=10)
     ap.add_argument("--ssid", default=c.get("ssid", "agent24-open"))
@@ -189,7 +261,10 @@ def main():
                 raise SystemExit2("could not write the bench code into the brain (console port in s3rig.json?)")
             res["installed"] = True
             time.sleep(8)                       # code.py restarts and starts advertising
-        rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res))
+        if a.mode in ("plaintext", "lockout"):
+            rc = asyncio.run(run_plain(a.mode, a.prefix, a.scan, pop, res))
+        else:
+            rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res))
     except SystemExit2 as e:
         res["error"], rc = str(e), 2
     except Exception as e:  # noqa: BLE001 - one verdict line, never a traceback with secrets in locals

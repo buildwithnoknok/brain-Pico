@@ -572,7 +572,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.57"
+CODE_VERSION = "0.58"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -2030,8 +2030,84 @@ def _join_failed(ssid, reason, attempts, detail):
     _last_join = {"join_id": pending.get("join_id"), "ssid": ssid, "ok": False,
                   "reason": reason, "attempts": attempts, "detail": detail}
     _field_alerts.append("wifi join failed: %s" % reason)
+    _ble_event("failed", reason=reason, attempts=attempts)
     alert_customer()
     _blink_onboard_led()
+
+# ── BLE setup carrier (DEV-274; ESP32-S3 brains only) ──────────────────────────
+# Boards whose CircuitPython has native BLE (ESP32-S3; NOT the Pico W / Pico 2 W)
+# also offer setup over Bluetooth LE: the same Dispatcher ops as POST /rpc, carried
+# over the Nordic UART Service and encrypted (noknok_ble_session: X25519 + setup code
+# (PoP), AES-CTR + HMAC). Only `hello` is answered on a plaintext link. The phone never
+# has to leave its own WiFi. Advertised name = the hotspot name.
+# Started ONLY in setup mode (inside run_ap_provisioning), and setup mode is only ever
+# left through nk.hard_reset(): no supervisor.reload() is reachable after the start,
+# and the adapter is never disabled (both hard-fault on CircuitPython with BLE up).
+# settings.toml: NOKNOK_BLE = 0 turns it off; NOKNOK_BLE_POP = "<code>" sets the setup
+# code (default BLE_POP_DEFAULT until per-device label codes exist, decision 19 Nov 2026).
+BLE_POP_DEFAULT = "4242"
+BLE_DEAD_RESET_S = 30    # BLE stack errors for this long -> reset the brain
+_ble = None
+_ble_err_next = 0
+_ble_err_since = None    # monotonic time of the first BluetoothError in a row
+
+def _start_ble_setup():
+    global _ble
+    if _ble is not None or str(nk.env("NOKNOK_BLE", "1")).strip() == "0":
+        return
+    try:
+        import noknok_ble
+        if not noknok_ble.available():
+            return                                   # Pico: no native BLE, hotspot only
+        pop = str(nk.env("NOKNOK_BLE_POP", "") or "").strip() or BLE_POP_DEFAULT
+        _ble = noknok_ble.BleCarrier(rpc.dispatcher(), AP_SSID, log, pop=pop.encode())
+        _ble.start()
+        log("[ble] setup over Bluetooth LE as '%s' (noknok_ble %s, code %s)"
+            % (AP_SSID, noknok_ble.__version__,
+               "default" if pop == BLE_POP_DEFAULT else "from settings"))
+    except Exception as e:
+        _ble = None
+        log(f"[ble] setup carrier not started ({e!r}) - hotspot only")
+
+def _serve_setup():
+    """One service pass in setup mode: the HTTP /rpc carrier (+ deferred work)
+    and, where present, the BLE carrier."""
+    rpc.service(force=True)
+    _poll_ble()
+
+def _poll_ble():
+    global _ble_err_next, _ble_err_since
+    if _ble is None:
+        return
+    try:
+        _ble.poll()
+        _ble_err_since = None
+    except Exception as e:
+        now = time.monotonic()
+        if now >= _ble_err_next:                     # one line per 10 s at most
+            _ble_err_next = now + 10
+            log(f"[ble] poll error: {e!r}")
+        # Exploration soak (Nov 2026): a dead BLE stack (BluetoothError, e.g. 0x0207)
+        # never recovers by itself; only a reset frees it. Without this the brain
+        # would sit in setup mode with BLE dead forever.
+        if type(e).__name__ == "BluetoothError":
+            if _ble_err_since is None:
+                _ble_err_since = now
+            elif now - _ble_err_since > BLE_DEAD_RESET_S:
+                event("[BLE] stack dead for %d s - reset" % BLE_DEAD_RESET_S)
+                nk.hard_reset()
+
+def _ble_event(state, **extra):
+    """Push the setup join state to a BLE app with an encrypted session (no-op
+    otherwise): {"event": "join", "state": joining|connected|failed, "join_id", ...}.
+    The HTTP app cannot get these (its hotspot is down during the join); a BLE link
+    survives the join, so the app sees "connected" before the brain resets."""
+    if _ble is None:
+        return
+    msg = {"event": "join", "state": state, "join_id": pending.get("join_id")}
+    msg.update(extra)
+    if _ble.push(msg):
+        log(f"[ble] pushed join state '{state}'")
 
 def run_ap_provisioning():
     """
@@ -2052,12 +2128,13 @@ def run_ap_provisioning():
         server = rpc.start_http(pool, port=80, logfn=log).server
         register_routes(server)
         log(f"[ap] HTTP server listening — open http://{ap_ip}  (/rpc + legacy routes)")
+        _start_ble_setup()                   # DEV-274: ESP32-S3 only; once, stays up across AP rebuilds
 
         # Reset state and serve requests until credentials arrive
         pending["ready"] = False
         last_beat = time.monotonic()
         while not pending["ready"]:
-            rpc.service(force=True)          # poll + deferred work (reboot etc.)
+            _serve_setup()                   # poll + deferred work (reboot etc.), HTTP + BLE
             now = time.monotonic()
             if now - last_beat > 5:
                 log("[ap] waiting for setup… (server alive)")
@@ -2069,12 +2146,12 @@ def run_ap_provisioning():
         # out (browser form, older app), so a lost frame can be retransmitted.
         end = time.monotonic() + REPLY_GRACE_S
         while time.monotonic() < end and not pending.get("acked"):
-            rpc.service(force=True)
+            _serve_setup()
             time.sleep(0.01)
         if pending.get("acked"):
             log("[ap] App confirmed the reply — dropping the hotspot")
             for _ in range(20):              # ~0.2 s: let the ack's own reply leave
-                rpc.service(force=True)
+                _serve_setup()
                 time.sleep(0.01)
         else:
             log(f"[ap] No ack from the app within {REPLY_GRACE_S} s — continuing")
@@ -2087,6 +2164,7 @@ def run_ap_provisioning():
         rpc.stop_http()                          # listener dies with the AP
         _stop_ap()
         log("[ap] Hotspot stopped — attempting WiFi join")
+        _ble_event("joining", ssid=ssid)     # DEV-274: BLE is not served during the join
 
         # The Pico W radio often fails the FIRST join right after AP mode with
         # "Unknown failure 205", then succeeds on a retry. Try a few times
@@ -2116,7 +2194,12 @@ def run_ap_provisioning():
             if save_wifi_credentials(ssid, pw, su, mf, pid):
                 _install_settings(pending["config_defaults"])
                 log("[boot] Credentials saved — hardware reset into WiFi mode")
-                time.sleep(2)  # let the success page flush to the browser
+                _ble_event("connected", ip=str(wifi.radio.ipv4_address),
+                           device=rpc.device_name())
+                end = time.monotonic() + 2   # let the success page / BLE event flush
+                while time.monotonic() < end:
+                    _poll_ble()
+                    time.sleep(0.05)
                 nk.hard_reset()               # radio off first (DEV-172)
                 return
             # Filesystem read-only (drive visible to a PC): the app already saw

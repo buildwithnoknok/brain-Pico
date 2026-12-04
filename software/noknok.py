@@ -209,7 +209,7 @@ import json
 import os
 import struct
 
-__version__ = "1.34"
+__version__ = "1.35"
 
 try:
     import storage            # CircuitPython only; absent on a host Python
@@ -235,6 +235,16 @@ try:
         _console.write_timeout = 0
 except (ImportError, AttributeError):
     _console = False                  # not CircuitPython: plain print()
+# ESP32-S3 brain (DEV-274): its REPL also lives on a hardware UART (GPIO43/44) that
+# print() feeds and that never blocks on an absent reader. With the USB port in host
+# mode there is no usb_cdc console at all, so without this every brain log line was
+# dropped. The Pico keeps the rule above (no UART console in its build).
+if _console is None:
+    try:
+        if "ESP32" in os.uname().machine:
+            _console = False
+    except Exception:
+        pass
 
 def _print(*args, sep=" ", end="\n"):
     """print() for noknok's own output: never blocks (see above)."""

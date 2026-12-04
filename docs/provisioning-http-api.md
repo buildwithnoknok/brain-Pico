@@ -296,6 +296,44 @@ stored with the credentials so the app can fetch the right `config_schema` later
 Bench: `tools/rpc_call.py <host> <op> ['{json args}']` from the Pi; the smallest product
 that exercises the channel is `software/bench_rpc_product.py` (put as `/data/product.py`).
 
+## BLE setup carrier - ESP32-S3 brains only (DEV-274, code.py 0.58, noknok_ble 1.0.0)
+
+The same `/rpc` ops over Bluetooth LE, so the phone never leaves its own WiFi during setup.
+Only brains whose CircuitPython has native BLE (ESP32-S3) offer it; a Pico 2 W has no BLE and
+serves the hotspot only. It runs **only in setup mode**, next to the hotspot (both at once), and
+stops with the reset that ends setup. `settings.toml`: `NOKNOK_BLE = 0` turns it off;
+`NOKNOK_BLE_POP = "<code>"` sets the setup code (default `4242` until per-device label codes exist).
+
+- **Link:** Nordic UART Service (service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`, app writes RX
+  `...0002...`, brain notifies TX `...0003...`). Advertised name = the hotspot name
+  (`noknok-setup-XXXX`). One JSON object per line (`\n`), both directions; the brain sends 20-byte
+  notification chunks, the app joins them at `\n`. Max request line 2048 bytes.
+- **Plaintext:** only `hello` and the handshake `session.start`. Every other op answers
+  `{"ok": false, "error": "encryption required"}`.
+- **Handshake:** app -> `{"id", "op": "session.start", "args": {"pub": <hex32 X25519>, "nonce": <hex16>}}`;
+  brain -> `{"id", "ok": true, "pub", "nonce", "pop": true, "ms"}`.
+  `K = SHA256("noknok-ble-v1" | shared | app_pub | brain_pub | app_nonce | brain_nonce | setup code)`,
+  `k_enc = SHA256(K | "enc")`, `k_mac = SHA256(K | "mac")`.
+- **After it:** every line is `{"c": <counter>, "e": <hex ciphertext>, "m": <hex HMAC-SHA256[:16]>}`.
+  AES-256-CTR, IV = direction (1 byte: `01` app->brain, `02` brain->app) | 7 zero bytes | counter
+  (8 bytes big-endian); MAC over direction | counter | ciphertext (encrypt-then-MAC). Counters start
+  at 1 per session and must strictly increase. The decrypted payload is a normal `/rpc` request / reply.
+- **Wrong setup code, tampered or replayed frame:** plaintext `{"ok": false, "error": "bad frame",
+  "retry_s": n}`, the brain drops the link and refuses `session.start` with
+  `{"error": "locked", "retry_s"}` for 2, 4, 8 ... (max 60) s; a good frame clears the count.
+- **Join result over BLE (events):** after `provision` (and the DEV-141 `hello args.ack`), the
+  brain pushes encrypted lines **without `id`**:
+  `{"event": "join", "state": "joining", "join_id", "ssid"}`, then either
+  `{"event": "join", "state": "connected", "join_id", "ip", "device"}` (sent ~2 s before the reset
+  into WiFi mode, so the app sees success over BLE, then a disconnect) or
+  `{"event": "join", "state": "failed", "join_id", "reason", "attempts"}` (hotspot and BLE come
+  back; `hello` -> `setup.last_join` as on the hotspot). During the join itself (up to ~30 s) BLE
+  is not served; the link stays up.
+- **Limits:** a link silent for 120 s is dropped (a stuck phone must not block setup). A BLE stack
+  that keeps failing for 30 s resets the brain. Security review: DEV-277 (residual risk of the
+  default code: an active attacker in BLE range during setup who knows `4242`).
+- Bench client: `tools/bench/s3rig/s3_ble_setup.py` (independent implementation with Python
+  `cryptography`); host test `tools/test_dev274_ble_carrier.py`.
 ### Boot note — reload on power-on (17 Sep 2026)
 `main()` reloads itself once on every power-on / hard reset. CircuitPython 10.3.0 on the
 Pico 2 W never associates after a cold boot when a multi-second compile (this file +
