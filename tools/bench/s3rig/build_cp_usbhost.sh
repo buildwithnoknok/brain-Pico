@@ -11,11 +11,11 @@
 #   nohup bash build_cp_usbhost.sh [commit] > /dev/null 2>&1 &
 # Output: ~/runs/cpbuild/out/<board>-<short>-usbhost.{bin,uf2} + SHA256SUMS
 #
-# BENCH console variant (DEV-319, 3 Dec 2026): CONSOLE_UART=1 bash build_cp_usbhost.sh
-# The upstream DevKitC / Zero board files have NO UART console: the REPL runs only on the USB port, so a
-# board whose USB port is a HOST has no console at all. This variant adds the console on UART0
-# (TX GPIO43, RX GPIO44) through build flags only (COPT), source still unchanged, separate build dir;
-# output <board>-<short>-usbhost-uartcon.{bin,uf2}. For bench rigs; the product image question is D-020.
+# Console on UART0 (TX GPIO43, RX GPIO44), always: decision D-020 option B (Christopher, 4 Dec 2026) = ONE S3
+# brain image for bench and product. The upstream DevKitC / Zero board files have no UART console, so without it a
+# brain whose USB port is a host has no console at all. Added through build flags only (COPT), source unchanged;
+# not pushed upstream. Output <board>-<short>-usbhost-uartcon.{bin,uf2}. Becomes part of the DEV-158 brain image
+# pipeline (CP image + our files), DEV-322.
 set -u
 PIN=${1:-8a92441725222be40f2b3ae5649dccd150859588}
 BOARDS="waveshare_esp32_s3_zero espressif_esp32s3_devkitc_1_n8r8"
@@ -39,15 +39,12 @@ cd ports/espressif
 pip install -q -r $SRC/requirements-dev.txt || verdict "FAIL pip"
 make -C $SRC/mpy-cross -j4 >/dev/null || verdict "FAIL mpy-cross"
 SHORT=${PIN:0:7}
-SUF=usbhost; COPTS=""
-if [ "${CONSOLE_UART:-0}" = 1 ]; then
-  SUF=usbhost-uartcon
-  # single quotes INSIDE the value: make pastes CFLAGS into a shell command line, where ( and & are special
-  COPTS="'-DCIRCUITPY_CONSOLE_UART_TX=(&pin_GPIO43)' '-DCIRCUITPY_CONSOLE_UART_RX=(&pin_GPIO44)'"
-fi
+SUF=usbhost-uartcon
+# single quotes INSIDE the value: make pastes CFLAGS into a shell command line, where ( and & are special
+COPTS="'-DCIRCUITPY_CONSOLE_UART_TX=(&pin_GPIO43)' '-DCIRCUITPY_CONSOLE_UART_RX=(&pin_GPIO44)'"
 for B in $BOARDS; do
   echo "== build $B"
-  D=build-$B; [ -n "$COPTS" ] && D=build-$B-uartcon
+  D=build-$B-uartcon
   rm -rf $D   # always clean: make does not notice a changed flag (stale max3421e_module link error, 4 Dec)
   make -j3 BOARD=$B BUILD=$D CIRCUITPY_USB_HOST=1 CIRCUITPY_MAX3421E=0 ${COPTS:+COPT="$COPTS"} || verdict "FAIL build $B"
   for e in bin uf2; do cp $D/firmware.$e $R/out/$B-$SHORT-$SUF.$e 2>/dev/null; done
