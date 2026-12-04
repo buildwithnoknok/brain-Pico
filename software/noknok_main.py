@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.68 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.69 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.69 (Sue): DEV-336 - a multi-file product switch crashed every real Pico: noknok_install called
+#   hashlib.sha256(), which CircuitPython's hashlib lacks (only new()), and the exception ended code.py
+#   (REPL, no /rpc). noknok_install 1.0.1 uses hashlib.new("sha256"); install_product() now catches any
+#   installer exception, logs it and keeps the old product.
 # v0.68 (Sue, Explorer): DEV-296 - periodic NTP re-sync: c.clock (noknok 1.40) asks for one every 6 h (retry 15 min,
 #   never within 30 s of a feeds fetch); _service() queues it with rpc.defer, so it runs alone and outside any
 #   module transaction, bounded to 2 s. sync_time_ntp() gains force= and returns True/False.
@@ -621,7 +625,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.68"
+CODE_VERSION = "0.69"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1520,7 +1524,11 @@ def install_product(script_url, manifest_url=None):
         return False
     del m
     gc.collect()
-    ok, why = ni.install(session, plan, manifest_url, log)
+    try:
+        ok, why = ni.install(session, plan, manifest_url, log)
+    except Exception as e:               # DEV-336: an installer bug must never end code.py
+        ok, why = False, "install error %r" % (e,)
+        log(f"[install] FAILED with an error: {e!r} - the old product stays")
     if not ok:
         event(f"[CFG] install FAILED - {why}")
     return ok

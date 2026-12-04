@@ -128,7 +128,7 @@ DATA = b'{"stops": [1, 2]}\n'
 
 
 def sha(b):
-    return hashlib.sha256(b).hexdigest()
+    return hashlib.new("sha256", b).hexdigest()   # works with the CircuitPython-like hashlib too (DEV-336)
 
 
 def entry(dest, body, required=True, **over):

@@ -28,7 +28,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -156,10 +156,16 @@ def plan_manifest(m):
     return out
 
 
+def _sha256():
+    """A SHA-256 hash object. DEV-336: CircuitPython's hashlib has only new() (10.3.1 on the
+    Pico 2 W: dir(hashlib) == ['new']), no hashlib.sha256; new("sha256") also works on CPython."""
+    import hashlib
+    return hashlib.new("sha256")
+
+
 def fingerprint(plan):
     """Short id of a plan's file set (names + hashes): what the parked re-fetch compares."""
-    import hashlib
-    h = hashlib.sha256()
+    h = _sha256()
     for e in sorted(plan, key=lambda e: e["dest"]):
         h.update(("%s:%s:%s\n" % (e["dest"], e.get("sha256") or "", e["url"])).encode())
     return _hex(h.digest())[:16]
@@ -273,8 +279,7 @@ def _fetch_one(session, e, folder, log, timeout=30):
     want_sha = e.get("sha256")
     h = None
     if want_sha:
-        import hashlib
-        h = hashlib.sha256()
+        h = _sha256()
     for attempt in range(1, 4):
         got, expected = 0, None
         try:
@@ -287,8 +292,7 @@ def _fetch_one(session, e, folder, log, timeout=30):
                 except Exception:
                     pass
                 if h is not None and attempt > 1:
-                    import hashlib
-                    h = hashlib.sha256()
+                    h = _sha256()
                 with nk.writable():
                     with open(tmp, "wb") as fh:
                         for chunk in resp.iter_content(chunk_size=CHUNK):
