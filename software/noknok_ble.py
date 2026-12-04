@@ -17,10 +17,13 @@
 #   session.start are answered in plaintext. EVERY other op (provision, factory_reset,
 #   reboot, settings.*, roles.*, wifi.scan ...) needs the encrypted session.
 #   (Re-implementation of PR #4, which refused only `provision` in plaintext.)
+#   Plaintext hello is dispatched without its args (no DEV-141 ack outside the session).
 # - The session key includes the setup code (PoP). A wrong code is only seen at the
 #   first frame (bad MAC): the link is dropped and the next session.start is refused for
-#   a growing lockout (2, 4, 8 ... 60 s), so guessing a 4-digit code takes days, not
-#   minutes. A good frame clears the count.
+#   a growing lockout (2, 4, 8 ... 60 s), so an attacker posing as the APP needs days for
+#   a 4-digit code. NOT so an attacker posing as the BRAIN (fake advert): it gets the real
+#   app's first frame and tests every short code offline in milliseconds. The lockout does
+#   not protect the code against that; see noknok_ble_session.py and DEV-277.
 # - push() sends an unsolicited, encrypted event line (no "id", has "event") to an app
 #   with an open session: the brain uses it to report the Wi-Fi join result, including
 #   "connected" just before its reset (DEV-274 design point from the PR #4 bench).
@@ -36,7 +39,7 @@
 import json
 import time
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"      # 2.0.0: wire format v2 (CTR IV layout, label noknok-ble-v2), DEV-277
 
 PLAINTEXT_OPS = ("hello",)   # everything else needs the encrypted session
 
@@ -218,12 +221,15 @@ class BleCarrier:
             reply = self._disp.dispatch(inner)
             self._send(self.session.seal(json.dumps(reply).encode()))
             return
-        # 3. Plaintext request: only PLAINTEXT_OPS.
+        # 3. Plaintext request: only PLAINTEXT_OPS, and WITHOUT its args. hello's args.ack
+        #    (DEV-141) changes setup state (ends the hotspot grace) and the join_id it needs is
+        #    in plaintext hello's own reply, so anyone in range could send it (DEV-277).
+        #    The app acks inside the encrypted session.
         if msg.get("op") not in PLAINTEXT_OPS:
             self.stats["rejected"] += 1
             self._send({"id": mid, "ok": False, "error": "encryption required"})
             return
-        self._send(self._disp.dispatch(msg))
+        self._send(self._disp.dispatch({"id": mid, "op": msg.get("op"), "args": {}}))
 
     def _wrong_code(self, e):
         """A frame that does not open: wrong setup code, tampering or replay. Answer,

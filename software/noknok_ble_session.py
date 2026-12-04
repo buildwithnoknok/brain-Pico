@@ -5,18 +5,23 @@
 # Handshake (plaintext, one round trip):
 #   app   -> {"id": n, "op": "session.start", "args": {"pub": <hex32>, "nonce": <hex16>}}
 #   brain -> {"id": n, "ok": true, "pub": <hex32>, "nonce": <hex16>, "pop": true|false}
-# Keys:  K     = SHA256("noknok-ble-v1" | shared | app_pub | brain_pub | app_nonce | brain_nonce | pop)
+# Keys:  K     = SHA256("noknok-ble-v2" | shared | app_pub | brain_pub | app_nonce | brain_nonce | pop)
 #        k_enc = SHA256(K | "enc"),  k_mac = SHA256(K | "mac")
 # After: every line is {"c": <counter>, "e": <hex ciphertext>, "m": <hex HMAC-SHA256[:16]>}
-#        AES-256-CTR, IV = direction(1 B: 0x01 app->brain, 0x02 brain->app) | 0 x 7 | counter (8 B BE)
+#        AES-256-CTR, IV = direction(1 B: 0x01 app->brain, 0x02 brain->app) | counter (8 B BE) | 0 x 7
 #        MAC over direction | counter (8 B BE) | ciphertext. Counters strictly increase (no replay).
+#        The low 7 IV bytes are AES-CTR's own block counter (it adds 1 per 16-byte block). v1 put
+#        the frame counter THERE, so block k+1 of frame c used the same keystream as block k of
+#        frame c+1 (two-time pad, readable by a passive listener; DEV-277). Never move it back.
 # pop = optional proof-of-possession code (e.g. printed on the label, settings NOKNOK_BLE_POP).
-# Without a PoP this stops passive sniffing but not an active man-in-the-middle (like BLE
-# "Just Works"); with a PoP the attacker also needs the code from the label.
+# Without a PoP, or with a shared/default one, this stops passive sniffing but not an active
+# man-in-the-middle (like BLE "Just Works"). A SHORT per-device code does not close that gap
+# either: a fake brain sees the app's first frame and tries every 4-6 digit code offline in
+# well under a second (DEV-277 review). Closing it needs a PAKE or a high-entropy code (QR): DEV-330.
 import binascii
 import os
 
-LABEL = b"noknok-ble-v1"
+LABEL = b"noknok-ble-v2"
 APP_TO_BRAIN = 1
 BRAIN_TO_APP = 2
 
@@ -83,7 +88,8 @@ def hmac_sha256(key, msg):
 
 
 def _iv(direction, counter):
-    return bytes([direction]) + bytes(7) + counter.to_bytes(8, "big")
+    # frame counter in the HIGH bytes, the low 7 are left for AES-CTR's per-block increment
+    return bytes([direction]) + counter.to_bytes(8, "big") + bytes(7)
 
 
 def _eq(a, b):
@@ -137,6 +143,10 @@ class Session:
     def open(self, frame):
         """Decrypt an app->brain frame dict. Raises ValueError on MAC / replay errors."""
         c = int(frame["c"])
+        if not 0 < c < (1 << 64):
+            # explicit: never rely on int.to_bytes() raising. A runtime that truncated
+            # 2^64 + 1 to 1 would let a replayed frame 1 pass its MAC (DEV-277).
+            raise ValueError("bad counter")
         ct = binascii.unhexlify(frame["e"])
         mac = binascii.unhexlify(frame["m"])
         want = hmac_sha256(self.k_mac, bytes([APP_TO_BRAIN]) + c.to_bytes(8, "big") + ct)[:16]

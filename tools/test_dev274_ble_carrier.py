@@ -39,17 +39,22 @@ def check(name, cond, detail=""):
 
 
 # ── fakes ─────────────────────────────────────────────────────────────────────
+def _ctr_blocks(iv, n):
+    """The 16-byte counter blocks AES-CTR uses for n bytes: the IV, +1, +2 ... (128-bit, as
+    aesio and Python `cryptography` do). DEV-277: the fake must model this increment, or an
+    IV layout whose frames share keystream blocks goes unnoticed (it did in v1)."""
+    v = int.from_bytes(iv, "big")
+    return [((v + i) % (1 << 128)).to_bytes(16, "big") for i in range((n + 15) // 16)]
+
+
 class _FakeAES:
-    """Keystream fake for aesio.AES(key, MODE_CTR, iv): XOR with SHA-256(key|iv|block)."""
+    """Keystream fake for aesio.AES(key, MODE_CTR, iv): block i = SHA-256(key | (iv + i))[:16]."""
     def __init__(self, key, mode, iv):
         self.key, self.iv = bytes(key), bytes(iv)
 
     def encrypt_into(self, src, dst):
-        ks = b""
-        i = 0
-        while len(ks) < len(src):
-            ks += hashlib.sha256(self.key + self.iv + i.to_bytes(4, "big")).digest()
-            i += 1
+        ks = b"".join(hashlib.sha256(self.key + blk).digest()[:16]
+                      for blk in _ctr_blocks(self.iv, len(src)))
         for j, b in enumerate(src):
             dst[j] = b ^ ks[j]
 
@@ -133,9 +138,11 @@ noknok_ble.time.sleep = lambda s: None
 class Disp:
     def __init__(self):
         self.seen = []
+        self.msgs = []
 
     def dispatch(self, msg):
         self.seen.append(msg.get("op"))
+        self.msgs.append(msg)
         return {"id": msg.get("id"), "ok": True, "op": msg.get("op")}
 
 
@@ -221,6 +228,23 @@ check("x25519 RFC 7748 vector", x25519.x25519(k, u).hex() ==
 
 check("available() False without _bleio", noknok_ble.available() is False)
 
+
+# DEV-277: no counter block (= keystream block) is ever used twice, across frames and directions
+def _blocks_used(iv_fn, frames=50, size=noknok_ble.MAX_REQUEST + 64):
+    seen, dup = set(), 0
+    for d in (S.APP_TO_BRAIN, S.BRAIN_TO_APP):
+        for c in range(1, frames + 1):
+            for blk in _ctr_blocks(iv_fn(d, c), size):
+                dup += blk in seen
+                seen.add(blk)
+    return dup
+
+
+check("wire v2: no keystream block reused across frames / directions", _blocks_used(S._iv) == 0)
+check("the check catches the v1 IV layout (frame counter in the low bytes)",
+      _blocks_used(lambda d, c: bytes([d]) + bytes(7) + c.to_bytes(8, "big")) > 0)
+check("wire v2 label", S.LABEL == b"noknok-ble-v2")
+
 b, d = new_carrier()
 check("advertising after start()", b.radio.advertising)
 connect(b)
@@ -231,6 +255,9 @@ for op in ("provision", "factory_reset", "reboot", "wifi.scan", "settings.set", 
     r = send(b, {"id": 2, "op": op, "args": {}})
     refused &= bool(r) and r[0].get("error") == "encryption required"
 check("plaintext provision/factory_reset/reboot/... refused", refused and d.seen == ["hello"], d.seen)
+r = send(b, {"id": 2, "op": "hello", "args": {"ack": "j1"}})
+check("plaintext hello dispatched WITHOUT args (no ack outside the session)",
+      r and r[0].get("ok") and d.msgs[-1].get("args") == {}, d.msgs[-1])
 
 a, r = handshake(b, b"4242")
 check("session.start with the right code", r.get("ok") and r.get("pop") is True, r)
@@ -238,6 +265,9 @@ r = send(b, a.seal({"id": 3, "op": "hello", "args": {}}))
 check("encrypted hello -> encrypted reply", r and "e" in r[0] and a.open(r[0]).get("ok"), r)
 r = send(b, a.seal({"id": 4, "op": "provision", "args": {"ssid": "x", "password": ""}}))
 check("encrypted provision dispatched", r and a.open(r[0]).get("op") == "provision" and d.seen[-1] == "provision")
+r = send(b, a.seal({"id": 5, "op": "hello", "args": {"ack": "j1"}}))
+check("encrypted hello keeps its args (ack)", r and a.open(r[0]).get("ok") and d.msgs[-1].get("args") == {"ack": "j1"},
+      d.msgs[-1])
 
 check("push() with an open session", b.push({"event": "join", "state": "joining"}))
 ev = a.open(json.loads(b.uart.tx.split(b"\n")[-2]))
@@ -277,6 +307,23 @@ tam = a.seal({"id": 11, "op": "hello", "args": {}})
 tam["e"] = ("0" if tam["e"][0] != "0" else "1") + tam["e"][1:]
 r = send(b, tam)
 check("tampered frame refused", r and r[0].get("error") == "bad frame", r)
+
+odd = True
+for c in (-1, 0, 1 << 64, (1 << 64) + 1):
+    CLOCK[0] += 61
+    connect(b)
+    a, _ = handshake(b, b"4242")
+    f = a.seal({"id": 12, "op": "hello", "args": {}})     # counter 1
+    f["c"] = c
+    r = send(b, f)
+    odd &= bool(r) and r[0].get("error") == "bad frame" and not b.radio.connected
+check("counter -1 / 0 / 2^64 / 2^64+1 refused (bad frame, link dropped)", odd)
+try:
+    S.Session().open({"c": (1 << 64) + 1, "e": "00", "m": "00" * 16})
+    bounded = False
+except ValueError as e:
+    bounded = str(e) == "bad counter"
+check("open() bounds the counter itself (not via to_bytes)", bounded)
 
 # idle drop, oversize
 b, d = new_carrier()

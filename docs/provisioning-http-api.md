@@ -296,7 +296,7 @@ stored with the credentials so the app can fetch the right `config_schema` later
 Bench: `tools/rpc_call.py <host> <op> ['{json args}']` from the Pi; the smallest product
 that exercises the channel is `software/bench_rpc_product.py` (put as `/data/product.py`).
 
-## BLE setup carrier - ESP32-S3 brains only (DEV-274, code.py 0.58, noknok_ble 1.0.0)
+## BLE setup carrier - ESP32-S3 brains only (DEV-274, code.py 0.58; wire v2 since code.py 0.59, noknok_ble 2.0.0, DEV-277)
 
 The same `/rpc` ops over Bluetooth LE, so the phone never leaves its own WiFi during setup.
 Only brains whose CircuitPython has native BLE (ESP32-S3) offer it; a Pico 2 W has no BLE and
@@ -309,15 +309,21 @@ stops with the reset that ends setup. `settings.toml`: `NOKNOK_BLE = 0` turns it
   (`noknok-setup-XXXX`). One JSON object per line (`\n`), both directions; the brain sends 20-byte
   notification chunks, the app joins them at `\n`. Max request line 2048 bytes.
 - **Plaintext:** only `hello` and the handshake `session.start`. Every other op answers
-  `{"ok": false, "error": "encryption required"}`.
+  `{"ok": false, "error": "encryption required"}`. A plaintext `hello` is answered without its
+  `args` (the DEV-141 `ack` counts only inside the session).
 - **Handshake:** app -> `{"id", "op": "session.start", "args": {"pub": <hex32 X25519>, "nonce": <hex16>}}`;
   brain -> `{"id", "ok": true, "pub", "nonce", "pop": true, "ms"}`.
-  `K = SHA256("noknok-ble-v1" | shared | app_pub | brain_pub | app_nonce | brain_nonce | setup code)`,
+  `K = SHA256("noknok-ble-v2" | shared | app_pub | brain_pub | app_nonce | brain_nonce | setup code)`,
   `k_enc = SHA256(K | "enc")`, `k_mac = SHA256(K | "mac")`.
 - **After it:** every line is `{"c": <counter>, "e": <hex ciphertext>, "m": <hex HMAC-SHA256[:16]>}`.
-  AES-256-CTR, IV = direction (1 byte: `01` app->brain, `02` brain->app) | 7 zero bytes | counter
-  (8 bytes big-endian); MAC over direction | counter | ciphertext (encrypt-then-MAC). Counters start
-  at 1 per session and must strictly increase. The decrypted payload is a normal `/rpc` request / reply.
+  AES-256-CTR, IV = direction (1 byte: `01` app->brain, `02` brain->app) | counter (8 bytes
+  big-endian) | 7 zero bytes. The 7 low bytes are AES-CTR's own block counter (+1 per 16 bytes), so
+  no two frames share keystream. MAC over direction | counter | ciphertext (encrypt-then-MAC).
+  Counters start at 1 per session, must strictly increase and stay below 2^64. The decrypted
+  payload is a normal `/rpc` request / reply.
+  *Wire v1 (code.py 0.58, label `noknok-ble-v1`) put the counter in the low 8 IV bytes: block k+1 of
+  frame c reused the keystream of block k of frame c+1, readable by a passive listener. v1 clients
+  fail at the first MAC against a v2 brain (different label).*
 - **Wrong setup code, tampered or replayed frame:** plaintext `{"ok": false, "error": "bad frame",
   "retry_s": n}`, the brain drops the link and refuses `session.start` with
   `{"error": "locked", "retry_s"}` for 2, 4, 8 ... (max 60) s; a good frame clears the count.
@@ -330,8 +336,13 @@ stops with the reset that ends setup. `settings.toml`: `NOKNOK_BLE = 0` turns it
   back; `hello` -> `setup.last_join` as on the hotspot). During the join itself (up to ~30 s) BLE
   is not served; the link stays up.
 - **Limits:** a link silent for 120 s is dropped (a stuck phone must not block setup). A BLE stack
-  that keeps failing for 30 s resets the brain. Security review: DEV-277 (residual risk of the
-  default code: an active attacker in BLE range during setup who knows `4242`).
+  that keeps failing for 30 s resets the brain. Security review: DEV-277. **Residual risk:** the
+  setup code only stops passive listening. An active attacker in BLE range during setup (a fake
+  `noknok-setup-*` advert, or a man in the middle) learns the WiFi password: the default `4242` is
+  public, and ANY short code (4-6 digits, even per device) is found offline from the app's first
+  frame in well under a second. The lockout only slows an attacker posing as the app. Before
+  customer use: a PAKE or a high-entropy code (QR on the label), DEV-330. The open setup hotspot
+  runs at the same time and is unauthenticated (DEV-35).
 - Bench client: `tools/bench/s3rig/s3_ble_setup.py` (independent implementation with Python
   `cryptography`); host test `tools/test_dev274_ble_carrier.py`.
 ### Boot note — reload on power-on (17 Sep 2026)

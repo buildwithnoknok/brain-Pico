@@ -29,7 +29,7 @@ from s3rig_conf import conf, DEFAULT_POP_FILE
 
 NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"   # app -> brain (write)
 NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"   # brain -> app (notify)
-LABEL = b"noknok-ble-v1"
+LABEL = b"noknok-ble-v2"
 
 
 def read_pop(path):
@@ -50,7 +50,7 @@ class SystemExit2(Exception):
 
 
 def iv(direction, counter):
-    return bytes([direction]) + bytes(7) + counter.to_bytes(8, "big")
+    return bytes([direction]) + counter.to_bytes(8, "big") + bytes(7)   # wire v2 (DEV-277)
 
 
 class AppSession:
