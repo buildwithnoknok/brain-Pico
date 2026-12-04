@@ -20,6 +20,9 @@ Every mode ends with a verdict line "RESULT PASS ..." or "RESULT FAIL ..." and e
             parked, not unprovisioned). The power cut is the command in --cut (default: the
             Pi 4 USB 3 hub, tools/bench/power/usb_powercycle.sh). A brain fed from J1 needs
             the Shelly plug instead: --cut "python3 brain-Pico/tools/bench/rig/shelly.py cycle 3".
+  check     after an app install: PASS = hello product.manifest_url equals --expect (use
+            --expect none for an app before 1.16, which sends no manifest_url) and state
+            "provisioned". Read-only, changes nothing on the brain.
 
   python3 brain-Pico/tools/bench/bench_dev120_multifile.py install --brain 192.168.1.50
   python3 brain-Pico/tools/bench/bench_dev120_multifile.py yank 10 --brain 192.168.1.50
@@ -164,6 +167,17 @@ def mode_foreign(a):
         "unexpected: reply=%s after=%s" % (json.dumps(r), summary(h1))
 
 
+def mode_check(a):
+    h = hello(a.brain, timeout=8)
+    log("brain %s: %s" % (a.brain, summary(h)))
+    if not h:
+        return False, "brain does not answer hello on /rpc"
+    want = None if a.expect in (None, "none") else a.expect
+    got = (h.get("product") or {}).get("manifest_url")
+    ok = got == want and h.get("state") == "provisioned"
+    return ok, "manifest_url=%s state=%s (expected %s)" % (got, h.get("state"), want)
+
+
 def mode_yank(a):
     h, err = precheck(a.brain)
     if err:
@@ -204,16 +218,18 @@ def mode_yank(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=["install", "switch", "foreign", "yank"])
+    ap.add_argument("mode", choices=["install", "switch", "foreign", "yank", "check"])
     ap.add_argument("n", nargs="?", type=int, default=10, help="yank: number of cuts")
     ap.add_argument("--brain", required=True, help="brain IP or noknok-XXXX.local")
     ap.add_argument("--cut", default=DEFAULT_CUT, help="shell command that cuts + restores power")
     ap.add_argument("--min-s", type=float, default=4.0, help="yank: earliest cut after the switch")
     ap.add_argument("--max-s", type=float, default=40.0, help="yank: latest cut after the switch")
     ap.add_argument("--settle", type=float, default=90.0, help="yank: wait after the brain is back")
+    ap.add_argument("--expect", help="check: the manifest_url the app should have sent, or none")
     a = ap.parse_args(argv)
     ok, why = {"install": mode_install, "switch": mode_switch,
-               "foreign": mode_foreign, "yank": mode_yank}[a.mode](a)
+               "foreign": mode_foreign, "yank": mode_yank,
+               "check": mode_check}[a.mode](a)
     print("RESULT %s %s: %s" % ("PASS" if ok else "FAIL", a.mode, why), flush=True)
     return 0 if ok else 1
 
