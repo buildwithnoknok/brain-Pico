@@ -4,8 +4,8 @@
 #
 # restore_brain.sh - reformat a brain Pico and restore it from THIS repo checkout (DEV-84).
 #
-#   tools/restore/restore_brain.sh [--data DIR] [--mpy DIR] [--settings FILE]
-#                                  [--allow-source] [--yes] [--no-backup] [--dry-run]
+#   tools/restore/restore_brain.sh (--serial SERIAL | --port PATH) [--data DIR] [--mpy DIR]
+#                                  [--settings FILE] [--allow-source] [--yes] [--no-backup] [--dry-run]
 #
 # Use it when a brain's filesystem is corrupted or code.py is gone after a power cut
 # (DEV-18 / ADR-003). It takes the code straight from software/ in this checkout, so
@@ -19,6 +19,16 @@
 #   4. clears the crash-strike counter, hard-resets and verifies (verify_brain.py,
 #      bench_fs_policy.py), then hard-resets once more so the brain is left running
 #      code.py (product or noknok-setup-xxxx WiFi), never idle at the REPL (DEV-114)
+#
+#   --serial S    REQUIRED (or --port): the brain Pico's USB serial number, as in
+#                 /dev/serial/by-id/usb-Raspberry_Pi_Pico_2_W_<S>-if00 (e.g. 308F05591B251092).
+#   --port PATH   the brain's serial port instead (/dev/serial/by-id/...).
+#                 DEV-326: the script used "the first CIRCUITPY drive" and once wrote the Pico
+#                 brain files onto another board's drive. Now everything (REPL, backup, drive)
+#                 goes to the named board only, its drive is found through its own USB
+#                 connection (tools/usbdrive.py), the board must be an RP2 (Pico), and the
+#                 script refuses (before the erase) when any OTHER board shows a CIRCUITPY
+#                 drive on this host: after the erase there would be two.
 #
 # Everything that decides what ends up on the brain is resolved BEFORE the erase, and the
 # script stops there if it cannot do it properly (nothing is wiped on a half-plan).
@@ -41,7 +51,8 @@
 #   --dry-run     resolve and print the plan, change nothing (no erase, no copy).
 #   --yes         do not ask for the ERASE confirmation
 #
-# Runs on the bench host (Linux, e.g. the Pi4) with exactly ONE brain Pico attached.
+# Runs on the bench host (Linux, e.g. the Pi4). Other boards may be attached, but while it
+# runs only the named brain may show a CIRCUITPY drive (it refuses otherwise).
 # Needs python3 + pyserial (tools/pico.py). Mounting the fresh drive uses udisksctl or,
 # failing that, `sudo mount`: passwordless sudo, or a prompt in a terminal, or the
 # password in the environment variable PICO_SUDO_PASS for an unattended run.
@@ -59,9 +70,11 @@ SW=$REPO/software
 PICO="python3 $REPO/tools/pico.py"
 LIBS="noknok noknok_board noknok_rpc noknok_usb module_flasher noknok_fetch noknok_feeds noknok_install noknok_main noknok_thirdparty noknok_tp_rpc noknok_tp_info noknok_tp_veml7700 noknok_tp_tmp102 noknok_tp_lsm6dsox noknok_tp_ads1115 noknok_tp_msa311 noknok_tp_ssd1306 noknok_tp_soldered_pir"     # what code.py (and DEV-248: products) import, see build_mpy.ps1
 
-DATA=""; MPYDIR=""; SETTINGS=""; ALLOW_SRC=0; YES=0; BACKUP=1; DRY=0
+DATA=""; MPYDIR=""; SETTINGS=""; ALLOW_SRC=0; YES=0; BACKUP=1; DRY=0; SERIAL=""; PORTARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --serial) SERIAL=${2:-}; shift 2 ;;
+    --port) PORTARG=${2:-}; shift 2 ;;
     --data) DATA=${2:-}; shift 2 ;;
     --mpy) MPYDIR=${2:-}; shift 2 ;;
     --settings) SETTINGS=${2:-}; shift 2 ;;
@@ -69,12 +82,22 @@ while [ $# -gt 0 ]; do
     --yes) YES=1; shift ;;
     --no-backup) BACKUP=0; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
     *) echo "unknown option $1 (see --help)"; exit 2 ;;
   esac
 done
 
 # ── Resolve the plan (nothing is touched yet) ───────────────────────────────────
+# DEV-326: the target board is named explicitly; pico.py (and backup_brain.sh through it) gets
+# its port via PICO_PORT, so no step can fall back to "the first Pico found".
+USBDRIVE="python3 $REPO/tools/usbdrive.py"
+if [ -n "$SERIAL" ]; then PORT=$($USBDRIVE port --serial "$SERIAL") || exit 2
+elif [ -n "$PORTARG" ]; then PORT=$($USBDRIVE port --port "$PORTARG") || exit 2
+else echo "name the brain: --serial SERIAL or --port /dev/serial/by-id/... (see --help) - nothing erased"; exit 2
+fi
+export PICO_PORT=$PORT; unset PICO_SERIAL
+USBDEV=$($USBDRIVE usbpath "$PORT") || exit 2
+other_cp() { $USBDRIVE others "$USBDEV" CIRCUITPY | tr '\n' ' '; }
 for f in code.py safemode.py settings.toml boot.py $(for l in $LIBS; do echo $l.py; done); do
   [ -f "$SW/$f" ] || { echo "missing $SW/$f - nothing erased"; exit 1; }
 done
@@ -121,11 +144,19 @@ if [ -z "$LIBMODE" ]; then
 fi
 
 echo "Restore the brain from $SW"
+echo "  target:        $PORT"
 echo "  libraries:     $LIBMODE  ($LIBWHY)"
 echo "  settings.toml: $SETTINGS_WHY"
 [ -n "$DATA" ] && echo "  setup data:    $DATA"
 if [ $DRY -eq 1 ]; then echo "(dry run: nothing erased, nothing copied)"; [ -n "$TMPMPY" ] && rm -rf "$TMPMPY"; exit 0; fi
-$PICO ls / >/dev/null 2>&1 || { echo "cannot talk to a Pico (is exactly one attached, CircuitPython running?)"; exit 1; }
+MACH=$($PICO exec "import os;print('MACH='+os.uname().machine)" 2>/dev/null | sed -n 's/.*MACH=//p' | head -n 1)
+[ -n "$MACH" ] || { echo "cannot talk to the brain on $PORT (CircuitPython running?) - nothing erased"; exit 1; }
+case "$MACH" in *[Rr][Pp]2*) ;; *) echo "the board on $PORT is '$MACH', not a Pico (RP2): this script installs the Pico brain - nothing erased"; exit 2 ;; esac
+OTHER=$(other_cp)
+if [ -n "$OTHER" ]; then
+  echo "another board's CIRCUITPY drive is on this host ($OTHER) - refusing: after the erase there would be"
+  echo "  more than one CIRCUITPY drive. Unplug or hide the other board's drive, then rerun. Nothing erased."; exit 2
+fi
 if [ $YES -ne 1 ]; then
   read -r -p "This ERASES every file on the Pico. Type ERASE to go on: " ans
   [ "$ans" = "ERASE" ] || { echo "aborted"; exit 1; }
@@ -137,7 +168,7 @@ fi
 
 echo "--- 2/4 reformat"
 $PICO run "$HERE/erase_fs.py" >/dev/null 2>&1
-for i in $(seq 1 30); do [ -e /dev/disk/by-label/CIRCUITPY ] && break; sleep 1; done
+for i in $(seq 1 30); do $USBDRIVE drive "$USBDEV" CIRCUITPY >/dev/null 2>&1 && break; sleep 1; done
 
 echo "--- 3/4 copy files"
 # Root is needed only to mount/unmount the fresh drive. Order: passwordless sudo, then
@@ -151,8 +182,10 @@ as_root() {
   else echo "root is needed to mount the drive: run in a terminal or set PICO_SUDO_PASS" >&2; return 1
   fi
 }
-DEV=$(readlink -f /dev/disk/by-label/CIRCUITPY 2>/dev/null || true)
-[ -n "$DEV" ] || { echo "the fresh CIRCUITPY drive did not show up on the host - cannot copy. Unplug/replug the Pico and rerun with --no-backup."; exit 1; }
+OTHER=$(other_cp)
+if [ -n "$OTHER" ]; then echo "another CIRCUITPY drive appeared on this host ($OTHER) - refusing to copy (the brain is erased; rerun with --no-backup once only its drive is present)"; exit 2; fi
+DEV=$($USBDRIVE drive "$USBDEV" CIRCUITPY 2>/dev/null || true)
+[ -n "$DEV" ] || { echo "the fresh CIRCUITPY drive of $PORT did not show up on the host - cannot copy. Unplug/replug the Pico and rerun with --no-backup."; exit 1; }
 MP=$(findmnt -rn -S "$DEV" -o TARGET | head -1); OWN=0
 if [ -z "$MP" ]; then
   if command -v udisksctl >/dev/null 2>&1 && udisksctl mount -b "$DEV" >/dev/null 2>&1; then
@@ -192,7 +225,7 @@ $PICO run "$HERE/clear_strikes.py" 2>&1 | grep -E 'strikes' | head -n 1
 $PICO run "$HERE/hard_reset.py" >/dev/null 2>&1
 sleep 12
 if grep -Eq '^NOKNOK_USB_DRIVE *= *0' "$SETTINGS_SRC"; then
-  if [ -e /dev/disk/by-label/CIRCUITPY ]; then echo "  FAIL: drive still visible (boot.py did not hide it)"; RC=1; else echo "  drive hidden (read-only brain): ok"; fi
+  if $USBDRIVE drive "$USBDEV" CIRCUITPY >/dev/null 2>&1; then echo "  FAIL: drive still visible (boot.py did not hide it)"; RC=1; else echo "  drive hidden (read-only brain): ok"; fi
 fi
 OUT=$($PICO run "$HERE/verify_brain.py" 60 2>&1); echo "$OUT" | tail -n 30
 echo "$OUT" | grep -q "VERIFY OK" || RC=1

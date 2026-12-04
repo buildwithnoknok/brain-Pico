@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Bench tools: a drive is picked only through the named board - 2026-12-05
+
+- DEV-326 - `tools/restore/restore_brain.sh` took "the first CIRCUITPY drive" (`/dev/disk/by-label/CIRCUITPY`) and the first Pico port. On agent-hq (Pico brain + ESP32-S3-Zero on one host) it wrote the Pico 0.65 brain files onto the S3-Zero's drive (4 Dec 2026, 23:30). Now it needs `--serial SERIAL` or `--port PATH` and refuses without; every REPL step (backup, erase, verify) goes to that port (`PICO_PORT`); before the erase it refuses when the board is not an RP2 (Pico) or when ANY other board shows a CIRCUITPY drive on the host; the fresh drive is found through the brain's own USB connection, and the copy is refused if a second CIRCUITPY drive appears. New helper `tools/usbdrive.py` (port by serial, USB device of a port, labelled drive on that USB device, drives of other boards). Same fix in `tools/usb_bench/cp_swap.sh` (needs `PICO_SERIAL` / `PICO_PORT`, RP2350 drive of that Pico) and `tools/bench/bench_dev196_recover.py`. Refusals bench-checked on agent-hq (no name, an S3-Zero named, the Pico named while the Zero's drive was visible); a full restore was not run. Breaking: yes for bench use - the three scripts now need the board named.
+
 ## Brain image tools: S3-Zero image boots CircuitPython, not TinyUF2 - 2026-12-05
 
 - DEV-326 - `tools/image/build_brain_s3.py` wrote `otadata` blank. A blank otadata makes the ESP-IDF bootloader start the FACTORY partition when one exists, and the Waveshare ESP32-S3-Zero partition table has one (`uf2` = TinyUF2 at 0x2d0000): a freshly repaired Zero came up as a `WS3ZEROBOOT` UF2 drive instead of CircuitPython (found restoring the rig Zero). The image now writes an otadata entry that selects `ota_0` (seq 1, CRC as ESP-IDF). DevKitC unchanged in effect (no factory partition, it booted ota_0 already). The published Zero page (image 0.65) has the bug and needs a rebuild. Breaking: no.

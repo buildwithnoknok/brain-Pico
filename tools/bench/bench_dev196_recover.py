@@ -6,7 +6,9 @@
 # image must bring a set-up brain back on its home WiFi, running its product, with no app step.
 #
 # Runs on the bench host (the Pi) with the brain on USB (pico.py in ~/dev/pico). Needs sudo
-# for the mount: env BENCH_SUDO_PW. No hands: per run
+# for the mount: env BENCH_SUDO_PW, and the brain named: env PICO_SERIAL=<USB serial> (or
+# PICO_PORT=/dev/serial/by-id/...). DEV-326: the RP2350 drive and the console are taken from
+# that Pico's own USB connection (tools/usbdrive.py), never "the first one found". No hands: per run
 #   1. Store read BEFORE (pico.py): WiFi copy present (never the password), state keys, a CRC
 #      of the whole nvm area (0x10180000, the Store)
 #   2. the brain goes to its UF2 bootloader by itself (on_next_reset(UF2) + noknok.hard_reset(),
@@ -29,6 +31,14 @@ MNT = "/mnt/rp2350"
 os.makedirs(OUT, exist_ok=True)
 if not PW:
     raise SystemExit("set BENCH_SUDO_PW (Pi sudo password) in the environment")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import usbdrive  # noqa: E402
+if not (os.environ.get("PICO_SERIAL") or os.environ.get("PICO_PORT")):
+    raise SystemExit("name the brain: PICO_SERIAL=<USB serial> or PICO_PORT=/dev/serial/by-id/...")
+PORT = usbdrive.resolve_port(os.environ.get("PICO_SERIAL") if not os.environ.get("PICO_PORT") else None,
+                             os.environ.get("PICO_PORT"))
+os.environ["PICO_PORT"] = PORT                       # pico.py talks to this board only
+USBDEV = usbdrive.usb_device_path(PORT)              # same path while it is in its UF2 loader
 
 STORE_READ = """import os, microcontroller
 import noknok as nk
@@ -64,11 +74,11 @@ def flash():
     subprocess.run([sys.executable, PICO, "exec", TO_UF2], capture_output=True, timeout=60)
     dev = None
     for _ in range(100):
-        cand = glob.glob("/dev/disk/by-label/RP2350")
-        if cand:
-            dev = cand[0]
+        try:
+            dev = usbdrive.drive(USBDEV, "RP2350")
             break
-        time.sleep(0.2)
+        except usbdrive.UsbDriveError:                 # not there (yet)
+            time.sleep(0.2)
     if not dev:
         raise RuntimeError("RP2350 drive did not appear")
     sudo("mkdir", "-p", MNT)
@@ -88,8 +98,7 @@ def capture(t0, path):
     stamps = []
     while time.time() < end:
         try:
-            s = serial.Serial(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0], 115200,
-                              timeout=0.2)
+            s = serial.Serial(PORT, 115200, timeout=0.2)
         except Exception:
             time.sleep(0.05)
             continue

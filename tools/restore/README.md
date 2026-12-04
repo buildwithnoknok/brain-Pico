@@ -14,15 +14,21 @@ needs since DEV-34.)
 
 ## Quick use
 
-On a Linux host (the bench Pi4, or any PC with Python 3 + pyserial) with **one** brain Pico plugged in:
+On a Linux host (the bench Pi4, or any PC with Python 3 + pyserial). Name the brain by its USB serial
+number (`ls /dev/serial/by-id/` shows `usb-Raspberry_Pi_Pico_2_W_<SERIAL>-if00`) or by `--port`:
 
 ```bash
 git clone https://github.com/buildwithnoknok/brain-Pico && cd brain-Pico
 # 1. libraries must be .mpy: build them on the PC (tools/build_mpy.ps1 -> pico-deploy\mpy), copy the folder to the host
-tools/restore/restore_brain.sh --mpy ~/mpy                                   # factory-fresh brain
-tools/restore/restore_brain.sh --mpy ~/mpy --data ~/pico-backup-20261010-093000   # a brain that was set up
-tools/restore/restore_brain.sh --dry-run ...    # print the plan, change nothing
+tools/restore/restore_brain.sh --serial 308F05591B251092 --mpy ~/mpy        # factory-fresh brain
+tools/restore/restore_brain.sh --serial 308F05591B251092 --mpy ~/mpy --data ~/pico-backup-20261010-093000   # a brain that was set up
+tools/restore/restore_brain.sh --serial 308F05591B251092 --dry-run ...      # print the plan, change nothing
 ```
+
+DEV-326 safety: without `--serial` / `--port` it refuses. It also refuses, before anything is erased, when the
+named board is not a Pico (RP2) or when another board shows a CIRCUITPY drive on the host (after the erase
+there would be two, and the copy could land on the wrong one, as it did on 4 Dec 2026). The drive is found
+through the brain's own USB connection (`tools/usbdrive.py`), never by its label alone.
 
 It ends with `RESTORE OK` (and exit code 0) or `RESTORE FAILED`.
 
