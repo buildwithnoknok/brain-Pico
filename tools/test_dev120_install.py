@@ -285,7 +285,7 @@ ok, why = ni.install(Session(served(("product.py", PRODUCT), ("helper.py", HELPE
 check("next install wipes the debris and succeeds",
       ok and ni.record()["n"] == 0 and slot_files(0) == ["helper.py", "product.py"], why)
 
-print("\nnoknok_main (code.py 0.65)")
+print("\nnoknok_main (code.py 0.66)")
 src = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read().rstrip()
 ns = {"__name__": "code_under_test"}
 exec(compile(src, "noknok_main.py", "exec"), ns)

@@ -1,6 +1,12 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.65 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.66 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.66 (Sue): DEV-303 - a product that dies with a USB error (usb.core.USBError, or "No USB ... found") is
+#   restarted by a HARD reset (strikes kept through nvm[24]), not a soft reload: on the rev 1.0 PicoHub
+#   (RP2350-E9, no D+/D- pull-downs) a soft reload leaves the PIO-USB host blind, so the modules were
+#   never found again and the brain parked after 3 strikes (DEV-190). A brain with no USB host keeps the
+#   soft reload. The strike count still reaches 3, so a USB fault that really persists still parks.
+#   noknok_usb 1.8 retries a failed write once (DEV-303).
 # v0.65 (Sue): DEV-120 - multi-file products. provision / /connect accept manifest_url (new apps);
 #   the brain then reads the product's manifest itself and installs EVERY files[] entry (helpers,
 #   drivers, data) via noknok_install: into the free slot folder /data/p0 or /data/p1, each file
@@ -3061,6 +3067,34 @@ def _set_crash_count(n):
     except Exception:
         pass
 
+# DEV-303: a product that died of a USB error is restarted by a hard reset, which
+# is a "fresh start" and would clear the strike count. This marker (nvm[24]) tells
+# the next start that the reset was ours, so the strikes survive it.
+USBCRASH_NVM_INDEX = 24
+USBCRASH_MAGIC     = 0x5B
+
+def _is_usb_error(e):
+    """True for a failure of the USB host side: a USBError (any subclass by name,
+    so no import of usb.core on a brain without USB) or a product's own
+    'No USB ... module found'."""
+    try:
+        for k in type(e).__mro__:
+            if k.__name__ in ("USBError", "USBTimeoutError"):
+                return True
+        return "no usb" in str(e).lower()
+    except Exception:
+        return False
+
+def _take_usbcrash_marker():
+    """True once after a USB-crash hard reset; clears the marker."""
+    try:
+        hit = microcontroller.nvm[USBCRASH_NVM_INDEX] == USBCRASH_MAGIC
+        if hit:
+            microcontroller.nvm[USBCRASH_NVM_INDEX] = 0
+        return hit
+    except Exception:
+        return False
+
 # ── Parked brain: network fallback (DEV-189) ──────────────────────────────────
 # A parked brain stays reachable (safe_idle joins WiFi and serves /rpc). If the network
 # side itself throws there, the exception must not end code.py (main() runs bare: an
@@ -3525,6 +3559,15 @@ def run_product(connected):
         # running the product again.
         log(f"[crash] restarting in {2 * strikes} s")
         time.sleep(2 * strikes)
+        if _usb_configured() and _is_usb_error(e):
+            # DEV-303: a soft reload leaves the USB host blind on rev 1.0 (DEV-190)
+            try:
+                microcontroller.nvm[USBCRASH_NVM_INDEX] = USBCRASH_MAGIC
+            except Exception:
+                pass
+            event("[CRASH] USB error: hard reset so the USB host comes back")
+            _release_conductor()
+            nk.hard_reset()              # radio off first (DEV-172)
         supervisor.reload()
 
 
@@ -3747,7 +3790,8 @@ def main():
     # second run joins. Costs ~3 s per power-on. Real fix = no boot-time
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
     if _is_fresh_start():
-        _set_crash_count(0)              # a power cycle always grants three fresh tries
+        if not _take_usbcrash_marker():  # DEV-303: our own hard reset keeps the strikes
+            _set_crash_count(0)          # a power cycle always grants three fresh tries
         try:                             # DEV-154: a real replug grants fresh safe-mode restarts
             if microcontroller.cpu.reset_reason == microcontroller.ResetReason.POWER_ON:
                 _sm_clear()

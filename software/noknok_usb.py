@@ -25,7 +25,8 @@
 import time
 import struct
 
-__version__ = "1.7"   # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
+__version__ = "1.8"   # 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
+# 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
 # 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
 #       replay the last colours), usb_stats(), ESP32-S3 native host port
 # 1.5 = DEV-209: crc32() takes a file-backed image's known_crc32
@@ -130,7 +131,7 @@ class NoknokLEDs:
         self._err_run = 0               # failed transfers in a row
         self._next_find = 0.0
         self._replay = []               # [(key, bytes)] last state-setting commands, in order
-        self._stats = {"errors": 0, "gone": 0, "reconnects": 0, "dropped": 0}
+        self._stats = {"errors": 0, "gone": 0, "reconnects": 0, "dropped": 0, "retried": 0}
 
     # -- discovery -------------------------------------------------------------
 
@@ -282,13 +283,28 @@ class NoknokLEDs:
         if not self._present and not self._reconnect():
             self._stats["dropped"] += 1
             return False
-        try:
-            self._dev.write(self._EP_OUT, data, timeout=1000)
-        except Exception as e:
-            self._fail(e)
-            return False
-        self._err_run = 0
-        return True
+        # DEV-303: one failed write is retried once before it counts as lost. A
+        # transient USBError (cheap bus-powered hubs, DEV-190) then costs one
+        # frame at most; _fail() has already waited the TinyUSB back-off. If the
+        # failure marked the module gone, the retry first looks for it again.
+        for attempt in (0, 1):
+            try:
+                self._dev.write(self._EP_OUT, data, timeout=1000)
+            except Exception as e:
+                self._fail(e)
+                if attempt or not (self._present or self._reconnect_now()):
+                    return False
+                continue
+            self._err_run = 0
+            if attempt:
+                self._stats["retried"] += 1
+            return True
+        return False
+
+    def _reconnect_now(self):
+        """The retry path: look for the module right now (ignores the rate limit once)."""
+        self._next_find = 0.0
+        return self._reconnect()
 
     def _query(self, cmd, n, timeout=300):
         """Send a one-byte query and read up to `n` reply bytes. Returns the

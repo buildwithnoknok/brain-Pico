@@ -131,7 +131,7 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
    **nvm byte map** (one 4 KB sector; a write that sets any bit erases and rewrites all of it):
    `nvm[0]` crash strikes, `nvm[1:5]` last OTA check (unix time), `nvm[5]` post-OTA marker,
    `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason (planned,
-   ADR-008, written in the same write as the 3rd strike), `nvm[24:64]` free, `nvm[64:]` the Store.
+   ADR-008, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25:64]` free, `nvm[64:]` the Store.
    An **I2C FRAM at 0x50** (byte-atomic, wear-free, two slots written alternately — genuinely
    power-safe) is still implemented in `noknok.py` and would remove that last loss, but no
    noknok board fits one: the PicoHub FRAM story (DEV-40) was **cancelled**. The FRAM is
@@ -343,6 +343,12 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   Since code.py 0.64 (DEV-199) that check streams the published script against the file on
   disk in 1 KB pieces: unchanged = nothing written to flash (ADR-003); changed = downloaded,
   compile-checked, saved, strikes reset, product runs.
+  A product that dies of a USB error (`usb.core.USBError`, or "No USB ... module found") on a
+  brain with a USB host is restarted by a **hard reset** instead of a soft reload (code.py 0.66,
+  DEV-303): on the rev 1.0 PicoHub a soft reload leaves the PIO-USB host blind. The strikes
+  survive that reset (marker `nvm[24]`), so a USB fault that persists still parks after three.
+  `noknok_usb` 1.8 retries a failed USB write once (re-finding the module if it just went gone)
+  and, as since DEV-319, never raises into the product. Test: `tools/test_dev303_usb_retry.py`.
   **Parked = still reachable (DEV-189, code.py 0.40):** the parked brain joins the home WiFi and
   serves `/rpc` (`hello` says `state: parked`, `status.strikes` = 3; about 6 s after boot on the
   bench since code.py 0.41: the app channel comes first, and the product.py re-fetch waits 60 s
