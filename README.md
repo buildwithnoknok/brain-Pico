@@ -410,9 +410,12 @@ Earlier features:
   It also reads the bootloader version of every module it finds there and carries out
   scheduled bootloader visits (stage-1 updates, DEV-298, see above).
   After an X035 (PicoHub) update or rescue on a brain with USB host pins the brain hard-resets
-  before the product too (DEV-134: J2 is off while the X035 is in its bootloader). Tests:
+  before the product too (DEV-134: J2 is off while the X035 is in its bootloader), and since code.py
+  0.60 (DEV-305) also after any other X035 bootloader visit in the OTA pass (stage-1 version read, stage-1
+  update, the layout gate's first read). Tests:
   `tools/test_usb_fw_pass.py` (host, tier S), `tools/bench/bench_dev133_*.py`,
-  `bench_dev134_park_x035.py` (bench, tier M).
+  `bench_dev134_park_x035.py` (bench, tier M), `tools/test_dev305_hub_visit.py` (host),
+  `tools/bench/bench_dev305_hub_visit.py` (bench).
 - **No firmware check at setup.** The app shows no "update available" notice: module updates
   happen silently in this post-WiFi pass. The setup-time `POST /firmware/check` route was removed
   in code.py 0.19 (DEV-99) because, offline on the hotspot, it could only ever say "no update".
