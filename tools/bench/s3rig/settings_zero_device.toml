@@ -1,0 +1,13 @@
+# settings_zero_device.toml - BENCH settings for the Waveshare ESP32-S3-Zero on the S3 rig (DEV-326).
+# Same pins as software/boards/esp32s3_zero/settings.toml, but WITHOUT the USB host keys: the Zero
+# on agent-hq has no UART console adapter yet, so its USB-C must stay a USB DEVICE (drive + REPL),
+# or the rig loses it. Build: tools/image/build_brain_s3.py --board zero --settings <this file>.
+# WiFi is NOT set here: a brain takes WiFi from setup (BLE / hotspot) and keeps it in the Store.
+# No secrets here, ever.
+NOKNOK_I2C_SDA = "IO1"
+NOKNOK_I2C_SCL = "IO2"
+NOKNOK_I2C_FREQ = 100000
+NOKNOK_MDNS = 1
+# Drive visible for the bench (host can read the files).
+NOKNOK_USB_DRIVE = 1
+CIRCUITPY_PYSTACK_SIZE = 8192
