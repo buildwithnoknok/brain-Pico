@@ -22,6 +22,7 @@ exactly the parts listed in manifest-recovery.json / manifest-wipe.json.
   .box { border: 1px solid #ddd; border-radius: 10px; padding: 1rem 1.2rem; margin: 1.2rem 0; }
   .box h2 { margin-top: 0; font-size: 1.15rem; }
   .warn { background: #fff6e5; border-color: #f0c36d; }
+  .test { background: #ffecec; border-color: #e05a5a; }
   code { background: #f3f3f3; padding: 0 .25rem; border-radius: 4px; }
   esp-web-install-button button { background: #8B00F3; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
   small { color: #666; }
@@ -30,6 +31,14 @@ exactly the parts listed in manifest-recovery.json / manifest-wipe.json.
 <body>
 <h1>Repair your noknok brain</h1>
 <p class="sub">{{BOARD}} &middot; brain software {{VERSION}}</p>
+
+<div class="box test">
+<h2>TEST PAGE - not a product</h2>
+<p>The ESP32-S3 brain is an experiment, not a noknok product, and this page is for testing only.
+It is published so the noknok team and curious makers can try the repair path. Use it only on an
+ESP32-S3 board you are happy to experiment with. Your noknok products run on the Raspberry Pi
+Pico 2 W brain: never use this page for those.</p>
+</div>
 
 <p>Use this page when the brain does not start any more, keeps restarting, or behaves strangely after
 an update. It puts the complete brain software back onto the board. You need a computer with

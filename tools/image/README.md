@@ -268,16 +268,35 @@ no `wifi.json` and an empty Store. Back up the board first (`esptool read-flash 
 reach UART0 only while the USB port is a host (DEV-274, `noknok._print`); until DEV-319 is on
 main the check relies on CircuitPython's output, the product's `print()` and the REPL probe.
 
-### Publish (not done yet)
+### Publish (TEST, D-024 = A, 4 Dec 2026)
 
 The page and its files must be served over **HTTPS from one origin** (Web Serial needs a secure
-context; ESP Web Tools fetches the parts relative to the manifest). Planned: a GitHub Release
-per brain release for the files (as the Pico, tag `brain-<version>`) plus the page on GitHub
-Pages. Where it is published is decided by Christopher (decisions inbox, DEV-322).
+context; ESP Web Tools fetches the manifest and the parts with `fetch()` relative to the page).
+**GitHub Release downloads cannot serve them:** `github.com/.../releases/download/...` answers with
+a 302 to `release-assets.githubusercontent.com`, and neither sends `Access-Control-Allow-Origin`
+(checked 4 Dec 2026), so a page on another origin cannot read them. Therefore:
 
+- **Live copy = GitHub Pages:** `https://buildwithnoknok.github.io/brain-s3/<board>/` (repo
+  `buildwithnoknok.github.io`, folder `brain-s3/<board>/` = the build output as it is, plus a
+  small chooser page `brain-s3/index.html`). Clearly marked TEST while the S3 is not a product
+  (the banner is part of `tools/image/s3/index.html`).
+- **Archive copy = GitHub Release on brain-Pico**, tag `brain-s3-<code.py version>`, always
+  `--prerelease` (so `releases/latest` stays the Pico image and `check_release.py` is unaffected):
+  the same files per board as `noknok-brain-s3-<board>-<version>.zip` + its `.sha256`.
+
+Steps (build host, then this PC):
+
+1. Build both boards from a clean, pushed commit (commands under *Build*; `--board devkitc` and
+   `--board zero`).
+2. Public repo rule, as the Pico: the build manifest's file list = the restore set, the board's
+   repo `settings.toml`, no `/data`, no `wifi.json`, no keys.
+3. Copy `build/s3-<board>/` to `buildwithnoknok.github.io/brain-s3/<board>/` (replace the folder),
+   commit, push; zip each folder for the release (`gh release create brain-s3-<v> --prerelease`).
+4. Check the live site: every file in `SHA256SUMS` downloaded from the live URL matches, both
+   manifests parse and every part they name is reachable.
 ## Still open
 
 - Consumer instructions (website support page, Max) and the optional "Recover my device"
   page in the app (DEV-159, DEV-161). The factory procedure ticket DEV-160 was cancelled.
-- ESP32-S3: publishing the browser flasher (above), the browser run itself with a person
+- ESP32-S3: the browser run itself with a person
   (DEV-322 "Not covered"), the safe-mode maker path on hardware.

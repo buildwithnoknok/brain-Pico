@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Brain image tools: ESP32-S3 repair page published as a TEST - 2026-12-04
+
+- DEV-322 / D-024 - the ESP32-S3 browser repair page is live as a **TEST** (the S3 is not a product): `https://buildwithnoknok.github.io/brain-s3/` (DevKitC and S3-Zero, image code.py 0.63), archive copy = brain-Pico prerelease `brain-s3-0.63`. The page and its parts sit on GitHub Pages because GitHub Release downloads send no CORS headers, so ESP Web Tools could not fetch them from another origin. `tools/image/s3/index.html` has a TEST banner; README "Publish" has the procedure. No brain code changed. Breaking: no.
+
 ## code.py 0.63 - 2026-12-04
 
 - DEV-331 - on a Pico 2 W brain the daily module update pass was skipped on every boot: `[fw] module registry unavailable (MemoryError()) - no firmware will be installed` (since 0.61). Cause, measured on the bench: CircuitPython's TLS takes its buffers (~17 KB, then ~40 KB for an open connection and ~15 KB more when it is reused) from the Python heap, and the Store's first load (a JSON parse of the nvm record, early in `main()`) left its objects spread through the heap's one big free block: largest free block 135 KB before that load, 19-20 KB after it and still at the registry fetch. DEV-320's extra code only tipped it over the edge. `main()` now holds a 64 KB block from before the Store's first use and frees it right before the TLS work (OTA pass, product download) and when the product, the setup hotspot or safe idle starts (largest block at the registry fetch now 49+ KB; with a 48 KB block the pass hung later in an index fetch, so 64 KB). RP2 brains only; the ESP32-S3 takes no block. New host test `tools/test_dev331_tls_room.py` (25 checks); bench script `tools/bench/bench_dev331_ota_registry.py`. Breaking: no.
