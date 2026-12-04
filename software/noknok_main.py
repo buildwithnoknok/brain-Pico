@@ -1,7 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.60 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.61 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
-# v0.60 (Sam): DEV-320 - brain-agnostic board profile (noknok_board). The boot log names the
+# v0.61 (Sam): DEV-320 (0.60 = DEV-305, Explorer branch) - brain-agnostic board profile (noknok_board). The boot log names the
 #   board ("[boot] board ..."), `hello` carries `board` (id, family, usb_host, setup routes,
 #   console, heap) and `status` carries `board` (the id). capabilities' usb_host and the BLE
 #   setup carrier ask the profile (BLE only where the profile lists it: the S3, not the Pico,
@@ -577,7 +577,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.60"
+CODE_VERSION = "0.61"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
