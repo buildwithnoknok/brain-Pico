@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# dev317_run.sh [N] - DEV-317 FINAL run, Pi4RFID side, unattended (start with nohup/setsid, see README.md).
+# dev317_run.sh [N] [FIRST] - DEV-317 FINAL run, Pi4RFID side, unattended (start with nohup/setsid, see README.md).
 # N times (default 10): the brain's OWN daily update pass installs PicoHub (CH32X035) stage-1 1.1.0
 # (bench brain build whose registry URL points at the DEV-317 test channel on agent-hq, never the public one),
 # then dev317_restore.py puts 1.0.0 + app 0.4.1 back and resets the remembered "bl" so the next pass repeats it.
@@ -15,6 +15,7 @@
 # (one line: PASS n/N | FAIL pass i: ... | STOPPED ...).
 set -u
 N=${1:-10}
+FIRST=${2:-1}                                     # pass number to start at (continue a stopped run)
 D=${DEV317_DIR:-$HOME/dev/pico/dev317}           # this folder on the Pi (scripts + bins)
 PICO=${PICO_PY:-$HOME/dev/pico/pico.py}            # brain-Pico tools/pico.py on the Pi
 R=$HOME/runs/dev317/final_$(date +%Y%m%d_%H%M%S)
@@ -37,7 +38,7 @@ fail_readout() {   # $1 = pass number, $2 = what failed. Read-only from here on.
 echo "$(date '+%F %T') RUNNING since $(date +%T), $N passes (logs: $R)" > "$V"
 say "START DEV-317 final run: $N passes; channel http://192.168.1.91:8317; $(lsusb | grep -c 1a86:8010) WCH-LinkE"
 pass_ok=0
-for i in $(seq 1 "$N"); do
+for i in $(seq "$FIRST" "$N"); do
     rc=2
     for try in 1 2 3; do                            # retries ONLY for "no attempt" (pass not due / no line)
         say "pass $i try $try: force the daily check due + reset"
@@ -57,7 +58,12 @@ for i in $(seq 1 "$N"); do
         *) verdict "STOPPED pass $i: no PicoHub stage-1 attempt in 3 tries (see console logs)"; exit 2 ;;
     esac
     sleep 10                                        # let the product start before interrupting it
-    timeout 240 python3 "$PICO" run "$D/dev317_restore.py" 200 > "$R/p${i}_restore.txt" 2>&1
+    for rtry in 1 2 3; do                           # retry ONLY when pico.py never reached the REPL (no R17 line =
+        timeout 240 python3 "$PICO" run "$D/dev317_restore.py" 200 > "$R/p${i}_restore.txt" 2>&1   # nothing written;
+        grep -q "R17" "$R/p${i}_restore.txt" && break                        # seen 4 Dec pass 4: product crash-restart)
+        say "pass $i: restore try $rtry could not reach the brain console (no R17 line) - retry in 20 s"
+        sleep 20
+    done
     grep "R17" "$R/p${i}_restore.txt" | tee -a "$RES"
     if ! grep -q "R17 RESTORE OK" "$R/p${i}_restore.txt"; then
         fail_readout "$i" "check/restore after the install did not pass (see p${i}_restore.txt)"
