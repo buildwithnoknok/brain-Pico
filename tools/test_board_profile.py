@@ -286,7 +286,7 @@ h = ns["_h_hello"]({}, {})
 check("hello.board = summary (id raspberry_pi_pico2_w, pio, hotspot)",
       isinstance(h.get("board"), dict) and h["board"]["id"] == "raspberry_pi_pico2_w"
       and h["board"]["usb_host"] == "pio" and h["board"]["setup"] == ["hotspot"], h.get("board"))
-check("hello.capabilities unchanged on the Pico (i2c, usb_host)", h["capabilities"] == ["i2c", "usb_host"], h["capabilities"])
+check("hello.capabilities unchanged on the Pico (i2c, usb_host)", h["capabilities"] == ["i2c", "usb_host", "files"], h["capabilities"])
 ns["nk"].conductor = lambda: None
 ns["nk"].store = lambda: types.SimpleNamespace(backend="nvm")
 ns["nk"].usb_drive_visible = lambda: False

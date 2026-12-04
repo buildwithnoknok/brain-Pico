@@ -1,0 +1,366 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# noknok_install.py - DEV-120: install a product's files on the brain (product.py plus helper
+# modules and data files from the manifest's files[]), power-cut safe.
+#
+# How it works
+#   - Two slot folders, /data/p0 and /data/p1. An install downloads every file into the slot
+#     that is NOT in use, checks each one (size, sha256, compile check for .py, header for
+#     .mpy), and only then flips ONE Store key ("pslot") to the new slot. The Store writes
+#     atomically, so after a power cut the brain runs the complete old product or the
+#     complete new one, never a mix. A failed required file throws the new slot away.
+#   - The record {"n": slot, "src": manifest_url or script_url, "fp": fingerprint} ties the
+#     slot to the product in the saved credentials: a slot whose src is not the product in
+#     wifi.json is not run (a new setup, a factory reset or a cut between the flip and the
+#     credentials save then downloads the product the credentials name).
+#   - Only reviewed sources (D1, decided 4 Dec 2026): raw files of the public poc repo's main
+#     branch. A maker testing on their own brain adds their source in settings.toml
+#     (NOKNOK_DEV_SOURCES, comma separated https prefixes); that needs USB access to the
+#     brain, which is full control anyway.
+#   - File names that could shadow brain code (noknok*, adafruit_*, code, boot, a built-in or
+#     a library on the drive) are refused: the slot folder sits first on sys.path while the
+#     product runs.
+#
+# Setup / boot time only (filesystem writes, DEV-18 / ADR-003), always before a Conductor
+# exists (DEV-32). Imported only where an install or a source check happens.
+
+import os
+import noknok as nk
+
+__version__ = "1.0.0"
+
+SLOT_KEY = "pslot"
+SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
+PRODUCT = "product.py"
+MAX_FILES = 8
+MAX_TOTAL = 128 * 1024          # bytes over all files (the brain's flash and RAM, not a policy)
+MAX_MANIFEST = 16 * 1024        # the biggest poc manifest is ~7 KB
+CHUNK = 1024
+POC_MAIN = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/"
+EXTS = ("py", "mpy", "json", "txt", "bmp", "bin")
+_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
+_RESERVED = ("code", "boot", "main", "safemode", "settings", "product")
+_BUILTINS = ("os sys time gc json math random struct re array binascii hashlib collections "
+             "board busio digitalio analogio pwmio microcontroller supervisor storage wifi "
+             "socketpool ssl rtc usb usb_host usb_cdc usb_hid usb_midi neopixel_write displayio "
+             "terminalio fontio bitmaptools vectorio asyncio select errno io audiocore "
+             "audiobusio audiopwmio keypad rotaryio countio alarm ipaddress mdns espidf rp2pio "
+             "zlib traceback micropython uctypes builtins").split()
+
+
+class InstallError(Exception):
+    pass
+
+
+# -- sources and names --------------------------------------------------------------------
+
+def sources():
+    """Trusted URL prefixes: poc main plus the bench/maker extras from settings.toml."""
+    out = [POC_MAIN]
+    try:
+        extra = os.getenv("NOKNOK_DEV_SOURCES") or ""
+    except Exception:
+        extra = ""
+    for s in str(extra).split(","):
+        s = s.strip()
+        if s.startswith("https://") and len(s) > 12:
+            out.append(s)
+    return out
+
+
+def url_ok(url):
+    """True if `url` is an https URL under a trusted prefix (no path tricks)."""
+    if not isinstance(url, str) or ".." in url or "?" in url or "#" in url:
+        return False
+    for p in sources():
+        if url.startswith(p) and len(url) > len(p):
+            return True
+    return False
+
+
+def _shadow(stem):
+    """True if a module called `stem` already exists for the brain (would be shadowed)."""
+    import sys
+    if stem in _BUILTINS or stem in sys.modules:
+        return True
+    for base in ("/", "/lib/"):
+        for suffix in (".py", ".mpy", ""):
+            try:
+                os.stat(base + stem + suffix)
+                return True
+            except OSError:
+                pass
+    return False
+
+
+def dest_problem(dest):
+    """None if `dest` is an allowed file name in a slot, else the reason (plain text)."""
+    if not isinstance(dest, str) or not 4 <= len(dest) <= 32:
+        return "bad file name"
+    stem, dot, ext = dest.rpartition(".")
+    if not dot or ext not in EXTS:
+        return "file type not allowed (%s)" % ", ".join(EXTS)
+    if not stem or stem[0] not in _NAME_CHARS[:26] or any(c not in _NAME_CHARS for c in stem):
+        return "name must be lower-case letters, digits, _"
+    if dest == PRODUCT:
+        return None
+    if stem in _RESERVED or stem.startswith("noknok") or stem.startswith("adafruit_"):
+        return "name is reserved for the brain"
+    if ext in ("py", "mpy") and _shadow(stem):
+        return "name is already a module on the brain"
+    return None
+
+
+# -- plans: what to install ---------------------------------------------------------------
+
+def plan_single(script_url):
+    """An app that sends only script_url (before DEV-120): product.py alone, no hash."""
+    if not url_ok(script_url):
+        raise InstallError("source not allowed: %s" % script_url)
+    return [{"dest": PRODUCT, "url": script_url, "required": True}]
+
+
+def plan_manifest(m):
+    """The install plan from a product manifest's files[]. Raises InstallError."""
+    files = m.get("files") if isinstance(m, dict) else None
+    if not isinstance(files, list) or not files:
+        raise InstallError("manifest has no files")
+    if len(files) > MAX_FILES:
+        raise InstallError("more than %d files" % MAX_FILES)
+    out, seen, total = [], set(), 0
+    for f in files:
+        if not isinstance(f, dict):
+            raise InstallError("bad files[] entry")
+        dest, url = f.get("dest"), f.get("url")
+        why = dest_problem(dest)
+        if why:
+            raise InstallError("%s: %s" % (dest, why))
+        if dest in seen:
+            raise InstallError("%s twice" % dest)
+        seen.add(dest)
+        if not url_ok(url):
+            raise InstallError("%s: source not allowed" % dest)
+        size, sha = f.get("size"), f.get("sha256")
+        if size is not None and (not isinstance(size, int) or size < 0):
+            raise InstallError("%s: bad size" % dest)
+        if sha is not None and (not isinstance(sha, str) or len(sha) != 64):
+            raise InstallError("%s: bad sha256" % dest)
+        total += size or 0
+        out.append({"dest": dest, "url": url, "size": size, "sha256": sha,
+                    "required": True if dest == PRODUCT else f.get("required", True) is not False})
+    if PRODUCT not in seen:
+        raise InstallError("manifest has no product.py")
+    if total > MAX_TOTAL:
+        raise InstallError("files are %d bytes, the limit is %d" % (total, MAX_TOTAL))
+    return out
+
+
+def fingerprint(plan):
+    """Short id of a plan's file set (names + hashes): what the parked re-fetch compares."""
+    import hashlib
+    h = hashlib.sha256()
+    for e in sorted(plan, key=lambda e: e["dest"]):
+        h.update(("%s:%s:%s\n" % (e["dest"], e.get("sha256") or "", e["url"])).encode())
+    return _hex(h.digest())[:16]
+
+
+def _hex(b):
+    return "".join("%02x" % x for x in b)
+
+
+def fetch_manifest(session, url, timeout=30):
+    """Download and parse a manifest (trusted sources only, at most MAX_MANIFEST bytes)."""
+    import json
+    if not url_ok(url):
+        raise InstallError("source not allowed: %s" % url)
+    resp = session.get(url, timeout=timeout)
+    try:
+        if resp.status_code != 200:
+            raise InstallError("manifest HTTP %d" % resp.status_code)
+        buf = bytearray()
+        for chunk in resp.iter_content(chunk_size=CHUNK):
+            buf.extend(chunk)
+            if len(buf) > MAX_MANIFEST:
+                raise InstallError("manifest larger than %d bytes" % MAX_MANIFEST)
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+    try:
+        return json.loads(bytes(buf).decode("utf-8"))
+    except ValueError as e:
+        raise InstallError("manifest is not JSON: %s" % e)
+
+
+# -- the slots ----------------------------------------------------------------------------
+
+def record():
+    """The active slot record {"n", "src", "fp"} or None (no slot install ever happened)."""
+    v = nk.store().get(SLOT_KEY)
+    return v if isinstance(v, dict) and v.get("n") in (0, 1) else None
+
+
+def product_path(src):
+    """(has_record, path): path of product.py in the active slot when that slot holds the
+    product `src` (the manifest_url or script_url in the credentials), else None. With
+    has_record False the brain predates DEV-120 and the legacy /data/product.py applies."""
+    rec = record()
+    if rec is None:
+        return False, None
+    if not src or rec.get("src") != src:
+        return True, None
+    path = SLOTS[rec["n"]] + "/" + PRODUCT
+    try:
+        os.stat(path)
+        return True, path
+    except OSError:
+        return True, None
+
+
+def _wipe(folder):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        nk.ensure_dir(folder + "/x")
+        return
+    if names:
+        nk.remove(*[folder + "/" + n for n in names])
+
+
+def _mpy_header():
+    """The first two bytes of an .mpy this runtime loads (format + version), or None."""
+    for p in ("/noknok_main.mpy", "/noknok.mpy", "/lib/adafruit_requests.mpy"):
+        try:
+            with open(p, "rb") as fh:
+                return fh.read(2)
+        except OSError:
+            pass
+    return None
+
+
+def _check_file(path, dest, log):
+    """Content check after the download. None = fine, else the reason."""
+    import gc
+    ext = dest.rpartition(".")[2]
+    if ext == "py":
+        gc.collect()
+        try:
+            with open(path, "r") as fh:
+                compile(fh.read(), dest, "exec")
+        except SyntaxError as e:
+            return "does not compile: %s" % e
+        except MemoryError:
+            log("[install] %s: compile check skipped (not enough memory now)" % dest)
+        except NameError:
+            pass                                  # a build without compile()
+        gc.collect()
+    elif ext == "mpy":
+        want = _mpy_header()
+        with open(path, "rb") as fh:
+            got = fh.read(2)
+        if got[:1] != b"C" or (want is not None and got != want):
+            return "not an .mpy for this brain (header %r)" % (got,)
+    return None
+
+
+def _fetch_one(session, e, folder, log, timeout=30):
+    """Download one plan entry into `folder`, verified. (ok, reason)."""
+    dest = e["dest"]
+    path = folder + "/" + dest
+    tmp = path + ".tmp"
+    want_sha = e.get("sha256")
+    h = None
+    if want_sha:
+        import hashlib
+        h = hashlib.sha256()
+    for attempt in range(1, 4):
+        got, expected = 0, None
+        try:
+            resp = session.get(e["url"], timeout=timeout)
+            try:
+                if resp.status_code != 200:
+                    return False, "HTTP %d" % resp.status_code
+                try:
+                    expected = int(resp.headers.get("content-length"))
+                except Exception:
+                    pass
+                if h is not None and attempt > 1:
+                    import hashlib
+                    h = hashlib.sha256()
+                with nk.writable():
+                    with open(tmp, "wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=CHUNK):
+                            fh.write(chunk)
+                            got += len(chunk)
+                            if h is not None:
+                                h.update(chunk)
+                            if got > MAX_TOTAL:
+                                raise InstallError("larger than %d bytes" % MAX_TOTAL)
+                        fh.flush()
+                    try:
+                        os.sync()
+                    except Exception:
+                        pass
+            finally:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+            if expected is not None and got != expected:
+                raise OSError("truncated: %d of %d bytes" % (got, expected))
+            break
+        except InstallError as err:
+            nk.remove(tmp)
+            return False, str(err)
+        except Exception as err:
+            nk.remove(tmp)
+            if attempt == 3:
+                return False, "download failed: %r" % (err,)
+            log("[install] %s attempt %d: %r" % (dest, attempt, err))
+            import time
+            time.sleep(2)
+    if e.get("size") is not None and got != e["size"]:
+        nk.remove(tmp)
+        return False, "size %d, manifest says %d" % (got, e["size"])
+    if h is not None and _hex(h.digest()) != want_sha.lower():
+        nk.remove(tmp)
+        return False, "sha256 does not match the manifest"
+    why = _check_file(tmp, dest, log)
+    if why:
+        nk.remove(tmp)
+        return False, why
+    with nk.writable():
+        os.rename(tmp, path)
+    log("[install] %s ok (%d bytes)" % (dest, got))
+    return True, None
+
+
+def install(session, plan, src, log=print):
+    """Install `plan` into the free slot and switch to it. (ok, reason). The running
+    product's slot is never touched; on failure the new slot is emptied again."""
+    rec = record()
+    n = 1 if (rec is not None and rec["n"] == 0) else 0
+    folder = SLOTS[n]
+    try:
+        _wipe(folder)
+    except OSError:
+        return False, "filesystem read-only"
+    for e in plan:
+        try:
+            ok, why = _fetch_one(session, e, folder, log)
+        except OSError:
+            ok, why = False, "filesystem read-only"
+        if not ok:
+            if e["required"]:
+                log("[install] REFUSED %s: %s" % (e["dest"], why))
+                try:
+                    _wipe(folder)
+                except OSError:
+                    pass
+                return False, "%s: %s" % (e["dest"], why)
+            log("[install] optional %s left out: %s" % (e["dest"], why))
+    nk.store().set(SLOT_KEY, {"n": n, "src": src, "fp": fingerprint(plan)})
+    log("[install] product %s now runs from %s" % (src.rsplit("/", 1)[-1], folder))
+    return True, None

@@ -178,7 +178,7 @@ pending = ns["pending"]
 def provision(ssid, force=False):
     pending["ready"] = False
     pending.pop("join_id", None)
-    return ns["_do_provision"](ssid, "pw", "https://x/p.py", None, "lamp", None, force)
+    return ns["_do_provision"](ssid, "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "lamp", None, force)
 
 Radio.scan_fails = False
 Radio.scan = [Net("Home", -50)]
@@ -314,7 +314,7 @@ before_ap()
 
 def provision_with(join_id):
     pending["ready"] = False
-    return ns["_do_provision"]("Home", "pw", "https://x/p.py", None, "lamp", None,
+    return ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "lamp", None,
                                False, join_id)
 
 sys.modules["microcontroller"].cpu = types.SimpleNamespace(uid=b"\x01\x02")

@@ -1,5 +1,14 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.64 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.65 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.65 (Sue): DEV-120 - multi-file products. provision / /connect accept manifest_url (new apps);
+#   the brain then reads the product's manifest itself and installs EVERY files[] entry (helpers,
+#   drivers, data) via noknok_install: into the free slot folder /data/p0 or /data/p1, each file
+#   checked (size, sha256, compile / .mpy header), and only then the Store key "pslot" flips to
+#   it - after a power cut the old product or the complete new one runs, never a mix. Sources
+#   are limited to the reviewed poc repo (NOKNOK_DEV_SOURCES in settings.toml adds a maker's own);
+#   provision refuses others with reason source_not_allowed. hello.capabilities gains "files".
+#   Apps that send only script_url keep the old single-file path unchanged.
 #
 # v0.64 (Sue): DEV-199 - a parked brain's re-fetch saved product.py to flash on every parked
 #   boot and then ran out of memory reading both copies for the comparison, so a fixed
@@ -597,7 +606,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.64"
+CODE_VERSION = "0.65"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -763,10 +772,11 @@ _LEGACY_WIFI_FILE     = "wifi.json"
 _LEGACY_PRODUCT_FILE  = "product.py"
 WIFI_STORE_KEY        = "wifi"       # recovery copy in the Store (FRAM / nvm)
 SWITCH_STORE_KEY      = "switch"     # pending product switch {"script_url"} (DEV-34)
+PRODUCT_SLOT_KEY      = "pslot"      # DEV-120: active product slot {"n", "src", "fp"} (noknok_install)
 WIFI_TIMEOUT_S        = 15
 
 # Shared state: the /connect handler fills this, the main loop acts on it.
-pending = {"ssid": None, "password": None, "script_url": None,
+pending = {"ssid": None, "password": None, "script_url": None, "manifest_url": None,
            "module_firmware": None, "product_id": None, "config_defaults": None,
            "ready": False}
 
@@ -872,7 +882,7 @@ def _capabilities():
     try:
         cfg = nk.pin_config()
     except Exception:
-        return caps
+        return caps + ["files"]
     if cfg.get("i2c_b"):
         caps.append("i2c_b")
     if cfg.get("usb"):
@@ -885,6 +895,7 @@ def _capabilities():
                 caps.append("usb_host")
             except ImportError:
                 pass
+    caps.append("files")     # DEV-120: installs every manifest files[] entry (manifest_url)
     return caps
 
 def _missing_caps(requires):
@@ -1118,7 +1129,7 @@ def load_wifi_credentials():
     return None
 
 def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
-                          product_id=None):
+                          product_id=None, manifest_url=None):
     """Store copy first (power-safe on FRAM), then the file (atomic write into
     /data). Returns False only when NEITHER took it — e.g. the CIRCUITPY drive
     is visible to a PC (settings.toml NOKNOK_USB_DRIVE = 1) and there is no
@@ -1127,6 +1138,8 @@ def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
     along so the app can identify the installed product later (DEV-34)."""
     creds = {"ssid": ssid, "password": password, "script_url": script_url,
              "module_firmware": module_firmware, "product_id": product_id}
+    if manifest_url:                         # DEV-120: the product installs from its manifest
+        creds["manifest_url"] = manifest_url
     in_store = nk.store().set(WIFI_STORE_KEY, creds)
     in_file  = nk.write_json_atomic(WIFI_CREDENTIALS_FILE, creds)
     log("[storage] credentials saved (store=%s file=%s)" % (in_store, in_file)
@@ -1164,9 +1177,24 @@ def _url_decode(s):
     except Exception:
         return out.decode("latin-1")
 
-def product_script_path():
-    """Where the product script is: /data/product.py, or the legacy root
+def product_script_path(creds=None):
+    """Where the product script is. DEV-120: a product set up with a manifest_url runs from
+    its slot (/data/p0 or /data/p1, Store "pslot"), and only if that slot holds THIS product
+    (a slot of another product is never run). Else /data/product.py, or the legacy root
     product.py on a brain provisioned before /data existed. None if absent."""
+    if creds is None:
+        creds = load_wifi_credentials() or {}
+    murl = creds.get("manifest_url")
+    if murl:
+        rec = nk.store().get(PRODUCT_SLOT_KEY)
+        if isinstance(rec, dict) and rec.get("n") in (0, 1) and rec.get("src") == murl:
+            path = "%s/p%d/product.py" % (nk.DATA_DIR, rec["n"])
+            try:
+                os.stat(path)
+                return path
+            except OSError:
+                pass
+        return None
     for path in (PRODUCT_SCRIPT_FILE, _LEGACY_PRODUCT_FILE):
         try:
             os.stat(path)
@@ -1413,6 +1441,62 @@ def download_and_save_script(script_url=None):
     log(f"[download] FAILED — all attempts exhausted for {url}")
     return False
 
+def _session():
+    pool    = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
+    context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
+    return adafruit_requests.Session(pool, context), pool
+
+def _read_manifest(ni, session, manifest_url):
+    """The product manifest, or None (logged). Retries network errors, not refusals."""
+    for attempt in range(1, 4):
+        try:
+            gc.collect()
+            return ni.fetch_manifest(session, manifest_url)
+        except ni.InstallError as e:
+            log(f"[install] manifest refused: {e}")
+            return None
+        except Exception as e:
+            log(f"[install] manifest attempt {attempt}: {e!r}")
+            time.sleep(2)
+    return None
+
+def install_product(script_url, manifest_url=None):
+    """DEV-120: install the product. With a manifest_url (apps since DEV-120) every
+    files[] entry of the manifest goes into the free slot and the slot flips only when all
+    required files are in and checked (noknok_install). Without one (older apps) the
+    single product.py path of download_and_save_script() as before. True on success."""
+    if not manifest_url:
+        return download_and_save_script(script_url)
+    _free_tls_room()                     # DEV-331: TLS / install get the block
+    import noknok_install as ni          # setup / switch boots only
+    log(f"[install] manifest {manifest_url}")
+    time.sleep(2)                        # let DNS settle after the join
+    session, _pool = _session()
+    m = _read_manifest(ni, session, manifest_url)
+    if m is None:
+        event("[CFG] install FAILED - manifest unavailable")
+        return False
+    try:
+        plan = ni.plan_manifest(m)
+    except ni.InstallError as e:
+        log(f"[install] REFUSED: {e}")
+        event(f"[CFG] install REFUSED - {e}")
+        return False
+    del m
+    gc.collect()
+    ok, why = ni.install(session, plan, manifest_url, log)
+    if not ok:
+        event(f"[CFG] install FAILED - {why}")
+    return ok
+
+def _bad_source(*urls):
+    """DEV-120 (D1): the first given URL that is not a reviewed source, else None."""
+    import noknok_install as ni
+    for u in urls:
+        if u and not ni.url_ok(u):
+            return u
+    return None
+
 # ── HTTP routes ────────────────────────────────────────────────────────────────
 
 # ── Message handlers — the ops (DEV-34) ───────────────────────────────────────
@@ -1448,7 +1532,8 @@ def _h_hello(args, msg):
         "state": _device_state(),
         "product": {"id": creds.get("product_id"),
                     "script": url.rsplit("/", 1)[-1] if url else None,
-                    "script_url": url or None},
+                    "script_url": url or None,
+                    "manifest_url": creds.get("manifest_url")},
         "versions": {"code": CODE_VERSION,
                      "noknok": getattr(nk, "__version__", None),
                      "noknok_usb": usb_v,
@@ -1797,7 +1882,8 @@ def _h_wifi_scan(args, msg):
     return r
 
 def _do_provision(ssid, password, script_url, module_firmware, product_id,
-                  config_defaults=None, force=False, join_id=None, requires=None):
+                  config_defaults=None, force=False, join_id=None, requires=None,
+                  manifest_url=None):
     """Two situations, one op:
     - On the setup AP: hand the credentials to run_ap_provisioning()'s loop,
       which stops the AP, verifies the join, saves and hard-resets (as today).
@@ -1813,6 +1899,12 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         log(f"[cfg] product {product_id or '?'} needs {missing}: this brain lacks it - refused")
         return {"accepted": False, "reason": "brain_lacks", "missing": missing,
                 "capabilities": _capabilities()}
+    if manifest_url is not None and not isinstance(manifest_url, str):
+        manifest_url = None
+    bad = _bad_source(script_url, manifest_url)      # DEV-120 (D1): reviewed sources only
+    if bad:
+        log(f"[cfg] product source not allowed: {bad}")
+        return {"accepted": False, "reason": "source_not_allowed", "url": bad}
     if wifi.radio.ap_active:
         if not ssid:
             return {"ok": False, "error": "ssid required"}
@@ -1844,6 +1936,7 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         pending["ssid"]            = ssid
         pending["password"]        = password or ""
         pending["script_url"]      = script_url or ""
+        pending["manifest_url"]    = manifest_url or None
         pending["module_firmware"] = module_firmware
         pending["product_id"]      = product_id
         pending["config_defaults"] = config_defaults
@@ -1866,6 +1959,8 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     # leaves the customer with the product, settings and firmware they had.
     req = {"script_url": script_url, "module_firmware": module_firmware,
            "product_id": product_id, "config_defaults": config_defaults}
+    if manifest_url:
+        req["manifest_url"] = manifest_url
     if not nk.store().set(SWITCH_STORE_KEY, req):
         return {"ok": False, "error": "cannot save (store write failed)"}
     event(f"[CFG] product switch requested -> {product_id or script_url.rsplit('/', 1)[-1]}")
@@ -1905,7 +2000,7 @@ def register_ops():
     d.register("provision", lambda a, m: _do_provision(
         a.get("ssid"), a.get("password"), a.get("script_url"),
         a.get("module_firmware"), a.get("product_id"), a.get("config_defaults"),
-        bool(a.get("force")), a.get("join_id"), a.get("requires")))
+        bool(a.get("force")), a.get("join_id"), a.get("requires"), a.get("manifest_url")))
     d.register("wifi.scan", _h_wifi_scan)          # DEV-100
     import noknok_tp_rpc                          # DEV-249/283: thirdparty.* ops (.mpy)
     noknok_tp_rpc.register(d, nk, rpc, log, event)
@@ -1932,6 +2027,7 @@ def register_routes(server):
         mf_raw = (_url_decode(form.get("module_firmware") or "").strip()
                   if form else "")
         pid  = _url_decode(form.get("product_id") or "").strip() if form else ""
+        murl = _url_decode(form.get("manifest_url") or "").strip() if form else ""
         cd_raw = (_url_decode(form.get("config_defaults") or "").strip()
                   if form else "")
 
@@ -1961,7 +2057,12 @@ def register_routes(server):
         # the device cannot see is refused at once, hotspot kept (DEV-100);
         # "force" (any value) skips that check for a hidden network.
         res = _do_provision(ssid, pw, url, module_firmware, pid or None, config_defaults,
-                            bool(form.get("force")) if form else False)
+                            bool(form.get("force")) if form else False,
+                            manifest_url=murl or None)
+        if res.get("reason") == "source_not_allowed":
+            msg = '<p style="color:#c00">This product comes from a source the device does not trust.</p>'
+            return Response(request, HTML_SETUP.replace("<form", msg + "<form", 1),
+                            content_type="text/html")
         if res.get("accepted") is False:
             msg = ('<p style="color:#c00">Your device cannot see the network "%s". '
                    'Check the name, or move the device closer to the router.</p>'
@@ -2240,7 +2341,7 @@ def run_ap_provisioning():
             # AP->STA transition (without a chip reset) leaves DNS broken.
             # A hardware reset brings the radio up clean in STA-only mode, and
             # main() will then connect + download on the fresh boot.
-            if save_wifi_credentials(ssid, pw, su, mf, pid):
+            if save_wifi_credentials(ssid, pw, su, mf, pid, pending.get("manifest_url")):
                 _install_settings(pending["config_defaults"])
                 log("[boot] Credentials saved — hardware reset into WiFi mode")
                 _ble_event("connected", ip=str(wifi.radio.ipv4_address),
@@ -3516,6 +3617,9 @@ def _park_refetch(creds):
     script writes nothing (ADR-003) and neither copy is ever held whole in RAM.
     Runs only while no Conductor exists (DEV-32: a download after a Conductor existed
     can hang)."""
+    if creds.get("manifest_url"):
+        _park_refetch_manifest(creds["manifest_url"])
+        return
     try:
         from noknok_fetch import same_as_file          # parked boots only
         url = creds.get("script_url") or SCRIPT_URL
@@ -3545,6 +3649,37 @@ def _park_refetch(creds):
             event("[CRASH] fresh product.py fetched, strikes reset")
             _set_crash_count(0)
             supervisor.reload()
+    except Exception as e:
+        log(f"[crash] re-fetch skipped: {e!r}")
+
+
+def _park_refetch_manifest(manifest_url):
+    """DEV-120: the parked re-fetch of a manifest product. Reads only the manifest and
+    compares its file set (names + sha256, the fingerprint) with the installed slot: an
+    unchanged product writes nothing; a changed one is installed into the other slot and
+    tried (strikes reset, reload)."""
+    try:
+        import noknok_install as ni                    # parked boots only
+        time.sleep(2)                                  # let DNS settle after the join
+        session, _pool = _session()
+        m = _read_manifest(ni, session, manifest_url)
+        if m is None:
+            log("[crash] could not read the published manifest — staying parked")
+            return
+        plan = ni.plan_manifest(m)
+        del m
+        rec = ni.record() or {}
+        if rec.get("src") == manifest_url and rec.get("fp") == ni.fingerprint(plan):
+            log("[crash] published product is identical — staying parked")
+            return
+        ok, why = ni.install(session, plan, manifest_url, log)
+        if ok:
+            log("[crash] a different product was published — trying it")
+            event("[CRASH] fresh product fetched, strikes reset")
+            _set_crash_count(0)
+            supervisor.reload()
+        else:
+            log(f"[crash] new product not installed ({why}) — staying parked")
     except Exception as e:
         log(f"[crash] re-fetch skipped: {e!r}")
 
@@ -3689,11 +3824,11 @@ def main():
         switch = nk.store().get(SWITCH_STORE_KEY)
         if isinstance(switch, dict) and switch.get("script_url"):
             nk.store().delete(SWITCH_STORE_KEY)          # one attempt per request
-            if download_and_save_script(switch["script_url"]):
+            if install_product(switch["script_url"], switch.get("manifest_url")):
                 # Only now does the brain "become" the new product.
                 save_wifi_credentials(creds["ssid"], creds.get("password") or "",
                                       switch["script_url"], switch.get("module_firmware"),
-                                      switch.get("product_id"))
+                                      switch.get("product_id"), switch.get("manifest_url"))
                 creds = load_wifi_credentials() or creds
                 _install_settings(switch.get("config_defaults"))
                 event("[CFG] product switched -> %s" % switch["script_url"].rsplit("/", 1)[-1])
@@ -3717,7 +3852,7 @@ def main():
             run_product(connected=True)
         else:
             log("[boot] product.py missing — will download")
-            if download_and_save_script(creds.get("script_url")):
+            if install_product(creds.get("script_url"), creds.get("manifest_url")):
                 log("[boot] download OK — reloading to run product.py")
                 supervisor.reload()
             log("[boot] download failed — no product to run; offering setup "

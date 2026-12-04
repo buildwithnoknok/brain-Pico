@@ -185,6 +185,8 @@
 #             (S3 image console IO43/IO44, the S3's fixed USB host pins IO20/IO19 for a bus;
 #             the S3 USB group must be exactly IO20/IO19); _pin_name() knows IOxx names.
 #             No noknok_board on the brain = the old behaviour (guarded import).
+# v1.37 (Sue): DEV-120 — factory reset also forgets the product slot record (Store "pslot",
+#   noknok_install): after a reset the same product is downloaded fresh, as before.
 # v1.32 (Sue): DEV-298 — USB stage-1 bootloader update (CH32V203, bootloader 2.0.0 /
 #             flash layout 4). usb_fw_pass() reads 0xB1 of every module it finds in its
 #             bootloader (kept as "bl" in the USB Store record, None = 1.x) and carries
@@ -214,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.36"
+__version__ = "1.37"
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -3615,7 +3617,8 @@ class Conductor:
     _RESET_FILES = (DATA_DIR + "/wifi.json", DATA_DIR + "/product.py", ROLES_FILE,
                     "wifi.json", "product.py", "noknok_roles.json")
     # "thirdparty" = noknok_thirdparty.STORE_KEY (board namings, DEV-249); not imported here.
-    _RESET_KEYS  = ("wifi", "roles", SETTINGS_KEY, DEVICE_SETTINGS_KEY, "thirdparty")
+    _RESET_KEYS  = ("wifi", "roles", SETTINGS_KEY, DEVICE_SETTINGS_KEY, "thirdparty",
+                    "pslot")      # DEV-120: a reset product slot is never run again
 
     def check_factory_reset(self, knob_status, hold_seconds=5.0):
         """

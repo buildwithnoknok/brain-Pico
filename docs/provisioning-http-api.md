@@ -93,6 +93,13 @@ The two-step form of the above. `/roles/detect` (`module_type`, `exclude`) →
 Prefer `/roles/assign` — it avoids a fragile second request right after the long
 blocking detect.
 
+**Product sources (DEV-120, code.py 0.65+).** `script_url` and `manifest_url` must be raw files of
+the reviewed poc repo (`https://raw.githubusercontent.com/buildwithnoknok/poc/main/`); a maker's own
+source is added in the brain's `settings.toml` (`NOKNOK_DEV_SOURCES = "https://raw.githubusercontent.com/<you>/"`,
+comma separated). Anything else: `provision` / `/connect` answer `accepted: false`,
+`reason: "source_not_allowed"`, `url`, and nothing changes. Installed products live in `/data/p0` or
+`/data/p1` (Store `pslot` = `{n, src, fp}`); legacy single-file products stay `/data/product.py`.
+
 ### `POST /connect`
 Final step: hand the Pico its home-WiFi credentials (plus the chosen product's
 script + firmware manifest). The Pico replies at once (see *Transport*: the reply
@@ -107,6 +114,7 @@ is saved and the hotspot comes back.
 | `ssid` | home WiFi name (required) |
 | `password` | home WiFi password |
 | `script_url` | raw URL of the product's `product.py` (from the manifest's `files[]`) |
+| `manifest_url` | optional (app 1.16.0+, code.py 0.65+, DEV-120): raw URL of the product manifest. The brain then reads `files[]` itself and installs every file into a slot, all or nothing, checked against `size` + `sha256`. Without it only `script_url` is installed (as before). |
 | `module_firmware` | optional JSON string: the manifest's `module_firmware{}` block (floors, e.g. `{"buzzer":{"min":"3.3.1"}}`), persisted with the credentials (Store + `/data/wifi.json`) for the headless OTA check |
 
 | `force` | optional, any value: skip the "is this network visible?" check (hidden network) |
@@ -234,7 +242,7 @@ home LAN); pairing / authorisation is DEV-35. Implementation: `software/noknok_r
 | `mem` | — | `mem_free`, `mem_alloc`, `uptime` (s), `strikes`, `link` (code.py 0.53+) | code.py 0.47, DEV-187: about 320 bytes, no events/modules/I2C. `status` (1.9-2.3 KB) can stall about 10 s and be cut under concurrent traffic (DEV-175); watchers poll `mem` |
 | `roles.assign` | `role_id`, `module_type`, `exclude[]` | `uid`, `type`, `saved` / `timeout` | = `/roles/assign`; blocks ≤ 20 s |
 | `wifi.scan` | — | `available`, `networks[{ssid,rssi,open}]` (strongest first, deduplicated, own hotspot left out, max 25) | code.py 0.22+, DEV-100. `available:false` = no list (scan failed): let the user type the name. code.py 0.25+ (DEV-130): on the hotspot this is the list scanned just BEFORE the hotspot started (`live:false`, `age_s`), never a live scan (a scan with the AP up can hang the brain); asking again returns the same list; since code.py 0.28 (DEV-136) the brain scans only once per boot, so a hotspot restart after a failed join keeps that list. On home WiFi `live:true` (fresh scan) |
-| `provision` | `ssid`, `password`, `script_url`, `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event). |
+| `provision` | `ssid`, `password`, `script_url`, `manifest_url` (optional, code.py 0.65+, DEV-120), `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event). |
 | `reboot` | — | `rebooting: true` | flushes settings, replies, resets 0.5 s later |
 | `factory_reset` | — | `resetting: true` | same wipe as the boot-hold gesture (both settings scopes too); the only reset path for a product with nothing pressable |
 | `settings.get` | `scope` (`product` default / `device`) | `product`, `values`, `defaults`, `seq`, `dirty`, `info?`, `error?` | poll `seq` to pick up knob-driven changes — it bumps **in RAM on every change**, not when the record is written, so a knob turn or button press is visible within one poll (the app's 3 s). Tying it to the write made device-side changes show up only after 5–30 s. `info{id: value}` (noknok.py 1.11+, only when the product registered any) = read-only live values (config_schema type `info`, e.g. a module temperature), computed on every call; they never change `seq`, so compare `info` itself to refresh |

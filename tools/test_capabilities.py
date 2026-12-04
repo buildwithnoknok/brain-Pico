@@ -89,13 +89,13 @@ def with_usb_host_module(present):
 print("DEV-268: _capabilities()")
 with_usb_host_module(True)
 check("PicoHub pins + usb_host build -> i2c, i2c_b, usb_host",
-      ns["_capabilities"]() == ["i2c", "i2c_b", "usb_host"], ns["_capabilities"]())
+      ns["_capabilities"]() == ["i2c", "i2c_b", "usb_host", "files"], ns["_capabilities"]())
 with_usb_host_module(False)
 check("USB pins set but no usb_host in the build (ESP32-S3) -> no usb_host",
-      ns["_capabilities"]() == ["i2c", "i2c_b"], ns["_capabilities"]())
+      ns["_capabilities"]() == ["i2c", "i2c_b", "files"], ns["_capabilities"]())
 with_usb_host_module(True)
 pins = dict(PICOHUB, usb=None, i2c_b=None)
-check("no USB pins, no bus B -> i2c only", ns["_capabilities"]() == ["i2c"], ns["_capabilities"]())
+check("no USB pins, no bus B -> i2c only", ns["_capabilities"]() == ["i2c", "files"], ns["_capabilities"]())
 
 
 def boom():
@@ -103,33 +103,33 @@ def boom():
 
 
 ns["nk"].pin_config = boom
-check("pin_config() raises -> i2c only, no exception", ns["_capabilities"]() == ["i2c"])
+check("pin_config() raises -> i2c only, no exception", ns["_capabilities"]() == ["i2c", "files"])
 ns["nk"].pin_config = lambda: pins
 
 print("\nDEV-268: hello")
 pins = dict(PICOHUB)
 ns["load_wifi_credentials"] = lambda: None
 h = ns["_h_hello"]({}, {})
-check("hello carries capabilities", h.get("capabilities") == ["i2c", "i2c_b", "usb_host"],
+check("hello carries capabilities", h.get("capabilities") == ["i2c", "i2c_b", "usb_host", "files"],
       h.get("capabilities"))
 
 print("\nDEV-268: provision checks requires")
 ns["pending"].clear()
 pins = dict(PICOHUB, usb=None)
-r = ns["_do_provision"]("Home", "pw", "https://x/p.py", None, "multicolor-lamp-16x-v1",
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "multicolor-lamp-16x-v1",
                         requires=["usb_host"])
 check("setup AP, needs usb_host, brain has none -> brain_lacks, missing [usb_host]",
       r.get("accepted") is False and r.get("reason") == "brain_lacks"
       and r.get("missing") == ["usb_host"], r)
 check("... credentials NOT handed to the join loop", not ns["pending"].get("ready"), ns["pending"])
-r = ns["_do_provision"]("Home", "pw", "https://x/p.py", None, "button-light-v1", requires=[])
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1", requires=[])
 check("setup AP, requires [] -> accepted (setup)", r.get("accepted") is True and r["mode"] == "setup", r)
 ns["pending"].clear()
-r = ns["_do_provision"]("Home", "pw", "https://x/p.py", None, "button-light-v1")
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1")
 check("older app (no requires) -> accepted, no check", r.get("accepted") is True, r)
 ns["pending"].clear()
 pins = dict(PICOHUB)
-r = ns["_do_provision"]("Home", "pw", "https://x/p.py", None, "x-v1", requires=["usb_host", "ble"])
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "x-v1", requires=["usb_host", "ble"])
 check("needs usb_host + ble, brain has usb_host -> missing [ble] only",
       r.get("reason") == "brain_lacks" and r.get("missing") == ["ble"], r)
 
@@ -138,7 +138,7 @@ saved = []
 ns["load_wifi_credentials"] = lambda: {"ssid": "Home"}
 ns["nk"].store = lambda: types.SimpleNamespace(set=lambda k, v: saved.append(k) or True)
 pins = dict(PICOHUB, usb=None)
-r = ns["_do_provision"](None, None, "https://x/p.py", None, "multicolor-lamp-16x-v1",
+r = ns["_do_provision"](None, None, "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "multicolor-lamp-16x-v1",
                         requires=["usb_host"])
 check("home WiFi product switch, brain lacks usb_host -> refused, no switch parked",
       r.get("reason") == "brain_lacks" and not saved, (r, saved))
