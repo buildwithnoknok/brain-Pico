@@ -93,20 +93,30 @@ class Fat16:
     def __init__(self, size, label, stamp, volume_id):
         self.total = size // SECTOR
         self.root_secs = self.ROOT_ENTRIES * 32 // SECTOR
-        fat = 1
-        while True:                                   # smallest FAT that covers all clusters
-            clusters = (self.total - self.RESERVED - self.N_FATS * fat - self.root_secs) // self.SPC
-            if (clusters + 2) * 2 <= fat * SECTOR:
+        # DEV-322: fewer than 4085 clusters (the ESP32-S3-Zero's 960 KB user_fs) must be
+        # FAT12, as the FAT spec says; the Pico 2 W volume stays FAT16, byte for byte.
+        for bits in (16, 12):
+            fat = 1
+            while True:                               # smallest FAT that covers all clusters
+                clusters = (self.total - self.RESERVED - self.N_FATS * fat - self.root_secs) // self.SPC
+                if (clusters + 2) * bits <= fat * SECTOR * 8:
+                    break
+                fat += 1
+            if bits == 12 or clusters >= 4085:
                 break
-            fat += 1
+        self.bits = bits
+        self.eoc = 0xFFFF if bits == 16 else 0xFFF
         self.fat_secs, self.clusters = fat, clusters
-        assert 4085 <= clusters < 65525, "not a FAT16 cluster count: %d" % clusters
+        if bits == 16:
+            assert 4085 <= clusters < 65525, "not a FAT16 cluster count: %d" % clusters
+        else:
+            assert 0 < clusters < 4085, "not a FAT12 cluster count: %d" % clusters
         self.fat_start = self.RESERVED
         self.root_start = self.fat_start + self.N_FATS * fat
         self.data_start = self.root_start + self.root_secs
         self.img = bytearray(size)
         self.fat = [0] * (clusters + 2)
-        self.fat[0], self.fat[1] = 0xFFF8, 0xFFFF
+        self.fat[0], self.fat[1] = (0xFFF8, 0xFFFF) if bits == 16 else (0xFF8, 0xFFF)
         self.next_free = 2
         self.label = label
         self.date, self.time = stamp
@@ -121,7 +131,7 @@ class Fat16:
             raise RuntimeError("filesystem image full")
         for i in range(n):
             c = first + i
-            self.fat[c] = c + 1 if i < n - 1 else 0xFFFF
+            self.fat[c] = c + 1 if i < n - 1 else self.eoc
         self.next_free += n
         return first
 
@@ -200,10 +210,18 @@ class Fat16:
                          self.SPC, self.RESERVED, self.N_FATS, self.ROOT_ENTRIES, self.total,
                          0xF8, self.fat_secs, 63, 255, 0, 0)
         struct.pack_into("<BBBI11s8s", boot, 36, 0x80, 0, 0x29, self.volume_id,
-                         self.label.ljust(11).encode("ascii"), b"FAT16   ")
+                         self.label.ljust(11).encode("ascii"), b"FAT%d   " % self.bits)
         boot[510:512] = b"\x55\xAA"
         self.img[0:SECTOR] = boot
-        fat = struct.pack("<%dH" % len(self.fat), *self.fat)
+        if self.bits == 16:
+            fat = struct.pack("<%dH" % len(self.fat), *self.fat)
+        else:                                         # FAT12: two 12-bit entries in 3 bytes
+            e = self.fat + [0] * (len(self.fat) % 2)
+            fat = bytearray()
+            for i in range(0, len(e), 2):
+                a, b = e[i], e[i + 1]
+                fat += bytes((a & 0xFF, ((a >> 8) & 0x0F) | ((b & 0x0F) << 4), (b >> 4) & 0xFF))
+            fat = bytes(fat)
         for i in range(self.N_FATS):
             off = (self.fat_start + i * self.fat_secs) * SECTOR
             self.img[off:off + len(fat)] = fat
@@ -363,8 +381,8 @@ def build(cp_uf2, mpy_cross, out_dir, settings_path=None, wipe_store=False, allo
         "mpy_cross": ver,
         "layout": {"nvm": "0x%08x" % (XIP_BASE + NVM_OFFSET), "nvm_written": wipe_store,
                    "fs": "0x%08x" % (XIP_BASE + FS_OFFSET), "fs_size": FS_SIZE,
-                   "fs_bytes_written": used, "fat": "FAT16, 1 FAT, %d clusters of %d B"
-                   % (fs.clusters, SECTOR * fs.SPC), "label": "CIRCUITPY"},
+                   "fs_bytes_written": used, "fat": "FAT%d, 1 FAT, %d clusters of %d B"
+                   % (fs.bits, fs.clusters, SECTOR * fs.SPC), "label": "CIRCUITPY"},
         "fs_image_sha256": sha256(img),
         "files": files,
     }

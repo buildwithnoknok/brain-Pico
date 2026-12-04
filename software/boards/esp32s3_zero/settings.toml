@@ -1,0 +1,28 @@
+# settings.toml - noknok brain on a Waveshare ESP32-S3-Zero (4 MB build; DEV-322 image).
+# Same keys as the Pico 2 W file (software/settings.toml, read that one for what each
+# key does); only the pins differ. Shipped in the S3 brain image
+# (tools/image/build_brain_s3.py --board zero). No WiFi or other secrets here, ever.
+
+# ── I2C bus A (JST SH 4-pin / Qwiic / Stemma QT modules) ─────────────────────
+NOKNOK_I2C_SDA = "IO1"
+NOKNOK_I2C_SCL = "IO2"
+
+# Both buses run at this speed. (No bus B on this board profile yet: DEV-320.)
+NOKNOK_I2C_FREQ = 100000
+
+# ── USB host port (DEV-319) ──────────────────────────────────────────────────
+# The Zero's USB-C is the host for the noknok USB modules. With these two keys
+# boot.py makes it a host at power-up, so the brain has NO CIRCUITPY drive and NO
+# USB console: the console is UART0 (GPIO43 TX / GPIO44 RX, 115200) and recovery
+# is the browser flasher (tools/image/README.md, "ESP32-S3").
+NOKNOK_USB_DP = "IO20"
+NOKNOK_USB_DM = "IO19"
+
+# ── Network name (DEV-70) ────────────────────────────────────────────────────
+NOKNOK_MDNS = 1
+
+# ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────
+NOKNOK_USB_DRIVE = 0
+
+# ── Python stack (DEV-186) ───────────────────────────────────────────────────
+CIRCUITPY_PYSTACK_SIZE = 8192

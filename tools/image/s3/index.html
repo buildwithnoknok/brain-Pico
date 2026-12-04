@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+SPDX-License-Identifier: MIT
+
+DEV-322: browser flasher for the ESP32-S3 noknok brain. build_brain_s3.py copies this page next to
+the image parts and fills in {{BOARD}} / {{VERSION}} / {{IMAGE}}. ESP Web Tools (Apache-2.0,
+github.com/esphome/esp-web-tools) talks to the chip's ROM download mode over Web Serial and writes
+exactly the parts listed in manifest-recovery.json / manifest-wipe.json.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noknok brain repair - {{BOARD}}</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #222; }
+  h1 { color: #8B00F3; margin-bottom: .2rem; }
+  .sub { color: #666; margin-top: 0; }
+  ol li { margin-bottom: .5rem; }
+  .box { border: 1px solid #ddd; border-radius: 10px; padding: 1rem 1.2rem; margin: 1.2rem 0; }
+  .box h2 { margin-top: 0; font-size: 1.15rem; }
+  .warn { background: #fff6e5; border-color: #f0c36d; }
+  code { background: #f3f3f3; padding: 0 .25rem; border-radius: 4px; }
+  esp-web-install-button button { background: #8B00F3; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<h1>Repair your noknok brain</h1>
+<p class="sub">{{BOARD}} &middot; brain software {{VERSION}}</p>
+
+<p>Use this page when the brain does not start any more, keeps restarting, or behaves strangely after
+an update. It puts the complete brain software back onto the board. You need a computer with
+<b>Chrome or Edge</b> and a USB data cable. Nothing to install.</p>
+
+<div class="box">
+<h2>1. Put the brain into repair mode</h2>
+<ol>
+  <li>Unplug the brain from its USB hub or power supply.</li>
+  <li>Connect the brain's USB port to the computer with the USB cable.</li>
+  <li>Hold the <b>BOOT</b> button, press and release the <b>RESET</b> button, then release <b>BOOT</b>.
+      (No RESET button? Hold BOOT while you plug in the cable.)</li>
+</ol>
+<small>The board's LEDs may stay dark in repair mode. That is normal.</small>
+</div>
+
+<div class="box">
+<h2>2. Repair (keeps your settings)</h2>
+<p>Replaces the brain software and all its files. Your WiFi and settings stay: after the repair the
+brain joins your WiFi again and downloads its product by itself.</p>
+<esp-web-install-button manifest="manifest-recovery.json">
+  <button slot="activate">Repair the brain</button>
+  <span slot="unsupported">This browser cannot talk to USB devices. Please open this page in Chrome or Edge on a computer.</span>
+  <span slot="not-allowed">This page must be opened over https.</span>
+</esp-web-install-button>
+<p><small>Click the button, choose the port that appears (often "USB JTAG/serial debug unit" or
+"USB Serial"), then <b>Install</b>. It takes about a minute.</small></p>
+</div>
+
+<div class="box">
+<h2>3. Restart</h2>
+<p>When the page says it is done, press <b>RESET</b> once (or unplug and plug in again), then connect
+the brain to its USB hub as before. After about a minute your product runs again.</p>
+</div>
+
+<div class="box warn">
+<h2>Factory reset (only if the repair did not help, or before giving the brain away)</h2>
+<p>Same as the repair, and also forgets the WiFi and all settings. Afterwards the brain is new:
+set it up again with the noknok app.</p>
+<esp-web-install-button manifest="manifest-wipe.json">
+  <button slot="activate">Factory reset the brain</button>
+  <span slot="unsupported">Please use Chrome or Edge on a computer.</span>
+  <span slot="not-allowed">This page must be opened over https.</span>
+</esp-web-install-button>
+</div>
+
+<p><small>Image <code>{{IMAGE}}</code>. Every file and its SHA-256 checksum: <a href="SHA256SUMS">SHA256SUMS</a>.
+Open source: <a href="https://github.com/buildwithnoknok/brain-Pico">github.com/buildwithnoknok/brain-Pico</a>
+(tools/image). Safety and licence: <a href="https://buildwithnoknok.github.io/safety-and-license/">buildwithnoknok.github.io/safety-and-license</a>.
+Built with the help of AI.</small></p>
+</body>
+</html>
