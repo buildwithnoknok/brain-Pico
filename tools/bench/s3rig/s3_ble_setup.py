@@ -16,6 +16,9 @@
 #   s3_ble_setup.py wrongpop              a session with a WRONG code must fail (encrypted hello refused)
 #   s3_ble_setup.py plaintext             no session: hello answered, provision/factory_reset/... refused
 #   s3_ble_setup.py lockout               wrong code -> link dropped, next session.start refused ("locked")
+#   s3_ble_setup.py tamper | replay       DEV-277: in a good session, a changed or a repeated frame -> "bad frame",
+#                                         link dropped (then the 2 s lockout: wait before the next mode)
+#   Wire format v2 since brain code.py 0.59 / noknok_ble 2.0.0 (DEV-277); a 0.58 brain refuses this client.
 #   provision now also sends the DEV-141 ack and waits for the brain's pushed join events (code.py 0.58+):
 #   PASS = a "connected" event before the brain resets.
 #   common: --prefix noknok-setup-xxxx (pick one brain), --scan 10, --json out.json
@@ -167,6 +170,19 @@ async def run(mode, prefix, scan_s, pop, ssid, res):
             return 1
         if mode == "check":
             return 0
+        if mode in ("tamper", "replay"):
+            # DEV-277: inside a good session, a frame with one changed ciphertext digit, or the same
+            # frame sent twice, must be refused in plaintext ("bad frame" + retry_s) and drop the link.
+            f = s.seal({"id": 3, "op": "hello", "args": {}})
+            if mode == "replay":
+                first = await link.raw(f)
+                res["first_ok"] = "e" in first and bool(s.open(first).get("ok"))
+            else:
+                f["e"] = ("0" if f["e"][0] != "0" else "1") + f["e"][1:]
+            r = await link.raw(f)
+            res["refused"] = {k: r.get(k) for k in ("error", "retry_s") if k in r}
+            good = r.get("error") == "bad frame" and (mode == "tamper" or res["first_ok"])
+            return 0 if good else 1
         jid = "dev326-%d" % int(time.time())
         p = await link.secure(s, 3, "provision", {"ssid": ssid, "password": "", "join_id": jid}, 60)
         res["provision"] = {k: p.get(k) for k in ("ok", "accepted", "mode", "join_id", "reason", "error") if k in p}
@@ -243,7 +259,7 @@ async def run_plain(mode, prefix, scan_s, pop, res):
 def main():
     c = conf()
     ap = argparse.ArgumentParser(description="DEV-326 BLE setup client for the S3 rig (setup code from a file)")
-    ap.add_argument("mode", choices=["check", "provision", "wrongpop", "plaintext", "lockout"])
+    ap.add_argument("mode", choices=["check", "provision", "wrongpop", "plaintext", "lockout", "tamper", "replay"])
     ap.add_argument("--prefix", default=c.get("ble_prefix", "noknok-setup"))
     ap.add_argument("--scan", type=float, default=10)
     ap.add_argument("--ssid", default=c.get("ssid", "agent24-open"))
