@@ -687,7 +687,24 @@ while True:
 ```
 
 Providers: `departures(station, limit)`, `weather(place, hours)` (+ `geocode(place)`), `power_price(zone)`. Each result has
-`src`, the attribution line the product must show. Time helpers: `clock_ok()`, `utc_offset(epoch, std_hours)`, `local_hm(epoch, std_hours)`.
+`src`, the attribution line the product must show. Time helpers: `clock_ok()`, `utc_offset(epoch, std_hours, zone=None)`, `local_hm(epoch, std_hours, zone=None)`: thin wrappers around `c.clock` (below).
+
+### Wall clock (`c.clock`, noknok 1.40, DEV-296)
+
+One clock for every product and library. The Pico has no battery-backed clock: the RTC runs on UTC once NTP set it.
+
+```python
+c.clock.ok                          # True once NTP set the RTC since power-on
+t = c.clock.local(zone="cet")       # struct_time in local time (tm_hour, tm_min, tm_wday...), None before NTP
+h, m = c.clock.hm(epoch, "us_e")    # (hour, minute) of a UTC epoch in that zone
+c.clock.offset(epoch, "cet")        # seconds to add to UTC (zone + summer time)
+```
+
+Zones (`Clock.ZONES`, same ids as the products' `timezone` setting): `utc`, `uk`, `cet`, `eet` (EU summer time), `us_e`,
+`us_c`, `us_m`, `us_p` (US summer time), `jp`. Default zone `c.clock.zone = "cet"`. **Periodic re-sync:** while a product
+runs, the brain re-syncs NTP every 6 h (a failed or missing sync is retried every 15 min), bounded to 2 s, from the app
+channel's deferred slot (outside any module transaction). It never runs within 30 s of a `noknok_feeds` fetch, so the
+app channel never sees an NTP stall stacked on an HTTPS stall. Needs `adafruit_ntp.mpy`; without it the clock simply stays as it is.
 **Rules learned on a real Pico 2 W (bench 20 + 23 Nov 2026; design record in the private architecture repo `flows/data-feeds.md`, decision ADR-013; probe scripts: `tools/bench/feeds_probes/`):** the first connect to an HTTPS server
 takes 4-13 s and keeps the app channel dead meanwhile; every server costs 33-70 KB of heap: use ONE server per product, TWO at most; a reconnect
 stalls the app ~4 s every minute or two (worst seen 24 s); keep `every` >= 20 s; never close and reopen connections. Host test: `python tools/test_feeds.py`

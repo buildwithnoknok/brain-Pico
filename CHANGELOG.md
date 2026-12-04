@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok 1.40, code.py 0.68, noknok_feeds 0.2.0 - 2026-12-05
+
+- DEV-296 - one wall clock, `c.clock` (`noknok.Clock`, shared via `noknok.clock()`): ok flag, local time with time zone and EU / US summer time (`local()`, `hm()`, `offset()`; zone ids as the products' `timezone` setting). Periodic NTP re-sync: a running brain used to sync once at boot and drift for weeks; now `_service()` queues a re-sync every 6 h (retry 15 min) through `rpc.defer`, so it runs alone, outside any module transaction, bounded to 2 s, and never within 30 s of a `noknok_feeds` fetch (`note_net()`). `sync_time_ntp()` gains `force=` and returns True / False. `noknok_feeds` `utc_offset` / `local_hm` / `clock_ok` are now wrappers around `c.clock` (same answers, checked hourly 2026-2030; new optional `zone=`). Smart Alarm Maxi 1.0.3 (poc) uses `c.clock`. Host test `tools/test_dev296_clock.py` (35 checks). Breaking: no.
+
 ## noknok 1.39 - 2026-12-05
 
 - Housekeeping (DEV-317 follow-up, reported with DEV-335) - `_BL_GET_ID_SINCE` no longer lists the X035 (PicoHub, layout 3) stage-1 1.1.0: that version was dropped when DEV-317 was cancelled (code removed in module-I2C-bootloader `45909a0`), so no PicoHub answers 0xB4 at 0x7E. A parked PicoHub missing from the module state is rescued exactly as before (by its saved state); only the never-reachable 0xB4 identify branch is gone. Breaking: no.

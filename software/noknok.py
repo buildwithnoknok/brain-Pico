@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.39"   # 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.40"   # 1.40 = DEV-296: c.clock (time zone, summer time, periodic NTP re-sync); 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -1541,6 +1541,178 @@ def _semver3(s):
     return t[:3] if len(t) >= 3 else None
 
 
+# ── Clock (DEV-296): one wall clock for every product and library ─────────────
+# The Pico has no battery-backed clock: the RTC runs on UTC once NTP set it.
+# Clock adds the time zone + summer time and keeps the RTC fresh with a periodic
+# NTP re-sync. noknok_main registers the actual NTP call (set_syncer); the
+# re-sync runs from the app channel's deferred slot, never during a module
+# transaction, at most once per RESYNC_S, and only after QUIET_S without other
+# network use (noknok_feeds calls note_net()): one blocking network call at a
+# time, and no NTP stall right on top of an HTTPS stall (FEEDS-DESIGN: 4-13 s).
+
+def _days(y, m, d):
+    """Days since 1970-01-01 of a calendar date (proleptic Gregorian)."""
+    if m <= 2:
+        y -= 1
+    era = y // 400
+    yoe = y - era * 400
+    doy = (153 * (m - 3 if m > 2 else m + 9) + 2) // 5 + d - 1
+    return era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+
+
+def _year(epoch):
+    """Calendar year of a UTC epoch (no time.localtime: host-safe)."""
+    y = 1970 + int(epoch) // 31556952
+    while _days(y, 1, 1) * 86400 > epoch:
+        y -= 1
+    while _days(y + 1, 1, 1) * 86400 <= epoch:
+        y += 1
+    return y
+
+
+class Clock:
+    """c.clock - local wall time. All methods are safe before NTP: they return None.
+
+        c.clock.ok                     # True once NTP set the RTC since power-on
+        c.clock.zone = "cet"           # one of Clock.ZONES (default "cet")
+        t = c.clock.local()            # struct_time in local time, or None
+        h, m = c.clock.hm(epoch)       # (hour, minute) of a UTC epoch, local
+        c.clock.offset(epoch)          # seconds to add to UTC (zone + summer time)
+    """
+    # id -> (standard offset in hours, summer-time rule). "eu" = last Sunday of
+    # March to last Sunday of October, 01:00 UTC. "us" = second Sunday of March
+    # 02:00 local to first Sunday of November 02:00 local.
+    ZONES = {
+        "utc":  (0,  None),
+        "uk":   (0,  "eu"),     # UK, Ireland, Portugal
+        "cet":  (1,  "eu"),     # Central Europe (CH, DE, FR, IT, ...)
+        "eet":  (2,  "eu"),     # Eastern Europe (FI, GR, RO, ...)
+        "us_e": (-5, "us"),
+        "us_c": (-6, "us"),
+        "us_m": (-7, "us"),
+        "us_p": (-8, "us"),
+        "jp":   (9,  None),     # Japan / Korea, no summer time
+    }
+    VALID_AFTER = 1700000000    # before this the RTC was never set (it starts near 2000)
+    RESYNC_S = 6 * 3600         # re-sync a good clock this often (the RTC drifts)
+    RETRY_S = 15 * 60           # retry a failed / missing sync this often
+    QUIET_S = 30                # no NTP within this many s of other network use
+
+    def __init__(self):
+        self.zone = "cet"
+        self.synced_at = None   # time.monotonic() of the last good sync
+        self.syncs = 0
+        self.fails = 0
+        self._tried_at = None
+        self._net_at = None
+        self._syncer = None     # fn(timeout) -> bool, set by noknok_main
+        self._dst = {}
+
+    @property
+    def ok(self):
+        return time.time() > self.VALID_AFTER
+
+    def now(self):
+        """UTC epoch seconds, or None while the clock is not set."""
+        t = int(time.time())
+        return t if t > self.VALID_AFTER else None
+
+    def _window(self, rule, std, year):
+        key = (rule, std, year)
+        w = self._dst.get(key)
+        if w is None:
+            def sun(m, d):              # the Sunday on or before day d
+                return d - (_days(year, m, d) + 4) % 7
+            if rule == "eu":
+                w = (_days(year, 3, sun(3, 31)) * 86400 + 3600,
+                     _days(year, 10, sun(10, 31)) * 86400 + 3600)
+            else:                       # "us": 02:00 local standard / summer time
+                w = (_days(year, 3, sun(3, 14)) * 86400 + (2 - std) * 3600,
+                     _days(year, 11, sun(11, 7)) * 86400 + (1 - std) * 3600)
+            self._dst[key] = w
+        return w
+
+    def offset(self, utc=None, zone=None):
+        """Seconds to add to UTC for local time. `zone`: an id of ZONES (default
+        self.zone; unknown ids fall back to "cet") or a (std_hours, rule) tuple."""
+        if utc is None:
+            utc = int(time.time())
+        z = self.zone if zone is None else zone
+        std, rule = z if isinstance(z, tuple) else self.ZONES.get(z, self.ZONES["cet"])
+        off = int(std * 3600)
+        if rule:
+            start, end = self._window(rule, std, _year(utc))
+            if start <= utc < end:
+                off += 3600
+        return off
+
+    def local(self, utc=None, zone=None):
+        """Local time as struct_time (tm_hour, tm_min, tm_wday, ...), None if not set."""
+        if utc is None:
+            utc = self.now()
+            if utc is None:
+                return None
+        return _gmtime(int(utc) + self.offset(utc, zone))
+
+    def hm(self, utc=None, zone=None):
+        """(hour, minute) in local time, or None while the clock is not set."""
+        t = self.local(utc, zone)
+        return None if t is None else (t.tm_hour, t.tm_min)
+
+    # ── re-sync bookkeeping (driven by noknok_main) ──────────────────────────
+
+    def set_syncer(self, fn):
+        self._syncer = fn
+
+    def note_net(self):
+        """A library just used (or is about to use) the network: hold NTP off."""
+        self._net_at = time.monotonic()
+
+    def due(self, now=None):
+        """True when a re-sync should run now. Claims the slot (no double queueing)."""
+        if self._syncer is None:
+            return False
+        now = time.monotonic() if now is None else now
+        if self._net_at is not None and now - self._net_at < self.QUIET_S:
+            return False
+        if self._tried_at is not None and now - self._tried_at < self.RETRY_S:
+            return False
+        if self.ok and self.synced_at is not None and now - self.synced_at < self.RESYNC_S:
+            return False
+        self._tried_at = now
+        return True
+
+    def resync(self, timeout=2):
+        """Run the registered NTP sync once (bounded by `timeout`). Never raises."""
+        fn = self._syncer
+        if fn is None:
+            return False
+        if self._net_at is not None and time.monotonic() - self._net_at < self.QUIET_S:
+            self._tried_at = None       # a fetch is starting: give the slot back, try later
+            return False
+        try:
+            good = bool(fn(timeout))
+        except Exception:
+            good = False
+        if good:
+            self.synced_at = time.monotonic()
+            self.syncs += 1
+        else:
+            self.fails += 1
+        return good
+
+
+_gmtime = getattr(time, "gmtime", time.localtime)   # CircuitPython: localtime IS UTC
+_clock = None
+
+def clock():
+    """The one shared Clock (c.clock is the same object)."""
+    global _clock
+    if _clock is None:
+        _clock = Clock()
+    return _clock
+
+
 class Conductor:
     """
     I2C master for the noknok ecosystem.
@@ -1603,6 +1775,7 @@ class Conductor:
         global _last_conductor
         _last_conductor = self     # see conductor()
         self.settings = settings() # c.settings — product values (DEV-34), shared instance
+        self.clock = clock()       # c.clock — local wall time + NTP re-sync (DEV-296)
         self.buzzer    = []    # NoknokBuzzer instances, indexed by discovery order
         self.knob      = []    # NoknokKnob instances
         self.ledbutton = []    # NoknokLedButton instances

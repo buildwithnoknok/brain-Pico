@@ -41,7 +41,13 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.1.1"   # 0.1.1: heap guard (a fetch with too little free heap hung for 153 s on a real Pico, bench 20 Nov 2026)
+try:                                    # the one shared clock (DEV-296, noknok 1.40)
+    from noknok import clock as _clock
+except Exception:                       # pragma: no cover - older noknok.py
+    _clock = None
+
+__version__ = "0.2.0"   # 0.2.0: DEV-296 time zone / summer time / clock_ok come from c.clock; fetches hold the NTP re-sync off
+                        # 0.1.1: heap guard (a fetch with too little free heap hung for 153 s on a real Pico, bench 20 Nov 2026)
 
 MAX_BYTES = 6144          # never read more than this (the Pico has big blocks only early after boot)
 TIMEOUT_S = 6
@@ -99,9 +105,13 @@ def _real_get(url, timeout, max_bytes):
 
 def get_json(url, timeout=TIMEOUT_S, max_bytes=MAX_BYTES):
     """GET a URL, return the parsed JSON. Raises FeedError (never anything else)."""
+    if _clock:
+        _clock().note_net()             # no NTP re-sync right before / after this fetch
     _service()
     try:
         raw = (_http[0] or _real_get)(url, timeout, max_bytes)
+        if _clock:
+            _clock().note_net()
     except FeedError:
         raise
     except MemoryError:
@@ -160,24 +170,27 @@ def _last_sunday(y, m):
     return 31 - wd
 
 
-def utc_offset(epoch, std_hours=1):
-    """Seconds to add to UTC for local time with the EU summer-time rule
-    (last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC)."""
-    y = civil(epoch)[0]
+def utc_offset(epoch, std_hours=1, zone=None):
+    """Seconds to add to UTC for local time. `zone` = a c.clock zone id ("cet", "us_e", ...);
+    without it: `std_hours` with the EU summer-time rule (kept for older products).
+    The rules live in noknok.Clock (DEV-296); this is a thin wrapper."""
+    if _clock:
+        return _clock().offset(epoch, zone if zone is not None else (std_hours, "eu"))
+    y = civil(epoch)[0]                 # fallback: noknok.py older than 1.40
     start = _days(y, 3, _last_sunday(y, 3)) * 86400 + 3600
     end = _days(y, 10, _last_sunday(y, 10)) * 86400 + 3600
     return std_hours * 3600 + (3600 if start <= epoch < end else 0)
 
 
-def local_hm(epoch, std_hours=1):
+def local_hm(epoch, std_hours=1, zone=None):
     """(hour, minute) of a UTC epoch in local time."""
-    t = civil(epoch + utc_offset(epoch, std_hours))
+    t = civil(epoch + utc_offset(epoch, std_hours, zone))
     return t[3], t[4]
 
 
 def clock_ok():
-    """True once the RTC has been set (NTP at boot). Before that time.time() is near 2000."""
-    return time.time() > 1700000000
+    """True once the RTC has been set (NTP). Same as c.clock.ok."""
+    return _clock().ok if _clock else time.time() > 1700000000
 
 
 # ---------------------------------------------------------------------------------------------
