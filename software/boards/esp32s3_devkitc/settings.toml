@@ -7,7 +7,11 @@
 NOKNOK_I2C_SDA = "IO8"
 NOKNOK_I2C_SCL = "IO9"
 
-# Both buses run at this speed. (No bus B on this board profile yet: DEV-320.)
+# Bus B is optional: add NOKNOK_I2C_B_SDA / NOKNOK_I2C_B_SCL like on the Pico (any two
+# free IO pins; not IO43/IO44 = console, not IO19/IO20 = USB: the brain refuses those).
+# Board facts that are NOT settings (console pins, USB host type, BLE) are detected at
+# boot: software/noknok_board.py (DEV-320).
+# Both buses run at this speed.
 NOKNOK_I2C_FREQ = 100000
 
 # ── USB host port (DEV-319) ──────────────────────────────────────────────────

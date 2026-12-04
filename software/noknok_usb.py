@@ -1,8 +1,10 @@
 # noknok_usb.py - USB transport + USB module drivers for the noknok Conductor.
 #
 # Counterpart to the I2C side of noknok.py. USB modules (e.g. the noknok LEDs
-# ring) attach to the Pico as USB devices on a PIO-USB host port (pins from
-# settings.toml: NOKNOK_USB_DP / NOKNOK_USB_DM; noknok PicoHub = GP0/GP1).
+# ring) attach to the brain as USB devices on its USB host port (pins from
+# settings.toml: NOKNOK_USB_DP / NOKNOK_USB_DM). The port comes from the USB host
+# shim in noknok_board (DEV-320): PIO-USB on the Pico (noknok PicoHub = GP0/GP1),
+# the chip's own USB port on the ESP32-S3 (IO20/IO19, made a host by boot.py).
 # This module is LAZILY imported by noknok.py's Conductor (enumerate_usb) only
 # when a product actually uses USB modules, so I2C-only products never load the
 # USB stack and pay no RAM/flash cost.
@@ -23,8 +25,9 @@
 import time
 import struct
 
-__version__ = "1.6"   # 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
-                      #       replay the last colours), usb_stats(), ESP32-S3 native host port
+__version__ = "1.7"   # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
+# 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
+#       replay the last colours), usb_stats(), ESP32-S3 native host port
 # 1.5 = DEV-209: crc32() takes a file-backed image's known_crc32
 # 1.4 = DEV-298: bootloader 0xB1 get_version(), flash_stage1(), boot_only()
                       # 1.3 = DEV-178: console output through noknok._print (never blocks)
@@ -577,7 +580,9 @@ def available():
 
 
 def ensure_host_port(dp=None, dm=None):
-    """Bring up the PIO-USB host port once (idempotent). Returns the Port."""
+    """Bring up the brain's USB host port once (idempotent). Returns the Port.
+    DEV-320: through the noknok_board shim (PIO-USB on the Pico, the port boot.py
+    made a host on the ESP32-S3); plain usb_host.Port() without noknok_board."""
     global _host_port
     if not _USB_OK:
         raise RuntimeError(
@@ -588,6 +593,13 @@ def ensure_host_port(dp=None, dm=None):
         if dp is None or dm is None:
             raise RuntimeError(
                 "USB host pins not set: add NOKNOK_USB_DP / NOKNOK_USB_DM to settings.toml")
+        try:
+            import noknok_board
+        except ImportError:
+            noknok_board = None
+        if noknok_board is not None:
+            _host_port = noknok_board.usb_host_port(dp, dm)   # explains its own errors
+            return _host_port
         try:
             _host_port = usb_host.Port(dp, dm)
         except RuntimeError as e:

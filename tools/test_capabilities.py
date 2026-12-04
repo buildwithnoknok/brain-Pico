@@ -82,6 +82,8 @@ def with_usb_host_module(present):
         stub("usb_host")
     else:
         sys.modules["usb_host"] = None       # import usb_host -> ImportError
+    if ns["nk"]._board is not None:          # DEV-320: the board profile caches the build's facts
+        ns["nk"]._board.profile(refresh=True)
 
 
 print("DEV-268: _capabilities()")
