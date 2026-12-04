@@ -69,7 +69,7 @@ timeout 120 python3 "$PICO" run probe.py > after.txt 2>&1
 V=PASS
 if [ $WIPE = 1 ]; then
   grep -q "Hotspot started" console.txt && echo "hotspot: yes" || { echo "hotspot: NO"; V=FAIL; }
-  [ "$(grep NVM_UIDS after.txt | awk '{print $2}')" = 0 ] && echo "Store: no module state (wiped)" || { echo "Store: still holds module state"; V=FAIL; }
+  [ "$(grep NVM_UIDS after.txt | awk '{print $2}' | tr -d '\015')" = 0 ] && echo "Store: no module state (wiped)" || { echo "Store: still holds module state"; V=FAIL; }
 else
   grep -qE "\[boot\]|\[ap\]" console.txt && echo "boot: yes" || { echo "boot: NO"; V=FAIL; }
   [ "$(grep NVM_SHA before.txt)" = "$(grep NVM_SHA after.txt)" ] && echo "Store: unchanged" || { echo "Store: CHANGED"; V=FAIL; }
