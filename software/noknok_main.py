@@ -1,6 +1,16 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.57 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.62 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.62 (Sam): DEV-305 (was 0.60 on the Explorer branch, merged after DEV-320's 0.61) - any PicoHub bootloader visit in the OTA pass (stage-1 version read,
+#   stage-1 update, the layout gate's first read) takes J2's power, and the USB host does not
+#   see the modules there again until a hard reset (DEV-45). These now ask for the hard reset
+#   (_hub_bl_visit), as a PicoHub app update already did.
+#
+# v0.61 (Sam): DEV-320 (0.60 = DEV-305, Explorer branch) - brain-agnostic board profile (noknok_board). The boot log names the
+#   board ("[boot] board ..."), `hello` carries `board` (id, family, usb_host, setup routes,
+#   console, heap) and `status` carries `board` (the id). capabilities' usb_host and the BLE
+#   setup carrier ask the profile (BLE only where the profile lists it: the S3, not the Pico,
+#   which no longer even imports noknok_ble). Wire format: two new keys, nothing changed.
 # v0.57 (Sue): DEV-209 - the parked-module rescue (_cached_image), USB app images
 #   (_cached_usb_image) and the OTA pass's USB get_image read the cached image page by page
 #   (_cache_open -> noknok_fetch.CachedImage) instead of fh.read() of the whole file, which
@@ -572,7 +582,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.59"
+CODE_VERSION = "0.62"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -830,12 +840,19 @@ def _config_status():
             "source": cfg.get("source"),
             "problems": list(cfg.get("problems") or []) + list(_bus_problems)}
 
+def _board_info():
+    """DEV-320: the board profile summary for `hello` (None without noknok_board)."""
+    return nk._board.summary() if nk._board is not None else None
+
+def _board_line():
+    return nk._board.describe() if nk._board is not None else "unknown (no noknok_board)"
+
 def _capabilities():
     """DEV-268: what this brain can drive, so the app (and provision below) only installs
     products that fit, instead of a board name in the manifest. "i2c" always (missing bus A
     pins show up in config.problems); "i2c_b" when bus B pins are set; "usb_host" when the
-    USB host pins are set AND this CircuitPython build has the usb_host module (the Pico 2 W
-    has it; an ESP32-S3 build does not today, RDM-12). "ble" will come with a BLE carrier."""
+    USB host pins are set AND the board profile has a USB host backend (DEV-320: PIO on the
+    Pico 2 W, native on our ESP32-S3 image; None on a build without usb_host)."""
     caps = ["i2c"]
     try:
         cfg = nk.pin_config()
@@ -844,11 +861,15 @@ def _capabilities():
     if cfg.get("i2c_b"):
         caps.append("i2c_b")
     if cfg.get("usb"):
-        try:
-            import usb_host      # noqa: F401 - only asks whether the build has it
-            caps.append("usb_host")
-        except ImportError:
-            pass
+        if nk._board is not None:                # DEV-320: the profile knows the backend
+            if nk._board.profile()["usb_host"]:
+                caps.append("usb_host")
+        else:
+            try:
+                import usb_host      # noqa: F401 - only asks whether the build has it
+                caps.append("usb_host")
+            except ImportError:
+                pass
     return caps
 
 def _missing_caps(requires):
@@ -952,6 +973,13 @@ def _need_hard_reset_for_usb(why):
     if _usb_configured() and _hard_reset_why is None:
         _hard_reset_why = why
         log(f"[usb] hard reset before the product: {why}")
+
+def _hub_bl_visit(mf_key):
+    """Call BEFORE anything that puts a module into its bootloader. For the PicoHub
+    that switches J2 off, and a USB module there stays invisible until a hard reset
+    (DEV-305). Asked up front, so a read that fails half-way is covered too."""
+    if mf_key == "picohub":
+        _need_hard_reset_for_usb("the PicoHub went into its bootloader (J2 was off)")
 
 def _cached_usb_image(entry):
     """Image for a USB module from the on-device cache (size/crc32-checked). USB
@@ -1414,6 +1442,7 @@ def _h_hello(args, msg):
         "ap": bool(wifi.radio.ap_active),
         "config": _config_status(),     # DEV-74: pins in use + problems (app: "setup incomplete")
         "capabilities": _capabilities(),  # DEV-268: i2c, i2c_b, usb_host (manifest `requires`)
+        "board": _board_info(),           # DEV-320: which brain board, detected at boot
         # DEV-100: why the last setup join failed (RAM). DEV-141: received = the
         # join_id of the last accepted provision (app: "did it get my request?").
         "setup": {"last_join": _last_join, "received": _received_join},
@@ -1481,6 +1510,7 @@ def _h_status(args, msg):
         "state": _device_state(),
         "strikes": _crash_count(),
         "store": nk.store().backend,
+        "board": nk._board.profile()["board"] if nk._board is not None else None,   # DEV-320
         "drive_visible": nk.usb_drive_visible(),
         "mem_free": gc.mem_free(),
         "mem_alloc": gc.mem_alloc(),     # DEV-181: in use; free + in use = heap size
@@ -2055,6 +2085,8 @@ def _start_ble_setup():
     global _ble
     if _ble is not None or str(nk.env("NOKNOK_BLE", "1")).strip() == "0":
         return
+    if nk._board is not None and "ble" not in nk._board.profile()["setup"]:
+        return                                       # DEV-320: Pico: no BLE, hotspot only
     try:
         import noknok_ble
         if not noknok_ble.available():
@@ -2436,6 +2468,7 @@ def _stage1_pass(c, s1_by_layout):
                  "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
         if not hasattr(m, "bootloader"):
             log(f"[bl] {mf_key} {uid}: reading stage-1 version (once)")
+            _hub_bl_visit(mf_key)
             try:
                 c.bootloader_version(entry)         # sets m.bootloader, saves state
             except Exception as e:
@@ -2482,6 +2515,7 @@ def _stage1_pass(c, s1_by_layout):
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:
+            _hub_bl_visit(mf_key)
             res = c.stage1_update(entry, s1_image, app_image)
             after = res.get("after")
             ok = bool(after) and (after[1], after[2], after[3]) == want and res.get("app_restored")
@@ -2625,6 +2659,7 @@ def _bootloader_gate(c, entries, layout):
             if m is not None and hasattr(m, "bootloader"):
                 actual = c.layout_of(m.bootloader)     # remembered — no round-trip
             else:
+                _hub_bl_visit(e.get("type"))
                 actual = c.bootloader_layout(e)        # first time: read and remember
         except Exception as ex:
             refused.append((uid, "could not read bootloader: %r" % (ex,)))
@@ -3511,6 +3546,7 @@ def main():
         supervisor.reload()
     log_new_boot()
     log("[boot] noknok Pico W — starting")
+    log("[boot] board " + _board_line())          # DEV-320: detected, never configured
     global _skip_ota_once
     _skip_ota_once = _take_post_ota_marker()     # DEV-132: read + clear every run
     try:

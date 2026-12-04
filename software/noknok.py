@@ -180,6 +180,11 @@
 #             the event ring is trimmed in place. The old path built each ~4 KB record 4-6
 #             times (dumps, encode, header concat, _fit) and failed with MemoryError after
 #             every module update of the daily OTA pass. Record format unchanged.
+# v1.36 (Sam): DEV-320 — board profile (noknok_board): the console rule below asks the
+#             profile instead of os.uname(); pin_config() refuses pins the board reserves
+#             (S3 image console IO43/IO44, the S3's fixed USB host pins IO20/IO19 for a bus;
+#             the S3 USB group must be exactly IO20/IO19); _pin_name() knows IOxx names.
+#             No noknok_board on the brain = the old behaviour (guarded import).
 # v1.32 (Sue): DEV-298 — USB stage-1 bootloader update (CH32V203, bootloader 2.0.0 /
 #             flash layout 4). usb_fw_pass() reads 0xB1 of every module it finds in its
 #             bootloader (kept as "bl" in the USB Store record, None = 1.x) and carries
@@ -209,7 +214,12 @@ import json
 import os
 import struct
 
-__version__ = "1.35"
+__version__ = "1.36"
+
+try:
+    import noknok_board as _board   # DEV-320: board profile + USB host shim
+except ImportError:
+    _board = None
 
 try:
     import storage            # CircuitPython only; absent on a host Python
@@ -241,7 +251,10 @@ except (ImportError, AttributeError):
 # dropped. The Pico keeps the rule above (no UART console in its build).
 if _console is None:
     try:
-        if "ESP32" in os.uname().machine:
+        if _board is not None:                  # DEV-320: the board profile knows
+            if _board.profile()["console"] == "uart":
+                _console = False
+        elif "ESP32" in os.uname().machine:
             _console = False
     except Exception:
         pass
@@ -407,6 +420,11 @@ def pin_config(refresh=False):
             cfg["problems"].append("%s is off: %s is not a pin on this board (settings.toml)"
                                    % (label, " / ".join(repr(n) for n in bad)))
             continue
+        if _board is not None:                  # DEV-320: pins the board reserves
+            why = _board.pin_problem(group, (a, b), label)
+            if why:
+                cfg["problems"].append(why)
+                continue
         cfg[group] = (a, b)
 
     if not any_key:
@@ -457,7 +475,7 @@ def _remember_pins(cfg):
 def _pin_name(pin):
     """'GP10' for board.GP10 (best effort, for messages)."""
     for n in dir(board):
-        if n.startswith("GP") and getattr(board, n, None) is pin:
+        if n[:2] in ("GP", "IO") and getattr(board, n, None) is pin:
             return n
     return str(pin)
 
