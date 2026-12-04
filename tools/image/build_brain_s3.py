@@ -16,7 +16,9 @@
 #
 #   0x0000   bootloader + partition table   (from the CircuitPython firmware.bin)
 #   0x9000   nvs = microcontroller.nvm = the noknok Store   NOT written (kept), except -wipe
-#   0xe000   otadata, written blank -> the chip always boots ota_0
+#   0xe000   otadata, written to select ota_0. NOT blank: with a blank otadata the ESP-IDF
+#            bootloader boots the FACTORY partition if there is one, and the S3-Zero's
+#            partition table has one ("uf2" = TinyUF2) -> the board came up as a UF2 drive.
 #   0x10000  ota_0 = CircuitPython           (from the CircuitPython firmware.bin)
 #   user_fs  CIRCUITPY (FAT, built here)     used part only; the FAT marks the rest free
 #
@@ -104,6 +106,16 @@ def check_image_header(blob, what, flash=None):
         raise SystemExit("%s: flash size code %d, the board needs %s" % (what, blob[3] >> 4, flash))
 
 
+def otadata_select_ota0(size):
+    """otadata (two 4 KB sectors) that makes the bootloader start ota_0, factory partition or not.
+    Entry = esp_ota_select_entry_t: ota_seq=1 (-> ota_0), seq_label 20 x 0xFF, ota_state UNDEFINED,
+    crc = crc32 of ota_seq, seeded 0xFFFFFFFF (as ESP-IDF otatool.py). Second sector stays erased."""
+    import binascii
+    seq = struct.pack("<I", 1)
+    entry = seq + b"\xFF" * 20 + b"\xFF" * 4 + struct.pack("<I", binascii.crc32(seq, 0xFFFFFFFF) & 0xFFFFFFFF)
+    return entry + b"\xFF" * (size - len(entry))
+
+
 def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirty=False):
     b = BOARDS[board]
     settings_path = settings_path or os.path.join(REPO, b["settings"])
@@ -160,7 +172,7 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     name = "noknok-brain-s3-%s-%s-cp%s" % (board, code, CP_TAG)
     parts = [
         ("boot", 0x0, cp[0:nvs["offset"]]),                         # bootloader + partition table
-        ("otadata", otadata["offset"], b"\xFF" * otadata["size"]),  # blank: boot ota_0
+        ("otadata", otadata["offset"], otadata_select_ota0(otadata["size"])),  # boot ota_0, not factory
         ("app", ota0["offset"], app),                               # CircuitPython
         ("fs", ufs["offset"], img[:used]),                          # CIRCUITPY, used part
     ]

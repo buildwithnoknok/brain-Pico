@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Brain image tools: S3-Zero image boots CircuitPython, not TinyUF2 - 2026-12-05
+
+- DEV-326 - `tools/image/build_brain_s3.py` wrote `otadata` blank. A blank otadata makes the ESP-IDF bootloader start the FACTORY partition when one exists, and the Waveshare ESP32-S3-Zero partition table has one (`uf2` = TinyUF2 at 0x2d0000): a freshly repaired Zero came up as a `WS3ZEROBOOT` UF2 drive instead of CircuitPython (found restoring the rig Zero). The image now writes an otadata entry that selects `ota_0` (seq 1, CRC as ESP-IDF). DevKitC unchanged in effect (no factory partition, it booted ota_0 already). The published Zero page (image 0.65) has the bug and needs a rebuild. Breaking: no.
+
 ## noknok 1.40, code.py 0.68, noknok_feeds 0.2.0 - 2026-12-05
 
 - DEV-296 - one wall clock, `c.clock` (`noknok.Clock`, shared via `noknok.clock()`): ok flag, local time with time zone and EU / US summer time (`local()`, `hm()`, `offset()`; zone ids as the products' `timezone` setting). Periodic NTP re-sync: a running brain used to sync once at boot and drift for weeks; now `_service()` queues a re-sync every 6 h (retry 15 min) through `rpc.defer`, so it runs alone, outside any module transaction, bounded to 2 s, and never within 30 s of a `noknok_feeds` fetch (`note_net()`). `sync_time_ntp()` gains `force=` and returns True / False. `noknok_feeds` `utc_offset` / `local_hm` / `clock_ok` are now wrappers around `c.clock` (same answers, checked hourly 2026-2030; new optional `zone=`). Smart Alarm Maxi 1.0.3 (poc) uses `c.clock`. Host test `tools/test_dev296_clock.py` (35 checks). Breaking: no.

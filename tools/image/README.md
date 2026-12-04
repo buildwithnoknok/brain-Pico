@@ -197,7 +197,7 @@ recovery.
 |---|---|---|---|
 | `0x0` - `0x9000` | bootloader + partition table | yes | CircuitPython `firmware.bin` |
 | `0x9000` (20 KB) | `nvs` = `microcontroller.nvm` = the noknok **Store** | **no** (kept); factory reset writes it blank | - |
-| `0xe000` (8 KB) | `otadata` | yes, blank: always boot `ota_0` | - |
+| `0xe000` (8 KB) | `otadata` | yes, set to boot `ota_0` (not blank: a blank otadata boots the factory partition, which is TinyUF2 on the S3-Zero) | - |
 | `0x10000` (2 MB) | `ota_0` = CircuitPython | yes (2 012 KB, 98 % of the slot) | CircuitPython `firmware.bin` |
 | `0x210000`, `0x410000` | `ota_1`, `uf2` | no (unused) | - |
 | `0x450000` (3776 KB; Zero: `ffat` `0x310000`, 960 KB) | CIRCUITPY (FAT16; Zero FAT12) | used part only (~300 KB) | built by `build_brain_s3.py` |
