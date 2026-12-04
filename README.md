@@ -15,6 +15,7 @@ over I2C.
 | `settings.toml` | **The maker config file.** I2C/USB pins, drive visibility. Every key has the ecosystem-standard default built into the code — see [settings.toml](#settingstoml--maker-configuration). |
 | `code.py` | Provisioning brain + launcher. WiFi-AP setup on first boot, then connect + download + run the app-selected product script crash-safely on every boot. |
 | `noknok.py` | Conductor library — module discovery/enumeration + drivers (Buzzer, Knob, LED Button, Display, ...). Includes the factory-reset watchdog, the runtime `Store` (nvm; optional I2C FRAM), `c.settings` and the setup-time file helpers (`writable()`, `write_atomic()`). **Ships to the Pico as `noknok.mpy`** — see [Precompiled libraries](#precompiled-libraries-mpy). |
+| `noknok_board.py` | Board profile + USB host shim (DEV-320): detects the brain board at boot (Pico 2 W, ESP32-S3 DevKitC / Zero) and holds the facts that are not settings (USB host backend PIO or native, setup routes hotspot / BLE, console, reserved pins). See [One codebase, two brain boards](#one-codebase-two-brain-boards-dev-320). Imported by `noknok.py` and `boot.py`. |
 | `noknok_rpc.py` | Device Protocol v1 (DEV-34): op dispatcher + the `POST /rpc` carrier the app talks to. Imported by `code.py` on every boot. |
 | `noknok_usb.py` | USB modules: host port, discovery (driver chosen by the `0xF0` type byte — every noknok USB app shares PID `0x4E4E`), `NoknokLEDs` (8×), `NoknokLEDs16` (16× RGBW, `status()`/`temperature()`), USB OTA flasher. Imported only by products that use USB modules. |
 | `../tools/build_mpy.ps1` | Precompiles the libraries to `.mpy` with Adafruit's `mpy-cross` (must match the Pico's CircuitPython version). |
@@ -201,7 +202,7 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_I2C_SDA` / `NOKNOK_I2C_SCL` | none — I2C bus A (PicoHub: `"GP10"` / `"GP11"`, ports J3/J4) | `noknok.Conductor()` |
 | `NOKNOK_I2C_B_SDA` / `NOKNOK_I2C_B_SCL` | none — optional I2C bus B (PicoHub: `"GP20"` / `"GP21"`, ports J5/J6). Must use the other I2C peripheral than bus A. | `noknok.Conductor()` |
 | `NOKNOK_I2C_FREQ` | `100000` (both buses) | `noknok.Conductor()` |
-| `NOKNOK_USB_DP` / `NOKNOK_USB_DM` | none — optional USB host port (PicoHub: `"GP0"` / `"GP1"`; D+ = lower GPIO of a consecutive pair) | `noknok_usb` host port |
+| `NOKNOK_USB_DP` / `NOKNOK_USB_DM` | none — optional USB host port (PicoHub: `"GP0"` / `"GP1"`; D+ = lower GPIO of a consecutive pair. ESP32-S3: fixed `"IO20"` / `"IO19"`, the chip's own USB port, made a host by `boot.py`) | `noknok_usb` host port (through `noknok_board`) |
 | `NOKNOK_USB_DRIVE` | `0` = hidden (shipped) · `1` = visible (maker/bench) | `boot.py` |
 | `NOKNOK_MDNS` | `1` = advertise `noknok-XXXX.local` (default) · `0` = off | `code.py` app channel |
 | `NOKNOK_BLE` | `1` = offer setup over Bluetooth LE next to the hotspot (default; only brains with native BLE, ESP32-S3) · `0` = off | setup mode (`docs/provisioning-http-api.md`, BLE section) |
@@ -252,6 +253,32 @@ still finds a brain by scanning the subnet; `0` switches the name off.
 A missing key falls back to the default in code, so a brain without the file behaves like a
 factory unit — except drive visibility, which fails open to *visible*. More knobs (debug log,
 OTA interval, mDNS name) move here under [DEV-39](https://noknokdev.atlassian.net/browse/DEV-39).
+
+## One codebase, two brain boards (DEV-320)
+
+The same brain files (`code.py`, `boot.py`, `noknok*.py`, products) run on the **Raspberry Pi
+Pico 2 W** and on the **ESP32-S3** (DevKitC-1 N8R8, Waveshare ESP32-S3-Zero). Only two things
+differ per board:
+
+- **Settings** (what a maker may change): the pins, in that board's `settings.toml` (Pico:
+  `software/settings.toml`, S3: `software/boards/<board>/settings.toml`, shipped in the S3 image).
+- **Board facts** (what the chip or our image fixes): detected at every start by
+  `noknok_board.py` from `board.board_id` and the chip name. There is no flag to set.
+
+| Fact | Pico 2 W (`rp2350`) | ESP32-S3 (`esp32s3`) |
+|------|---------------------|----------------------|
+| USB host | `pio`: PIO-USB on any consecutive GPIO pair, made when the first USB module is looked for | `native`: the chip's own USB port, fixed D+ `IO20` / D- `IO19`; `boot.py` makes it a host at power-up when the two keys are set (then no CIRCUITPY drive, no USB console) |
+| Setup routes | hotspot | hotspot + Bluetooth LE |
+| Console | USB | UART0 `IO43` TX / `IO44` RX, 115200 (built into our S3 image, D-020) |
+| Store | `nvm` | `nvm` |
+| Reserved pins | none | `IO43`/`IO44` (console) never a bus; `IO19`/`IO20` only for USB. A setting that uses them is switched off and reported in `config.problems` |
+
+Product scripts and the Conductor never import anything board-specific: USB modules go through
+`noknok_usb`, which asks `noknok_board.usb_host_port()` (the **USB host shim**) for the port.
+The app sees the board in `hello` (`board`: id, family, usb_host, setup, console, heap) and in
+`status` (`board`: the id); the console log says `[boot] board <id> (<family>): ...` at every
+start. An unknown chip with `usb_host` in its build behaves as before DEV-320 (`generic`: the
+port is made in code.py). Test: `tools/test_board_profile.py` (host).
 
 ## Current versions & features (PoC v1)
 
@@ -411,7 +438,7 @@ Earlier features:
   scheduled bootloader visits (stage-1 updates, DEV-298, see above).
   After an X035 (PicoHub) update or rescue on a brain with USB host pins the brain hard-resets
   before the product too (DEV-134: J2 is off while the X035 is in its bootloader), and since code.py
-  0.60 (DEV-305) also after any other X035 bootloader visit in the OTA pass (stage-1 version read, stage-1
+  0.62 (DEV-305) also after any other X035 bootloader visit in the OTA pass (stage-1 version read, stage-1
   update, the layout gate's first read). Tests:
   `tools/test_usb_fw_pass.py` (host, tier S), `tools/bench/bench_dev133_*.py`,
   `bench_dev134_park_x035.py` (bench, tier M), `tools/test_dev305_hub_visit.py` (host),
@@ -663,7 +690,7 @@ first had fragmented the heap) and the brain never started its setup AP. A `.mpy
 compiled — `noknok.py` 184 KB → `noknok.mpy` 45 KB — so it loads with a fraction of the RAM.
 
 - Build: `tools/build_mpy.ps1` → `C:\Users\chris\noknok\pico-deploy\mpy\` (`noknok`,
-  `noknok_rpc`, `noknok_usb`, `module_flasher`, `noknok_fetch`, `noknok_main`, and the DEV-248
+  `noknok_board`, `noknok_rpc`, `noknok_usb`, `module_flasher`, `noknok_fetch`, `noknok_main`, and the DEV-248
   `noknok_thirdparty` + `noknok_tp_*`). `code.py` and `boot.py` stay `.py`.
 - **`code.py` is a stub** (DEV-283, code 0.52): it only does `import noknok_main` and calls
   `noknok_main.main()`. CircuitPython compiles `code.py` from source at every boot; near 170 KB

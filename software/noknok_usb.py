@@ -1,8 +1,10 @@
 # noknok_usb.py - USB transport + USB module drivers for the noknok Conductor.
 #
 # Counterpart to the I2C side of noknok.py. USB modules (e.g. the noknok LEDs
-# ring) attach to the Pico as USB devices on a PIO-USB host port (pins from
-# settings.toml: NOKNOK_USB_DP / NOKNOK_USB_DM; noknok PicoHub = GP0/GP1).
+# ring) attach to the brain as USB devices on its USB host port (pins from
+# settings.toml: NOKNOK_USB_DP / NOKNOK_USB_DM). The port comes from the USB host
+# shim in noknok_board (DEV-320): PIO-USB on the Pico (noknok PicoHub = GP0/GP1),
+# the chip's own USB port on the ESP32-S3 (IO20/IO19, made a host by boot.py).
 # This module is LAZILY imported by noknok.py's Conductor (enumerate_usb) only
 # when a product actually uses USB modules, so I2C-only products never load the
 # USB stack and pay no RAM/flash cost.
@@ -23,7 +25,10 @@
 import time
 import struct
 
-__version__ = "1.5"   # 1.5 = DEV-209: crc32() takes a file-backed image's known_crc32
+__version__ = "1.7"   # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
+# 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
+#       replay the last colours), usb_stats(), ESP32-S3 native host port
+# 1.5 = DEV-209: crc32() takes a file-backed image's known_crc32
 # 1.4 = DEV-298: bootloader 0xB1 get_version(), flash_stage1(), boot_only()
                       # 1.3 = DEV-178: console output through noknok._print (never blocks)
                       # 1.2 = DEV-133: discover() notes bootloader devices, request_bootloader()
@@ -103,11 +108,29 @@ class NoknokLEDs:
     PRESET_TWINKLE = 5          # firmware v1.6+
     PRESET_SUNDOWN = 6          # firmware v1.8.1+ - one-shot eased fade to off, see below
 
+    # Hot-plug (DEV-319). A module that is unplugged (or resets) makes every USB
+    # transfer fail. After _GONE_AFTER failed transfers IN A ROW the module counts
+    # as gone: calls no longer touch the bus (no exception reaches the product, so
+    # an unplug never crashes it or adds a strike). Every later call looks for the
+    # module again - by its serial, at most every _REFIND_S seconds - and when it
+    # is back, rebinds this SAME object (the product keeps its reference) and
+    # replays the last colours / brightness / preset, because the module came back
+    # dark. A product that draws every frame therefore sees the module return
+    # within about one enumeration (~1-3 s). Counters: usb_stats().
+    _GONE_AFTER = 3
+    _REFIND_S   = 0.5
+    _ERR_BACKOFF_S = 0.03   # TinyUSB needs ~20 ms after a USBError to clear its state
+
     def __init__(self, device):
         self._dev = device
         self._uid_hex = None            # USB serial (set by discover()); the identity
         self.protocol_version = None
         self.firmware_version = None
+        self._present = True
+        self._err_run = 0               # failed transfers in a row
+        self._next_find = 0.0
+        self._replay = []               # [(key, bytes)] last state-setting commands, in order
+        self._stats = {"errors": 0, "gone": 0, "reconnects": 0, "dropped": 0}
 
     # -- discovery -------------------------------------------------------------
 
@@ -229,45 +252,152 @@ class NoknokLEDs:
         Send the identity query (0xF0) and check for the [0x4E,0x4E,0x04] reply.
         Returns True if the module identifies correctly.
         """
-        try:
-            self._send((0xF0,))
-            # CircuitPython usb.core.read() needs a buffer to read INTO and
-            # returns the byte count (unlike desktop PyUSB's size-int form).
-            buf = bytearray(3)
-            n = self._dev.read(self._EP_IN, buf, timeout=300)
-            return bytes(buf[:n]) == bytes((0x4E, 0x4E, self.MODULE_TYPE))
-        except Exception:
-            return False
+        # CircuitPython usb.core.read() needs a buffer to read INTO and returns
+        # the byte count (unlike desktop PyUSB's size-int form); _query does that.
+        return self._query(0xF0, 3) == bytes((0x4E, 0x4E, self.MODULE_TYPE))
 
     def version(self):
         """
         Send GET_VERSION (0xB1) and return (protocol, major, minor, patch),
         or None on error. Requires module firmware v1.5+.
         """
-        try:
-            self._send((0xB1,))
-            buf = bytearray(4)
-            n = self._dev.read(self._EP_IN, buf, timeout=300)
-            return tuple(buf[:n]) if n == 4 else None
-        except Exception:
-            return None
+        r = self._query(0xB1, 4)
+        return tuple(r) if r is not None and len(r) == 4 else None
 
     # -- low level -------------------------------------------------------------
 
+    # Commands whose effect must come back after a replug (see _remember).
+    _FRAME_OPS = (0x00, 0x01, 0x04, 0x10, 0x20,     # 8x: off, all, all pixels, set_led, preset
+                  0x11, 0x14, 0x18, 0x21)           # 16x: all, all pixels, set_led, preset
+    _PIXEL_OPS = (0x02, 0x12)                       # set_pixel (8x, 16x)
+    _BRIGHT_OP = 0x03
+
     def _send(self, data):
-        # Raw bulk OUT to the CDC data endpoint. No CDC line-coding required.
-        self._dev.write(self._EP_OUT, bytes(data), timeout=1000)
+        """Raw bulk OUT to the CDC data endpoint (no CDC line-coding needed).
+        Returns True when the module took it, False when it is gone or the
+        transfer failed. Never raises: an unplugged module must not crash a
+        product (DEV-319)."""
+        data = bytes(data)
+        self._remember(data)
+        if not self._present and not self._reconnect():
+            self._stats["dropped"] += 1
+            return False
+        try:
+            self._dev.write(self._EP_OUT, data, timeout=1000)
+        except Exception as e:
+            self._fail(e)
+            return False
+        self._err_run = 0
+        return True
 
     def _query(self, cmd, n, timeout=300):
         """Send a one-byte query and read up to `n` reply bytes. Returns the
-        bytes read (possibly fewer than n), or None on error/timeout."""
+        bytes read (possibly fewer than n), or None on error/timeout/gone."""
+        if not self._send((cmd,)):
+            return None
         try:
-            self._send((cmd,))
             buf = bytearray(n)
             got = self._dev.read(self._EP_IN, buf, timeout=timeout)
             return bytes(buf[:got])
-        except Exception:
+        except Exception as e:
+            self._fail(e)
             return None
+
+    def _fail(self, e):
+        """Count a failed transfer; the _GONE_AFTER-th in a row marks the module gone."""
+        self._stats["errors"] += 1
+        self._err_run += 1
+        if self._present and self._err_run >= self._GONE_AFTER:
+            self._present = False
+            self._dev = None
+            self._stats["gone"] += 1
+            self._next_find = time.monotonic() + self._REFIND_S
+            _print("[usb] %s gone after %d failed transfers (%r)"
+                   % (self._uid_hex or self.__class__.__name__, self._err_run, e))
+        else:
+            time.sleep(self._ERR_BACKOFF_S)
+
+    def _remember(self, data):
+        """Keep the last state-setting commands so a replugged (dark) module can be
+        brought back to what the product last showed. A whole-ring command
+        replaces everything except the brightness; set_pixel / set_led on one LED
+        is kept per LED; timed set_led (auto-off) is not replayed."""
+        if not data:
+            return
+        op = data[0]
+        if op in (0x10, 0x18):
+            if data[-1] or data[-2]:
+                return                          # timed: it has (or will have) ended
+            if data[1] != 0xFF:
+                key = ("px", data[1])
+            else:
+                key = "frame"
+        elif op in self._FRAME_OPS:
+            key = "frame"
+        elif op in self._PIXEL_OPS:
+            key = ("px", data[1])
+        elif op == self._BRIGHT_OP:
+            key = "bright"
+        else:
+            return                              # queries, show(), identity
+        if key == "frame":
+            self._replay = [kv for kv in self._replay if kv[0] == "bright"]
+        else:
+            self._replay = [kv for kv in self._replay if kv[0] != key]
+        self._replay.append((key, data))
+
+    def _reconnect(self):
+        """Look for this module again (rate-limited). True when it is back."""
+        now = time.monotonic()
+        if now < self._next_find:
+            return False
+        self._next_find = now + self._REFIND_S
+        try:
+            devs = list(usb.core.find(find_all=True))
+        except Exception:
+            return False
+        for d in devs:
+            try:
+                if d.idVendor != NOKNOK_VID or d.idProduct != APP_PID:
+                    continue
+                if self._uid_hex is not None:
+                    s = d.serial_number
+                    if not s or s.lower() != self._uid_hex:
+                        continue
+            except Exception:
+                continue
+            try:
+                d.set_configuration()
+            except Exception:
+                pass
+            if _probe_type(d) != self.MODULE_TYPE:
+                continue
+            self._dev = d
+            self._present = True
+            self._err_run = 0
+            self._stats["reconnects"] += 1
+            for _key, cmd in self._replay:
+                try:
+                    d.write(self._EP_OUT, cmd, timeout=1000)
+                except Exception:
+                    pass
+            _print("[usb] %s back (reconnect #%d, %d command(s) replayed)"
+                   % (self._uid_hex or self.__class__.__name__,
+                      self._stats["reconnects"], len(self._replay)))
+            return True
+        return False
+
+    @property
+    def present(self):
+        """False while the module is unplugged (between 'gone' and 'back')."""
+        return self._present
+
+    def usb_stats(self):
+        """Hot-plug counters: errors (failed transfers), gone, reconnects, dropped
+        (commands not sent while the module was away), present."""
+        d = dict(self._stats)
+        d["present"] = self._present
+        return d
 
 
 class NoknokLEDs16(NoknokLEDs):
@@ -450,7 +580,9 @@ def available():
 
 
 def ensure_host_port(dp=None, dm=None):
-    """Bring up the PIO-USB host port once (idempotent). Returns the Port."""
+    """Bring up the brain's USB host port once (idempotent). Returns the Port.
+    DEV-320: through the noknok_board shim (PIO-USB on the Pico, the port boot.py
+    made a host on the ESP32-S3); plain usb_host.Port() without noknok_board."""
     global _host_port
     if not _USB_OK:
         raise RuntimeError(
@@ -461,7 +593,21 @@ def ensure_host_port(dp=None, dm=None):
         if dp is None or dm is None:
             raise RuntimeError(
                 "USB host pins not set: add NOKNOK_USB_DP / NOKNOK_USB_DM to settings.toml")
-        _host_port = usb_host.Port(dp, dm)
+        try:
+            import noknok_board
+        except ImportError:
+            noknok_board = None
+        if noknok_board is not None:
+            _host_port = noknok_board.usb_host_port(dp, dm)   # explains its own errors
+            return _host_port
+        try:
+            _host_port = usb_host.Port(dp, dm)
+        except RuntimeError as e:
+            # ESP32-S2/S3: the one USB controller is a device unless boot.py made
+            # it a host (DEV-319). boot.py does that when NOKNOK_USB_DP/DM are set.
+            raise RuntimeError("USB host port not available (%s). On an ESP32-S3 "
+                               "brain boot.py must start it: check NOKNOK_USB_DP / "
+                               "NOKNOK_USB_DM and power-cycle." % e)
     return _host_port
 
 

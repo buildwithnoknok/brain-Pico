@@ -217,7 +217,7 @@ check("sidecar but no .bin refused", raises(
 
 # ── 3. the REAL USB flasher takes a CachedImage ─────────────────────────────
 print("\nDEV-209: noknok_usb flashes a file-backed image")
-check("noknok_usb version 1.5", nu.__version__ == "1.5", nu.__version__)
+check("noknok_usb version >= 1.5", tuple(int(x) for x in nu.__version__.split(".")) >= (1, 5), nu.__version__)
 S = "cdabc2f333bcc25b39e339e3"
 d = BlDev(S)
 BUS[:] = [d]

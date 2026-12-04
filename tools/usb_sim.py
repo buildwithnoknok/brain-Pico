@@ -8,6 +8,8 @@
 #   - the exact bytes every 16x call puts on the wire
 #   - status() decoding of the 16-byte GET_STATUS reply (layout v1)
 #   - the 8x driver's bytes are unchanged (24-byte 0x04 frame)
+#   - hot-plug (DEV-319): gone after 3 failed transfers, no exception to the
+#     product, re-found by serial, last colours replayed, counters
 #
 # Run from the brain-Pico repo root:  python tools/usb_sim.py
 # (on the PC use Thonny's python.exe - there is no system Python)
@@ -32,12 +34,15 @@ class FakeDev:
         self.status_reply = status
         self.writes = []
         self._pending = b""
+        self.unplugged = False             # DEV-319: every transfer raises (USBError)
 
     def set_configuration(self):
         pass
 
     def write(self, ep, data, timeout=None):
         assert ep == 0x02, "wrong OUT endpoint"
+        if self.unplugged:
+            raise OSError("USBError")
         data = bytes(data)
         self.writes.append(data)
         if data == b"\xF0":
@@ -55,6 +60,8 @@ class FakeDev:
 
     def read(self, ep, buf, timeout=None):
         assert ep == 0x83, "wrong IN endpoint"
+        if self.unplugged:
+            raise OSError("USBError")
         if not self._pending:
             raise OSError("timeout")          # like usb.core.USBTimeoutError
         n = min(len(buf), len(self._pending))
@@ -191,6 +198,74 @@ check("8x set_all_pixels -> 0x04 + 24 bytes", dev8.writes[-1][0] == 0x04
 E.play_preset(6, 30, 0, 0, 255);     check("8x play_preset -> 0x20",
                                            dev8.writes[-1] == bytes((0x20, 6, 30, 0, 0, 255)))
 check("8x has no status()", not hasattr(E, "status"))
+
+
+print("hot-plug (DEV-319)")
+CLOCK = [1000.0]
+nu.time.monotonic = lambda: CLOCK[0]
+hp = FakeDev("HP16", mtype=0x06, status=STATUS)
+BUS[:] = [hp]
+R = nu.NoknokLEDs16(hp)
+R._uid_hex = "hp16"
+R.set_brightness(90)
+R.set_all(10, 20, 30, 0)
+R.set_pixel(3, 1, 1, 1, 0)
+R.set_led(5, 9, 9, 9, duration_ms=500)          # timed: must not be replayed
+check("present at start", R.present and R.usb_stats()["errors"] == 0)
+hp.unplugged = True
+BUS[:] = []
+ok = True
+try:
+    r1 = R.set_all(1, 1, 1)
+    r2 = R.set_pixel(0, 2, 2, 2)
+    r3 = R.status()
+except Exception:
+    ok = False
+check("unplug: no exception reaches the product", ok)
+check("unplug: status() None, _send False while gone", r3 is None and R._send((0x05,)) is False)
+st = R.usb_stats()
+check("gone after 3 failed transfers", not R.present and st["gone"] == 1 and st["errors"] == 3)
+R.set_all(40, 50, 60, 7)
+check("while gone: dropped, bus not touched", R.usb_stats()["dropped"] == 2
+      and R.usb_stats()["errors"] == 3)
+# replug: a NEW device object with the same serial (re-enumerated)
+hp2 = FakeDev("HP16", mtype=0x06, status=STATUS)
+other = FakeDev("OTHER16", mtype=0x06)
+BUS[:] = [other, hp2]
+R.set_pixel(2, 3, 3, 3, 0)                       # inside the re-find interval
+check("re-find is rate-limited", not R.present)
+CLOCK[0] += 1.0
+R.set_pixel(2, 4, 4, 4, 0)
+check("back after replug (same object)", R.present and R._dev is hp2
+      and R.usb_stats()["reconnects"] == 1)
+check("other module with another serial not taken", not other.writes)
+replayed = [w for w in hp2.writes if w != b"\xF0"]
+check("replay: brightness, last whole-ring colour, then the pixels",
+      replayed[:2] == [bytes((0x03, 90)), bytes((0x11, 40, 50, 60, 7))]
+      and bytes((0x12, 2, 4, 4, 4, 0)) in replayed)
+check("replay: timed set_led and stale pixels not sent",
+      not any(w[0] == 0x18 for w in replayed) and bytes((0x12, 3, 1, 1, 1, 0)) not in replayed)
+check("the triggering call went out last", hp2.writes[-1] == bytes((0x12, 2, 4, 4, 4, 0)))
+check("status works again", R.status()["temp_c"] == 42.6 and R.usb_stats()["errors"] == 3)
+# one transient error does not mark the module gone
+hp2.unplugged = True
+R.set_all(1, 2, 3)
+hp2.unplugged = False
+R.set_all(1, 2, 3)
+check("single transient error: still present", R.present and R.usb_stats()["gone"] == 1)
+# 10 replug cycles
+for i in range(10):
+    dev_i = FakeDev("HP16", mtype=0x06)
+    R._dev.unplugged = True
+    BUS[:] = []
+    for _ in range(4):
+        R.set_all(i, 0, 0)
+    CLOCK[0] += 1.0
+    BUS[:] = [dev_i]
+    R.set_all(i, 0, 0)
+st = R.usb_stats()
+check("10 replug cycles: 11 reconnects, 11 gone, present",
+      st["reconnects"] == 11 and st["gone"] == 11 and R.present)
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
