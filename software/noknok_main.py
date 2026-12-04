@@ -1,5 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.61 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.62 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.62 (Sam): DEV-305 (was 0.60 on the Explorer branch, merged after DEV-320's 0.61) - any PicoHub bootloader visit in the OTA pass (stage-1 version read,
+#   stage-1 update, the layout gate's first read) takes J2's power, and the USB host does not
+#   see the modules there again until a hard reset (DEV-45). These now ask for the hard reset
+#   (_hub_bl_visit), as a PicoHub app update already did.
 #
 # v0.61 (Sam): DEV-320 (0.60 = DEV-305, Explorer branch) - brain-agnostic board profile (noknok_board). The boot log names the
 #   board ("[boot] board ..."), `hello` carries `board` (id, family, usb_host, setup routes,
@@ -577,7 +582,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.61"
+CODE_VERSION = "0.62"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -968,6 +973,13 @@ def _need_hard_reset_for_usb(why):
     if _usb_configured() and _hard_reset_why is None:
         _hard_reset_why = why
         log(f"[usb] hard reset before the product: {why}")
+
+def _hub_bl_visit(mf_key):
+    """Call BEFORE anything that puts a module into its bootloader. For the PicoHub
+    that switches J2 off, and a USB module there stays invisible until a hard reset
+    (DEV-305). Asked up front, so a read that fails half-way is covered too."""
+    if mf_key == "picohub":
+        _need_hard_reset_for_usb("the PicoHub went into its bootloader (J2 was off)")
 
 def _cached_usb_image(entry):
     """Image for a USB module from the on-device cache (size/crc32-checked). USB
@@ -2456,6 +2468,7 @@ def _stage1_pass(c, s1_by_layout):
                  "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
         if not hasattr(m, "bootloader"):
             log(f"[bl] {mf_key} {uid}: reading stage-1 version (once)")
+            _hub_bl_visit(mf_key)
             try:
                 c.bootloader_version(entry)         # sets m.bootloader, saves state
             except Exception as e:
@@ -2502,6 +2515,7 @@ def _stage1_pass(c, s1_by_layout):
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:
+            _hub_bl_visit(mf_key)
             res = c.stage1_update(entry, s1_image, app_image)
             after = res.get("after")
             ok = bool(after) and (after[1], after[2], after[3]) == want and res.get("app_restored")
@@ -2645,6 +2659,7 @@ def _bootloader_gate(c, entries, layout):
             if m is not None and hasattr(m, "bootloader"):
                 actual = c.layout_of(m.bootloader)     # remembered — no round-trip
             else:
+                _hub_bl_visit(e.get("type"))
                 actual = c.bootloader_layout(e)        # first time: read and remember
         except Exception as ex:
             refused.append((uid, "could not read bootloader: %r" % (ex,)))
