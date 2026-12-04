@@ -94,9 +94,9 @@ may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). Drag `flash_nuke.u
 
 ## Use a published image
 
-**Pico 2 W only.** These images are for the Raspberry Pi Pico 2 W brain. A future ESP32-S3
-brain (DEV-320, DEV-322) needs its own image and its own download path; never drag these
-files onto anything else.
+**Pico 2 W only.** These images are for the Raspberry Pi Pico 2 W brain. The ESP32-S3
+brain has its own image and a browser flasher instead (section "ESP32-S3 brain" below);
+never drag these files onto anything else.
 
 Every brain release is a GitHub Release on this repo, tag `brain-<code.py version>`
 (<https://github.com/buildwithnoknok/brain-Pico/releases>). Each release has:
@@ -161,7 +161,123 @@ of the released commit. Bob checks the published files as part of the story's te
 Git tags `brain-<version>` exist on brain-Pico only (module firmware stays tag-free: its
 `firmware/index.json` is the source of truth).
 
+## ESP32-S3 brain: recovery from a browser (DEV-322)
+
+An S3 brain uses its one USB port as a **host** for the noknok USB modules (DEV-319). On the S3
+the USB controller is either a host or a device, so a running S3 brain has **no CIRCUITPY drive
+and no USB console**; its console is UART0 (GPIO43 TX / GPIO44 RX). The Pico ways in (BOOTSEL
+drag, files over USB) do not exist.
+
+**The recovery path: the chip's ROM download mode + a web page.** Every ESP32-S3 has a download
+mode in its mask ROM: hold **BOOT**, tap **RESET** (or hold BOOT while plugging in). It runs
+before any firmware, so nothing on the flash can block it: not a crash loop, not a corrupt
+`code.py`, not a destroyed filesystem, not a broken CircuitPython. A web page with
+[ESP Web Tools](https://github.com/esphome/esp-web-tools) (Chrome or Edge, Web Serial) then writes
+the brain image. The customer needs a computer, a USB cable and a browser; nothing to install.
+
+Options weighed (4 Dec 2026):
+
+| Option | Verdict |
+|---|---|
+| ROM download mode + browser flasher | **Chosen.** Works on every S3 in every software state; the ROM cannot be damaged; the same files are the factory-flash artefact (D-020: one image for bench and product). |
+| TinyUF2 (drag and drop like the Pico) | Not now. Must be factory-installed into the `uf2` partition first, is itself firmware that can be damaged, and needs a double-reset gesture; no build for our boards. The partition is kept free, so it can be added later. |
+| Safe mode (CircuitPython skips `boot.py`) | Comes for free and stays as the **maker** path: in safe mode `boot.py` never makes the port a host, so the S3 comes up as a USB device with the CIRCUITPY drive and the USB REPL. Gesture: press RESET, then press BOOT while the status LED blinks (CircuitPython's own safe-mode window). Not a customer path (timing gesture, file knowledge). Not bench-proven yet (needs hands). |
+| Brain code OTA over WiFi | An update path, not a recovery path: a crash before WiFi cannot use it. Planned separately (ADR-009 self-update; the S3 has the `dualbank` API). |
+| UART console | Bench only (needs a USB-UART adapter on GPIO43/44). |
+| BLE-triggered recovery | No: BLE runs only in setup mode, a crashed brain never gets there. |
+
+**Hardware rule for any S3 brain board (long-term):** BOOT (GPIO0) and RESET (EN) must stay
+reachable to a customer (buttons, or BOOT reachable while plugging in), and the S3's USB port
+must reach a computer when the hub is unplugged. Without that the brain has no customer
+recovery.
+
+### What the image writes (CircuitPython at the D-019 pin, DevKitC N8R8 build)
+
+| Flash | Partition | Written by the repair | Source |
+|---|---|---|---|
+| `0x0` - `0x9000` | bootloader + partition table | yes | CircuitPython `firmware.bin` |
+| `0x9000` (20 KB) | `nvs` = `microcontroller.nvm` = the noknok **Store** | **no** (kept); factory reset writes it blank | - |
+| `0xe000` (8 KB) | `otadata` | yes, blank: always boot `ota_0` | - |
+| `0x10000` (2 MB) | `ota_0` = CircuitPython | yes (2 012 KB, 98 % of the slot) | CircuitPython `firmware.bin` |
+| `0x210000`, `0x410000` | `ota_1`, `uf2` | no (unused) | - |
+| `0x450000` (3776 KB; Zero: `ffat` `0x310000`, 960 KB) | CIRCUITPY (FAT16; Zero FAT12) | used part only (~300 KB) | built by `build_brain_s3.py` |
+
+CircuitPython's own `firmware.bin` is **not** written as one piece: it pads `0x9000`-`0x10000`
+with `0xFF`, which would erase the Store. The script cuts it into parts and reads every offset
+from the partition table inside the build (MD5-checked), never from a hard-coded table.
+
+### Build (on the build host with the CircuitPython tree, agent-hq)
+
+```
+python3 -I tools/image/build_brain_s3.py --board devkitc \
+    --cp-bin ~/runs/cpbuild/out/espressif_esp32s3_devkitc_1_n8r8-8a92441-usbhost-uartcon.bin \
+    --mpy-cross ~/build/circuitpython/mpy-cross/build/mpy-cross
+```
+
+`--board zero` for the Waveshare ESP32-S3-Zero. The CircuitPython `.bin` comes from
+`tools/bench/s3rig/build_cp_usbhost.sh` (upstream at the pinned commit, `CIRCUITPY_USB_HOST=1
+CIRCUITPY_MAX3421E=0`, console on UART0). The script refuses a build that is not the pinned
+commit, not an ESP32-S3 image, has the wrong flash size, or an `mpy-cross` from another tree.
+Output `build/s3-<board>/` is a complete static web page: `index.html` (from `tools/image/s3/`),
+`manifest-recovery.json` + `manifest-wipe.json` (ESP Web Tools), the part files, the build
+manifest `noknok-brain-s3-<board>-<version>-cp<pin>.json` (every input, part and file with its
+sha256) and `SHA256SUMS`. File set = the Pico image's + `noknok_ble`, `noknok_ble_session`,
+`x25519` (BLE setup, DEV-274) as `.mpy`; `settings.toml` = `software/boards/<board>/settings.toml`
+(pins only). Same rules as the Pico image: from a commit, reproducible, no secrets.
+
+### Customer steps (the page says exactly this)
+
+1. Unplug the brain from its hub / power. Connect its USB port to the computer.
+2. Hold **BOOT**, press and release **RESET**, release BOOT (no RESET button: hold BOOT while
+   plugging in).
+3. Open the page in Chrome or Edge, click **Repair the brain**, pick the port, **Install** (~1 min).
+4. Press RESET (or replug), connect the brain to its hub again. The brain rebuilds its WiFi
+   file from the Store copy, joins the WiFi, downloads its product and runs it - no app.
+
+**Factory reset** = the second button: the same, plus a blank `nvs` (empty Store): the brain
+starts in setup mode (hotspot + Bluetooth setup). The page never offers a whole-chip erase.
+
+### Crash recovery on an S3 (DEV-32, DEV-154)
+
+The same code runs, so the same rules hold: three product crashes park the brain (it stays on
+WiFi and answers `/rpc`, `reboot` clears the strikes); a CircuitPython core crash goes through
+`safemode.py` (two restarts, then it stays in safe mode). On an S3 the strike count and the Store
+live in the `nvs` partition (CircuitPython's nvm), which the repair keeps; the first boot after a
+repair is a power-on reset (ROM `rst:0x1 (POWERON)`), which clears the strikes. A brain left in
+safe mode is a USB **device** (boot.py did not run), so it shows its drive and USB console - the
+maker path above.
+
+### Bench test (hands-free, S3 rig `s3`)
+
+`tools/image/bench_flash_s3.py` (rig venv: esptool + pyserial) writes the **same parts at the
+same offsets** as the page, from the same manifests; only the transport differs (esptool over the
+rig's USB-UART with auto-reset into the same ROM download mode, instead of esptool-js over Web
+Serial).
+
+```
+V=~/s3rig/venv/bin/python
+$V tools/image/bench_flash_s3.py break code|loop|fs build/s3-devkitc   # garbage code.py / reboot loop / FAT erased
+$V tools/image/bench_flash_s3.py repair build/s3-devkitc [--wipe]      # write like the page, judge the boot
+```
+
+`repair` passes when esptool verified every part, `boot.py` ran, no traceback, the product's
+start line appeared, and the UART REPL then finds `/data/wifi.json` + `/data/product.py` (the
+image writes no `/data`, so both = rebuilt from the Store, joined, downloaded). `--wipe` passes on
+no `wifi.json` and an empty Store. Back up the board first (`esptool read-flash 0 0x800000`,
+460800 baud: 921600 corrupts reads on the DevKitC's CH340). The brain's own `[boot]` log lines
+reach UART0 only while the USB port is a host (DEV-274, `noknok._print`); until DEV-319 is on
+main the check relies on CircuitPython's output, the product's `print()` and the REPL probe.
+
+### Publish (not done yet)
+
+The page and its files must be served over **HTTPS from one origin** (Web Serial needs a secure
+context; ESP Web Tools fetches the parts relative to the manifest). Planned: a GitHub Release
+per brain release for the files (as the Pico, tag `brain-<version>`) plus the page on GitHub
+Pages. Where it is published is decided by Christopher (decisions inbox, DEV-322).
+
 ## Still open
 
 - Consumer instructions (website support page, Max) and the optional "Recover my device"
   page in the app (DEV-159, DEV-161). The factory procedure ticket DEV-160 was cancelled.
+- ESP32-S3: publishing the browser flasher (above), the browser run itself with a person
+  (DEV-322 "Not covered"), the safe-mode maker path on hardware.
