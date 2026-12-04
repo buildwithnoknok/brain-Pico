@@ -1,5 +1,15 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.62 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.63 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.63 (Sue): DEV-331 - the daily module OTA pass failed on the Pico 2 W with "module registry
+#   unavailable (MemoryError())" on every boot. TLS (mbedtls) takes its record buffers from the
+#   Python heap and needs one free block of ~17 KB plus room for the handshake. The Store's first
+#   load (JSON parse of the nvm record, early in main) leaves its objects spread through the one
+#   big free block (bench: largest block 135 KB -> 19 KB), and DEV-320's extra code tipped it
+#   below what TLS needs. main() now holds a 64 KB block (_hold_tls_room) BEFORE the Store's
+#   first use and frees it right before the boot's TLS work (OTA pass, product download) and
+#   before the product / setup hotspot / safe idle start. RP2 brains only: on the ESP32-S3,
+#   mbedtls allocates from the ESP-IDF heap, so nothing changes there.
 #
 # v0.62 (Sam): DEV-305 (was 0.60 on the Explorer branch, merged after DEV-320's 0.61) - any PicoHub bootloader visit in the OTA pass (stage-1 version read,
 #   stage-1 update, the layout gate's first read) takes J2's power, and the USB host does not
@@ -582,7 +592,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.62"
+CODE_VERSION = "0.63"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1312,6 +1322,7 @@ def download_and_save_script(script_url=None):
     Uses adafruit_connection_manager so DNS and the SSL context are set up
     correctly for the radio. Retries a few times since DNS can need a moment
     to settle after a fresh WiFi join."""
+    _free_tls_room()                     # DEV-331: TLS / product get the block
 
     # Resolve the URL and log WHERE it came from. This is the key diagnostic:
     # it tells us whether the app-supplied script_url actually arrived in
@@ -2146,6 +2157,7 @@ def run_ap_provisioning():
     Start a WiFi hotspot + HTTP server and wait for credentials.
     Retries (restarts the AP) if the WiFi join fails.
     """
+    _free_tls_room()                     # DEV-331: TLS / product get the block
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
         wifi.radio.start_ap(ssid=AP_SSID, password=AP_PASSWORD)
@@ -2267,6 +2279,43 @@ def _release_conductor():
         except Exception:
             pass
         _conductor = None
+
+# ── Room for the boot's TLS work (DEV-331) ──────────────────────────────────────
+# On the Pico, mbedtls (HTTPS) allocates its record buffers from the Python heap: one
+# free block of ~17 KB plus room for the handshake. The Store's first load (a JSON parse
+# of the ~4 KB nvm record) spreads its objects through the one big free block the heap
+# has after the imports (bench, Pico 2 W, code.py 0.62: largest block 135 KB before the
+# load, 19 KB after it and still 19 KB at the registry fetch -> "module registry
+# unavailable (MemoryError())" on every boot). gc.collect() cannot move live objects.
+# So main() takes one block BEFORE the Store is first used; the Store's objects then
+# land elsewhere, and the block is freed, as one hole, right before the TLS work.
+# Size: the open connection holds ~40 KB and grows by ~15 KB at its first reuse (the
+# index fetches); with 48 KB the reuse found no room and adafruit_requests' send loop
+# spun forever on EAGAIN (bench: hang at the 2nd-4th index). 64 KB ran all 9 fetches.
+# Freed at the latest when the product, the setup hotspot or safe idle starts.
+# ESP32-S3: mbedtls uses the ESP-IDF heap, not the Python heap: no block taken there.
+TLS_ROOM_BYTES = 64 * 1024
+_tls_room = None
+
+def _hold_tls_room():
+    """Take the TLS block (RP2 brains only). Call before the Store's first use."""
+    global _tls_room
+    try:
+        if nk._board is not None:
+            rp2 = str(nk._board.profile()["family"]).startswith("rp2")
+        else:
+            rp2 = sys.platform == "RP2040"     # CircuitPython's name for RP2040 and RP2350
+        if rp2 and _tls_room is None:
+            _tls_room = bytearray(TLS_ROOM_BYTES)
+    except MemoryError:
+        _tls_room = None                       # no room even now: boot as before
+
+def _free_tls_room():
+    """Give the TLS block back as one free hole (idempotent)."""
+    global _tls_room
+    if _tls_room is not None:
+        _tls_room = None
+        gc.collect()
 
 # Official module registry: module type -> where that module publishes its
 # firmware index. One fetch, and the only place a module repo's location is
@@ -2871,6 +2920,7 @@ def rescue_offline():
     """Recover a parked module with no internet: run the rescue with the cache
     as the only image source. Used on the offline boot path (A1). Releases the
     Conductor afterwards so product.py can create its own."""
+    _free_tls_room()                     # DEV-331: TLS / product get the block
     try:
         get_conductor(rescue_get_image=_cached_image)
     except Exception as e:
@@ -3033,6 +3083,7 @@ def check_and_flash_modules(module_firmware):
     reset (DEV-133): asked into its bootloader here, flashed from the cache by
     usb_fw_pass() on the next boot (which also rescues any module found at PID
     4E42), verified on the boot after."""
+    _free_tls_room()                     # DEV-331: TLS / product get the block
     global _ota_went_online
     if _skip_ota_once:
         # The reload right after today's pass (DEV-132): no network work again.
@@ -3335,6 +3386,7 @@ def _start_product(path):
 def run_product(connected):
     """Run product.py with three-strikes crash recovery (see the crash-recovery
     block above). Never returns on the happy path — a product loops forever."""
+    _free_tls_room()                     # DEV-331: TLS / product get the block
     global _sm_clear_at
     strikes = _crash_count()
     if _sm_count():
@@ -3484,6 +3536,7 @@ def safe_idle(connected):
     Order (DEV-200): app channel first, PARK_REFETCH_AFTER_S of app-only service,
     then the re-fetch (skipped if the app made a Conductor meanwhile), then the
     Conductor and the knob loop."""
+    _free_tls_room()                     # DEV-331: TLS / product get the block
     log(f"[crash] product parked after {CRASH_MAX} crashes — safe idle. "
         f"Hold the knob to factory-reset.")
     event(f"[CRASH] parked after {CRASH_MAX} crashes")
@@ -3544,6 +3597,7 @@ def main():
         _boot_hold_reset_check()         # v0.18: button held from power-on? wipe + AP
         nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround, see main())")
         supervisor.reload()
+    _hold_tls_room()                     # DEV-331: before the Store's first use
     log_new_boot()
     log("[boot] noknok Pico W — starting")
     log("[boot] board " + _board_line())          # DEV-320: detected, never configured

@@ -328,6 +328,13 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (`/data`), as module `product`, not `exec()`'d from one string: the import compiles from the
   file in small chunks, so a big product (Smart Lamp Maxi, 37 KB) no longer needs a block the
   size of its source. A product script must therefore not rely on `__name__ == "__main__"`.
+- **Room for HTTPS at boot (DEV-331, code.py 0.63, Pico only):** CircuitPython's TLS takes its
+  buffers from the Python heap and needs one large free block. `main()` holds a 64 KB block from
+  before the Store's first load until right before the OTA pass or a product download (and
+  frees it at the latest when the product, the setup hotspot or safe idle starts), so the
+  Store's objects cannot cut the heap's big free block into pieces too small for TLS. Without
+  it, the daily module update pass was skipped on every boot (`module registry unavailable
+  (MemoryError())`). ESP32-S3 brains take no block (their TLS memory is outside the Python heap).
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
   lives in `microcontroller.nvm` and clears on a real power-on. After three, a clean boot parks
   in a safe idle that still answers the knob-hold factory reset and, if online, fetches a fresh
