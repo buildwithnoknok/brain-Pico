@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok 1.38, noknok_usb 1.9 - 2026-12-04
+
+- DEV-303 (bench find) - a cheap USB-A hub on J2 can drop its devices so that they stay listed by `usb.core.find()` but every read fails; a gone module was then never found again (product kept running, rings dark). `noknok_usb` 1.9: a module gone for 3 s whose re-find sees such a stale entry power-cycles the USB port through the PicoHub (`cycle_rail("usb", 500 ms)`), at most once per 30 s for all modules; a really unplugged module is not listed and never triggers it. `noknok` 1.38: `enumerate_usb()` hands the PicoHub's rail cycle to `noknok_usb.set_port_cycler()`. Without a PicoHub nothing changes. Host test `tools/test_dev303_usb_retry.py` (part 1b). Breaking: no.
+
 ## code.py 0.66, noknok_usb 1.8 - 2026-12-04
 
 - DEV-303 - a transient USB write error no longer costs the product. `noknok_usb` 1.8: `_send()` retries a failed write once (after the TinyUSB back-off; a module that just went gone is re-found first); it still never raises into the product (DEV-319 rule kept, which is stricter than the ticket's "raise on the second failure"). code.py 0.66: a product that dies of a USB error (`USBError`, "No USB ... found") on a brain with USB host pins is restarted with a hard reset instead of a soft reload, so the PIO-USB host on the rev 1.0 PicoHub comes back (DEV-190); the strike count survives through `nvm[24]`, so a persistent fault still parks after 3. Host test `tools/test_dev303_usb_retry.py`. Bench fix the same day (e8bba6f): the USB-error check no longer uses `type.__mro__` (CircuitPython has none, so on the board the hard reset never fired). Breaking: no.

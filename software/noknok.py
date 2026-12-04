@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.37"
+__version__ = "1.38"   # 1.38 = DEV-303: enumerate_usb() lets noknok_usb power-cycle J2 via the PicoHub
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -2930,6 +2930,9 @@ class Conductor:
             _print("  USB discovery failed:", e)
             return 0
         self.usb_parked = list(getattr(noknok_usb, "last_bootloaders", None) or [])
+        hub = self.picohub[0] if isinstance(self.picohub, list) and self.picohub else self.picohub
+        if hub is not None and hasattr(noknok_usb, "set_port_cycler"):
+            noknok_usb.set_port_cycler(lambda: hub.cycle_rail("usb", ms=500))   # DEV-303
         for serial in self.usb_parked:
             _print("  module in its USB bootloader (PID 4E42)  serial: %s" % serial)
         try:

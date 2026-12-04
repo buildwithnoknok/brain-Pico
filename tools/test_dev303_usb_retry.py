@@ -80,6 +80,50 @@ core.find = lambda **k: []
 d = Dev(9); m = nu.NoknokLEDs(d); m._err_run = 2
 check("gone and not found: False, no exception", m._send(b"\x03\x10") is False and not m.present)
 
+print("\n1b. stale device entry -> power-cycle the USB port (noknok_usb 1.9)")
+clock = [100.0]
+nu.time = types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: clock[0])
+cycles = []
+nu.set_port_cycler(lambda: cycles.append(clock[0]))
+
+class Stale:
+    idVendor = nu.NOKNOK_VID; idProduct = nu.APP_PID
+    @property
+    def serial_number(self): raise USBError("stale")
+
+def gone_module():
+    m = nu.NoknokLEDs(Dev(9)); m._uid_hex = "abc"; m._err_run = 2
+    m._send(b"\x03\x10")                     # 3rd failure in a row: gone at clock[0]
+    return m
+
+core.find = lambda **k: [Stale()]
+nu._last_cycle = None
+m = gone_module()
+check("gone, stale entry, < 3 s: no port cycle", not cycles and not m.present)
+clock[0] += 3.5; m._next_find = 0
+m._send(b"\x03\x10")
+check("stale entry after 3 s: USB port power-cycled once", len(cycles) == 1 and m.usb_stats()["port_cycles"] == 1)
+clock[0] += 5; m._next_find = 0
+m._send(b"\x03\x10")
+check("  ...not again within 30 s", len(cycles) == 1)
+m2 = gone_module(); clock[0] += 4; m2._next_find = 0
+m2._send(b"\x03\x10")
+check("  ...a second gone module shares the 30 s limit", len(cycles) == 1)
+clock[0] += 30; m._next_find = 0
+m._send(b"\x03\x10")
+check("  ...again after 30 s if still stale", len(cycles) == 2)
+
+core.find = lambda **k: []                   # really unplugged: not listed at all
+nu._last_cycle = None; cycles.clear()
+m = gone_module(); clock[0] += 10; m._next_find = 0
+m._send(b"\x03\x10")
+check("unplugged (not listed): never cycles the port", not cycles)
+nu.set_port_cycler(None)
+core.find = lambda **k: [Stale()]
+m = gone_module(); clock[0] += 60; m._next_find = 0
+m._send(b"\x03\x10")
+check("no PicoHub (no cycler): no cycle, no error", not cycles and not m.present)
+
 # ---- part 2: noknok_main ----------------------------------------------------
 class Any_:
     def __init__(self, *a, **k): pass

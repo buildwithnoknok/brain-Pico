@@ -348,7 +348,8 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   DEV-303): on the rev 1.0 PicoHub a soft reload leaves the PIO-USB host blind. The strikes
   survive that reset (marker `nvm[24]`), so a USB fault that persists still parks after three.
   `noknok_usb` 1.8 retries a failed USB write once (re-finding the module if it just went gone)
-  and, as since DEV-319, never raises into the product. Test: `tools/test_dev303_usb_retry.py`.
+  and, as since DEV-319, never raises into the product. If a hub leaves a stale device entry (listed but unreadable), `noknok_usb` 1.9 power-cycles the USB
+  port through the PicoHub after 3 s, at most every 30 s (rev 1.0 PicoHub + cheap USB-A hub, bench 4 Dec). Test: `tools/test_dev303_usb_retry.py`.
   **Parked = still reachable (DEV-189, code.py 0.40):** the parked brain joins the home WiFi and
   serves `/rpc` (`hello` says `state: parked`, `status.strikes` = 3; about 6 s after boot on the
   bench since code.py 0.41: the app channel comes first, and the product.py re-fetch waits 60 s

@@ -25,7 +25,8 @@
 import time
 import struct
 
-__version__ = "1.8"   # 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
+__version__ = "1.9"   # 1.9 = DEV-303: a stale device entry (listed, unreadable) power-cycles the USB port
+# 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
 # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
 # 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
 #       replay the last colours), usb_stats(), ESP32-S3 native host port
@@ -131,7 +132,9 @@ class NoknokLEDs:
         self._err_run = 0               # failed transfers in a row
         self._next_find = 0.0
         self._replay = []               # [(key, bytes)] last state-setting commands, in order
-        self._stats = {"errors": 0, "gone": 0, "reconnects": 0, "dropped": 0, "retried": 0}
+        self._stats = {"errors": 0, "gone": 0, "reconnects": 0, "dropped": 0, "retried": 0,
+                       "port_cycles": 0}
+        self._gone_at = 0.0
 
     # -- discovery -------------------------------------------------------------
 
@@ -327,6 +330,7 @@ class NoknokLEDs:
             self._present = False
             self._dev = None
             self._stats["gone"] += 1
+            self._gone_at = time.monotonic()
             self._next_find = time.monotonic() + self._REFIND_S
             _print("[usb] %s gone after %d failed transfers (%r)"
                    % (self._uid_hex or self.__class__.__name__, self._err_run, e))
@@ -372,16 +376,21 @@ class NoknokLEDs:
             devs = list(usb.core.find(find_all=True))
         except Exception:
             return False
+        stale = False
         for d in devs:
             try:
                 if d.idVendor != NOKNOK_VID or d.idProduct != APP_PID:
                     continue
-                if self._uid_hex is not None:
-                    s = d.serial_number
-                    if not s or s.lower() != self._uid_hex:
-                        continue
             except Exception:
                 continue
+            if self._uid_hex is not None:
+                try:
+                    s = d.serial_number
+                except Exception:
+                    stale = True        # listed but unreadable: see _cycle_port()
+                    continue
+                if not s or s.lower() != self._uid_hex:
+                    continue
             try:
                 d.set_configuration()
             except Exception:
@@ -401,6 +410,8 @@ class NoknokLEDs:
                    % (self._uid_hex or self.__class__.__name__,
                       self._stats["reconnects"], len(self._replay)))
             return True
+        if stale and now - self._gone_at >= _STALE_AFTER_S and _cycle_port():
+            self._stats["port_cycles"] += 1
         return False
 
     @property
@@ -587,6 +598,39 @@ _host_port = None
 # driver), but the Conductor's USB firmware pass flashes them (DEV-133): this is
 # how a module left in its bootloader by an update gets its app back.
 last_bootloaders = []
+
+# DEV-303: a cheap hub can drop its devices in a way the PIO-USB host never notices
+# (bench 4 Dec, rev 1.0 PicoHub): they stay LISTED by usb.core.find() but every read
+# fails, so a gone module is never found again. Only a power cycle of the USB port
+# (PicoHub J2) clears that. The Conductor hands a function for it here when it has a
+# PicoHub; a module gone for _STALE_AFTER_S whose re-find sees such a stale entry
+# calls it, at most once per _CYCLE_EVERY_S for all modules. A module that was really
+# unplugged is not listed at all, so it never cycles the port (other modules on it
+# would blink).
+_port_cycler = None
+_last_cycle = None
+_STALE_AFTER_S = 3.0
+_CYCLE_EVERY_S = 30.0
+
+def set_port_cycler(fn):
+    """fn() power-cycles the USB host port (None = no way to, the default)."""
+    global _port_cycler
+    _port_cycler = fn
+
+def _cycle_port():
+    """Power-cycle the USB port if allowed now. True when it was done."""
+    global _last_cycle
+    now = time.monotonic()
+    if _port_cycler is None or (_last_cycle is not None and now - _last_cycle < _CYCLE_EVERY_S):
+        return False
+    _last_cycle = now
+    _print("[usb] stale USB device entry: power-cycling the USB port")
+    try:
+        _port_cycler()
+    except Exception as e:
+        _print("[usb] port cycle failed: %r" % (e,))
+        return False
+    return True
 
 
 def available():
