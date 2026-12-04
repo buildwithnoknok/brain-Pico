@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.64, noknok_fetch 1.1.0 - 2026-12-04
+
+- DEV-199 - a parked brain (3 crash strikes) saved the published product.py to flash on every parked boot (against ADR-003) and then failed with `MemoryError` reading both copies, so a fixed script never un-parked a large product (Smart Lamp Maxi). It now streams the published script against the file on disk in 1 KB pieces (`noknok_fetch.same_as_file`): unchanged = nothing written; changed = downloaded, saved, strikes reset, product runs. New host test `tools/test_park_refetch.py`. Copy `noknok_fetch.mpy` and `noknok_main.mpy` together. Breaking: no.
+
 ## Brain image tools: ESP32-S3 repair page published as a TEST - 2026-12-04
 
 - DEV-322 / D-024 - the ESP32-S3 browser repair page is live as a **TEST** (the S3 is not a product): `https://buildwithnoknok.github.io/brain-s3/` (DevKitC and S3-Zero, image code.py 0.63), archive copy = brain-Pico prerelease `brain-s3-0.63`. The page and its parts sit on GitHub Pages because GitHub Release downloads send no CORS headers, so ESP Web Tools could not fetch them from another origin. `tools/image/s3/index.html` has a TEST banner; README "Publish" has the procedure. No brain code changed. Breaking: no.

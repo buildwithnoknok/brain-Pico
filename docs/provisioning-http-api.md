@@ -164,7 +164,8 @@ handled, because it is the first point at which the Pico has internet:
    until the app can show device status.
 9. Run `product.py` under three-strikes crash recovery (restart with backoff;
    after three, a safe idle that still answers the factory-reset gesture and
-   re-fetches `product.py` once if online).
+   re-fetches `product.py` once if online: streamed against the file on disk,
+   saved only if it differs - code.py 0.64, DEV-199).
 
 **If the WiFi join fails** (router down, out of range): nothing is deleted.
 With `product.py` present the product runs offline — no OTA, no NTP, but a
@@ -459,7 +460,7 @@ setup/OTA-time files live in `/data/`.
 | Store `state` | `enumerate()` | UID → address/type/bootloader (stable addresses; written only when hardware changes) |
 | Store `settings` | DEV-34 `settings.*` | product runtime settings |
 | Store `events` | `code.py` | last 40 `[FW]` `[RESCUE]` `[CRASH]` `[ROLE]` `[CFG]` lines (replaces `noknok_events.txt`) |
-| `/data/product.py` | first connected boot / re-fetch | the product script (compiled before it replaces the running copy) |
+| `/data/product.py` | first connected boot / product switch / parked re-fetch when the published script differs | the product script (compiled before it replaces the running copy) |
 | `/data/fw_<type>.bin` + `.json` | OTA pass | on-device image cache + sidecar (version, layout, size, crc32). Flash source and offline rescue source. |
 | `/data/log.txt` | `code.py`, bench only | verbose boot log, written only with the `/debug_log` marker present |
 

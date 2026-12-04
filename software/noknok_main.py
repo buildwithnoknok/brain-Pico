@@ -1,5 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.63 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.64 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+#
+# v0.64 (Sue): DEV-199 - a parked brain's re-fetch saved product.py to flash on every parked
+#   boot and then ran out of memory reading both copies for the comparison, so a fixed
+#   script never un-parked it. It now compares the published script with the file on disk
+#   in 1 KB pieces (noknok_fetch.same_as_file) and downloads and saves only if they differ.
 #
 # v0.63 (Sue): DEV-331 - the daily module OTA pass failed on the Pico 2 W with "module registry
 #   unavailable (MemoryError())" on every boot. TLS (mbedtls) takes its record buffers from the
@@ -592,7 +597,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.63"
+CODE_VERSION = "0.64"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3506,21 +3511,40 @@ def _park_pump(network):
 
 
 def _park_refetch(creds):
-    """A different product.py published upstream? Then try it (strikes reset, reload).
+    """A different product.py published upstream? Then save and try it (strikes reset,
+    reload). DEV-199: compare first, streamed against the file on disk - an unchanged
+    script writes nothing (ADR-003) and neither copy is ever held whole in RAM.
     Runs only while no Conductor exists (DEV-32: a download after a Conductor existed
     can hang)."""
     try:
-        with open(product_script_path(), "r") as fh:
-            current = fh.read()
-        if download_and_save_script(creds.get("script_url")):
-            with open(PRODUCT_SCRIPT_FILE, "r") as fh:
-                fresh = fh.read()
-            if fresh != current:
-                log("[crash] a different product.py was published — trying it")
-                event("[CRASH] fresh product.py fetched, strikes reset")
-                _set_crash_count(0)
-                supervisor.reload()
+        from noknok_fetch import same_as_file          # parked boots only
+        url = creds.get("script_url") or SCRIPT_URL
+        time.sleep(2)                                  # let DNS settle after the join
+        pool    = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
+        context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
+        session = adafruit_requests.Session(pool, context)
+        same = None
+        for attempt in range(1, 4):
+            try:
+                gc.collect()
+                same = same_as_file(session, url, product_script_path())
+                break
+            except Exception as e:
+                log(f"[crash] re-fetch attempt {attempt}: {e!r}")
+                time.sleep(2)
+        try:                          # drop the open TLS connection before a download
+            adafruit_connection_manager.connection_manager_close_all(pool)
+        except Exception:
+            pass
+        if same is None:
+            log("[crash] could not read the published product.py — staying parked")
+        elif same:
             log("[crash] published product.py is identical — staying parked")
+        elif download_and_save_script(creds.get("script_url")):
+            log("[crash] a different product.py was published — trying it")
+            event("[CRASH] fresh product.py fetched, strikes reset")
+            _set_crash_count(0)
+            supervisor.reload()
     except Exception as e:
         log(f"[crash] re-fetch skipped: {e!r}")
 

@@ -12,13 +12,14 @@
 # always followed by the clean-heap reload (DEV-132) before the product starts. Normal
 # boots load nothing extra.
 #
-# Used by code.py's OTA cache loop. Setup/OTA time only (filesystem write, DEV-18).
+# Used by code.py's OTA cache loop (setup/OTA time only: filesystem write, DEV-18) and,
+# since 1.1.0, by the parked brain's product.py check (same_as_file, read-only, DEV-199).
 
 import json
 import os
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 def largest_free_block(limit=65536):
@@ -106,6 +107,38 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
                 nk.remove(tmp)
                 raise
         return n
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
+def same_as_file(session, url, path, timeout=30):
+    """DEV-199: True if the body at `url` is byte for byte the file at `path`. Both are
+    read in FETCH_CHUNK pieces: nothing written, nothing held whole. Raises on an HTTP
+    error, a network error or a truncated body (that is not "a different file")."""
+    resp = session.get(url, timeout=timeout)
+    try:
+        if resp.status_code != 200:
+            raise ValueError("HTTP %d" % resp.status_code)
+        expected = None
+        try:
+            expected = int(resp.headers.get("content-length"))
+        except Exception:
+            pass
+        same, got = True, 0
+        with open(path, "rb") as fh:
+            # the body is read to the end even after a difference: a clean connection
+            for chunk in resp.iter_content(chunk_size=FETCH_CHUNK):
+                got += len(chunk)
+                if same and fh.read(len(chunk)) != chunk:
+                    same = False
+            if same and fh.read(1):
+                same = False                       # the published file is shorter
+        if expected is not None and got != expected:
+            raise OSError("truncated: %d of %d bytes" % (got, expected))
+        return same
     finally:
         try:
             resp.close()
