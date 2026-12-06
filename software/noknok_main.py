@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.72 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.73 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.73 (Sam): DEV-338 - boot-path guard. An exception outside the product (switch, install, OTA,
+#   enumeration) ended code.py: the brain sat at "Code done running", off the network until a power cut
+#   (S3 DevKitC, 0.68 switch hit the DEV-336 hashlib error). main() now counts it as a strike and
+#   hard-resets (past CRASH_MAX: a soft reload every 60 s, no nvm writes). The body is _main().
 # v0.72 (Sue, Explorer): DEV-296 redo - hooks for noknok_clock (its own module, imported only by products that
 #   use the clock; DEV-337: in noknok.py it made the brain deaf). sync_time_ntp() gains force= and returns True/False
 #   and records _rtc_synced_at (seeds the clock); _service() runs service_tasks (noknok_clock's re-sync check).
@@ -632,7 +636,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.72"
+CODE_VERSION = "0.73"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3909,7 +3913,65 @@ def safe_idle(connected):
         time.sleep(0.05)
 
 
+# ── Boot-path guard (DEV-338) ───────────────────────────────────────────────────
+# An exception that escapes the boot path (provisioning, product switch, install, OTA,
+# enumeration: everything outside run_product, which has its own three strikes) used to
+# END code.py. CircuitPython then waits at "Code done running" forever: no WiFi, no /rpc,
+# no product, until someone pulls the plug. Bench, S3 DevKitC, 6 Dec 2026: a product switch
+# on code.py 0.68 hit AttributeError (hashlib.sha256, DEV-336) in the installer and the
+# brain stayed off the network for 6+ minutes. DEV-336 removed that cause; this guard is
+# for the next one. It counts the crash as a strike (same counter as product crashes, so
+# a boot that keeps failing parks in safe idle after CRASH_MAX) and hard-resets.
+# Not caught, on purpose: KeyboardInterrupt (bench Ctrl-C), SystemExit, and the
+# ReloadException that supervisor.reload() raises (all three are BaseException).
+BOOT_CRASH_RETRY_S = 60     # past CRASH_MAX: slow soft reloads, no nvm writes (flash wear)
+
 def main():
+    try:
+        _main()
+    except Exception as e:
+        _boot_crash(e)
+
+
+def _boot_crash(e):
+    """main() died of an exception: log it, count a strike, restart. Never returns."""
+    strikes = _crash_count()
+    try:
+        log(f"[crash] boot path {type(e).__name__}: {e}  (strike {min(strikes + 1, CRASH_MAX)}/{CRASH_MAX})")
+        event(f"[CRASH] boot path {type(e).__name__}: {str(e)[:120]}")   # in hello.events for the app
+    except Exception:
+        pass
+    try:                             # own try: on the S3 console_file refuses it (OSError, stream op)
+        import traceback
+        traceback.print_exception(e, file=nk.console_file)   # never blocks (DEV-178)
+    except Exception:
+        pass
+    try:
+        nk.flush_settings()
+    except Exception:
+        pass
+    if strikes >= CRASH_MAX:
+        # Already parked and still failing before the product: retry slowly with soft
+        # reloads. No nvm write per round, so a permanent fault cannot wear the flash.
+        log(f"[crash] still failing after {CRASH_MAX} strikes — retry in {BOOT_CRASH_RETRY_S} s")
+        time.sleep(BOOT_CRASH_RETRY_S)
+        supervisor.reload()
+    strikes += 1
+    _set_crash_count(strikes)
+    try:                             # our own hard reset keeps the strikes (DEV-303 marker)
+        microcontroller.nvm[USBCRASH_NVM_INDEX] = USBCRASH_MAGIC
+    except Exception:
+        pass
+    log(f"[crash] hard reset in {2 * strikes} s")
+    time.sleep(2 * strikes)
+    try:
+        _release_conductor()
+    except Exception:
+        pass
+    nk.hard_reset()                  # radio off first (DEV-172); fresh USB host too
+
+
+def _main():
     # ── Cold-boot WiFi workaround (17 Sep 2026, CircuitPython 10.3.0, Pico 2 W) ──
     # After a POWER-ON or hard reset every WiFi join times out ("Unknown
     # failure 1", never associates), 3/3 attempts, however long the timeout;
