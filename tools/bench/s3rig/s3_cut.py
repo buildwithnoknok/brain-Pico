@@ -63,6 +63,9 @@ def main():
         # 6 Dec 2026: /rpc uptime back to 0 after the first open, not after the second). Opening it here
         # would restart the very boot under test, and the new ROM line would also read rst:0x1 (an EN reset
         # is reported as POWERON), so this console cannot prove anything about a cut. Do not touch the port.
+        t_end = time.time() + a.off + 10          # the plug restores itself after a.off s: wait for it
+        while time.time() < t_end and not shelly.status(a.plug).get("output"):
+            time.sleep(1.0)
         print("RESULT SETUP " + json.dumps({
             "verdict": "SETUP", "cut_at": t_cut, "plug": a.plug,
             "why": "console port dropped with the cut (board-powered USB-UART); its first re-open resets the S3. "
