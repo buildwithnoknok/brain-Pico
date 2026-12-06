@@ -23,7 +23,8 @@ over I2C.
 | `lib/` | Pinned CircuitPython libraries the brain needs (see `lib/README.md`). |
 | `module_flasher.py` | I2C OTA flasher — streams a module application `.bin` to the CH32V003 bootloader (`ModuleFlasher`). Shared by the bench tool and (later) the provisioning flow. |
 | `noknok_thirdparty.py` + `noknok_tp_*.py` | Third-party Qwiic / Stemma QT boards (DEV-248): core + one small driver per chip, imported only by products that use them. See [Third-party boards](#third-party-qwiic--stemma-qt-boards-dev-248). Ships as `.mpy`. |
-| `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers. Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (5.9 KB). See [Data feeds](#data-feeds-noknok_feeds). |
+| `noknok_clock.py` | **Wall clock for products** (DEV-296): time zones, EU / US summer time and the periodic NTP re-sync. Imported only by products (and `noknok_feeds`) that use it, never by `noknok.py` or code.py; ships as `.mpy` (2.5 KB). See [Wall clock](#wall-clock-noknok_clock-codepy-072-dev-296). |
+| `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers (wrappers around `noknok_clock`). Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (5.9 KB). See [Data feeds](#data-feeds-noknok_feeds). |
 | `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Since 1.1.0 also `same_as_file()`: a parked brain compares the published `product.py` with the one on disk, read-only (DEV-199). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
 | `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size, sha256, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
@@ -688,7 +689,31 @@ while True:
 ```
 
 Providers: `departures(station, limit)`, `weather(place, hours)` (+ `geocode(place)`), `power_price(zone)`. Each result has
-`src`, the attribution line the product must show. Time helpers: `clock_ok()`, `utc_offset(epoch, std_hours)`, `local_hm(epoch, std_hours)`.
+`src`, the attribution line the product must show. Time helpers: `clock_ok()`, `utc_offset(epoch, std_hours, zone=None)`, `local_hm(epoch, std_hours, zone=None)`: thin wrappers around `noknok_clock` (below; the old code is the fallback on a brain without it).
+
+### Wall clock (`noknok_clock`, code.py 0.72, DEV-296)
+
+One clock for every product and library. The Pico has no battery-backed clock: the RTC runs on UTC once NTP set it at boot.
+**It is its own module, never part of `noknok.py`:** in `noknok.py` (1.40) it grew every product's memory and the brain went deaf on
+the network after power-up (DEV-337). Only products that import it pay for it (`noknok_clock.mpy`, 2.5 KB).
+
+```python
+try:
+    import noknok_clock                 # brain-Pico code.py 0.72+
+    clk = noknok_clock.clock()          # the one shared clock; also c.clock once imported (after Conductor())
+except ImportError:                     # older brain: keep your own fallback (or UTC)
+    clk = None
+clk.ok                                  # True once NTP set the RTC since power-on
+t = clk.local(zone="cet")               # struct_time in local time (tm_hour, tm_min, tm_wday...), None before NTP
+h, m = clk.hm(epoch, "us_e")            # (hour, minute) of a UTC epoch in that zone
+clk.offset(epoch, "cet")                # seconds to add to UTC (zone + summer time)
+```
+
+Zones (`Clock.ZONES`, same ids as the products' `timezone` setting): `utc`, `uk`, `cet`, `eet` (EU summer time), `us_e`,
+`us_c`, `us_m`, `us_p` (US summer time), `jp`. **Periodic re-sync:** while a product that uses the clock runs, the brain re-syncs NTP
+every 6 h after the boot sync (a failed or missing sync is retried every 15 min, the first try 15 min after the product started), bounded
+to 2 s, from the app channel's deferred slot (outside any module transaction). It never runs within 30 s of a `noknok_feeds` fetch.
+Log line: `[ntp] re-sync done in x.x s (ok n, failed m)`. Needs `adafruit_ntp.mpy`; without it the clock stays as it is.
 **Rules learned on a real Pico 2 W (bench 20 + 23 Nov 2026; design record in the private architecture repo `flows/data-feeds.md`, decision ADR-013; probe scripts: `tools/bench/feeds_probes/`):** the first connect to an HTTPS server
 takes 4-13 s and keeps the app channel dead meanwhile; every server costs 33-70 KB of heap: use ONE server per product, TWO at most; a reconnect
 stalls the app ~4 s every minute or two (worst seen 24 s); keep `every` >= 20 s; never close and reopen connections. Host test: `python tools/test_feeds.py`

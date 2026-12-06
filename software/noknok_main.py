@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.71 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.72 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.72 (Sue, Explorer): DEV-296 redo - hooks for noknok_clock (its own module, imported only by products that
+#   use the clock; DEV-337: in noknok.py it made the brain deaf). sync_time_ntp() gains force= and returns True/False
+#   and records _rtc_synced_at (seeds the clock); _service() runs service_tasks (noknok_clock's re-sync check).
 # v0.71 (Sam): DEV-324 - setup route is the customer's choice on the ESP32-S3. `hello.setup.routes`
 #   says which routes this brain offers ("hotspot", "ble"): in setup mode exactly the ones running
 #   now, otherwise the ones a setup mode would start (board profile + settings), so the app never
@@ -629,7 +632,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.71"
+CODE_VERSION = "0.72"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -640,6 +643,7 @@ EVENTS_MAX  = 40           # Store (FRAM / nvm), never on the FAT — DEV-18. La
 # try a one-time NTP sync; if it works, _rtc_synced flips True and log lines
 # additionally carry HH:MM:SS. Until then (and if NTP fails) we log uptime only.
 _rtc_synced = False
+_rtc_synced_at = None   # DEV-296: time.monotonic() of the last good sync (seeds noknok_clock)
 
 def _timestamp():
     """Build the log-line prefix.
@@ -724,15 +728,17 @@ def events():
     """The audit history, oldest first (what DEV-36 shows the customer)."""
     return list(nk.store().get(EVENTS_KEY) or [])
 
-def sync_time_ntp(pool, timeout=None):
+def sync_time_ntp(pool, timeout=None, force=False):
     """One-time NTP sync to set the RTC so logs get wall-clock timestamps.
     Best-effort: any failure (no adafruit_ntp.mpy, no internet, DNS) is swallowed
     and we simply keep uptime-only logging. Call this AFTER a WiFi connect.
     `pool` is a socketpool from the radio (reuse the existing one). `timeout`
-    (s) bounds the wait for the reply when a product is already running."""
-    global _rtc_synced
-    if _rtc_synced:
-        return
+    (s) bounds the wait for the reply when a product is already running.
+    `force` re-syncs a clock that is already set (DEV-296: noknok_clock's periodic
+    re-sync). Returns True when the RTC is set."""
+    global _rtc_synced, _rtc_synced_at
+    if _rtc_synced and not force:
+        return True
     try:
         import rtc
         import adafruit_ntp
@@ -740,10 +746,14 @@ def sync_time_ntp(pool, timeout=None):
         kw = {"socket_timeout": timeout} if timeout else {}
         ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
         rtc.RTC().datetime = ntp.datetime
+        _rtc_synced_at = time.monotonic()
+        if not _rtc_synced:
+            log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
         _rtc_synced = True
-        log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
+        return True
     except Exception as e:
-        log(f"[ntp] sync skipped ({e}) — keeping uptime-only timestamps")
+        log(f"[ntp] sync skipped ({e}) — keeping the clock as it is")
+        return False
 
 LOG_MAX_BYTES = 32000  # cap so the log can't fill the Pico flash (~32 KB)
 
@@ -3276,6 +3286,8 @@ def _sm_report():
     except Exception as e:
         log(f"[safe] report skipped ({e!r})")
 
+service_tasks = []   # DEV-296: cheap checks a library adds (noknok_clock appends its re-sync tick)
+
 def _service():
     """The drivers' servicing slot (noknok.set_service_hook): the app channel, and
     once SM_STABLE_S after the product started, the safe-mode count back to 0."""
@@ -3285,6 +3297,8 @@ def _service():
         _sm_clear_at = None
         _sm_clear()
         log("[safe] product ran %d s - safe-mode restart count back to 0" % SM_STABLE_S)
+    for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
+        f()
 
 def _is_fresh_start():
     """True on a power-on / hard reset, False after supervisor.reload().
