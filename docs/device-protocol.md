@@ -33,6 +33,7 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | `clock.set` op and a `timezone` device setting | **Not built.** A `time` setting is declarable, but nothing manages the clock behind it (online brains get NTP) |
 | Device status alerts and codes, power facts, settings state (ADR-008) | **Planned, not built** (DEV-210/211/212): names and values in [provisioning-http-api.md](provisioning-http-api.md#planned-device-status-alerts-and-codes-adr-008---not-built-yet) |
 | BLE setup carrier (NUS, `session.start`, encrypted frames, setup code) | Shipped on **ESP32-S3 brains only, setup mode only** (code.py 0.59, noknok_ble 2.0.0, DEV-274/277). Pico 2 W: no BLE, hotspot only. See section 3 |
+| Setup route discovery (`hello.setup.routes`) | Shipped (code.py 0.71, DEV-324): `["hotspot"]` on the Pico, `["hotspot", "ble"]` on the S3; the customer picks the route in the app. See section 3.2 |
 | `file.put`, `module.update`, `pair` ops | **Not built, not planned** |
 | Unsolicited device-to-client messages (`event`) | **BLE only, setup only:** the Wi-Fi join result (`{"event": "join", ...}`). HTTP has no push; clients poll |
 
@@ -101,6 +102,10 @@ setup carrier"](provisioning-http-api.md#ble-setup-carrier---esp32-s3-brains-onl
 - **When:** only while the brain is in setup mode, next to the hotspot; it stops with the reset
   that ends setup. `noknok_ble.available()` decides at run time (native `_bleio` present), so a
   Pico 2 W simply skips it. `NOKNOK_BLE = 0` in `settings.toml` turns it off.
+- **Route discovery (DEV-324):** `hello.setup.routes` lists the routes the brain offers
+  (`hotspot`, `ble`); the app shows a choice only when both are listed and never guesses by
+  board. Both routes run at once and give the same join results. `NOKNOK_HOTSPOT = 0` is a test
+  switch for BLE-only setup (ignored when BLE is not running).
 - **Link and framing:** Nordic UART Service, advertised as the hotspot name
   (`noknok-setup-XXXX`). One JSON object per line (`
 `) in both directions; the brain sends

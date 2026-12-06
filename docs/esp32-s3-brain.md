@@ -34,6 +34,8 @@ it and the code disagree, the code wins.
 - The S3 has native BLE in CircuitPython, so in setup mode it offers BLE setup next to the
   hotspot (the phone stays on its own Wi-Fi). The Pico 2 W has no BLE in CircuitPython and uses
   the hotspot only. Protocol: [device-protocol.md](device-protocol.md) section 3.2.
+- The customer chooses the route in the app; the brain lists what it offers in
+  `hello.setup.routes` (DEV-324). `NOKNOK_HOTSPOT = 0` (tests) leaves BLE as the only route.
 - `NOKNOK_BLE = 0` turns it off; `NOKNOK_BLE_POP` sets the setup code. The default code is
   public and not safe against an active attacker in range during setup (see the protocol page).
 

@@ -1,6 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.70 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.71 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.71 (Sam): DEV-324 - setup route is the customer's choice on the ESP32-S3. `hello.setup.routes`
+#   says which routes this brain offers ("hotspot", "ble"): in setup mode exactly the ones running
+#   now, otherwise the ones a setup mode would start (board profile + settings), so the app never
+#   guesses by board. New test switch NOKNOK_HOTSPOT = 0 (setup over BLE only); it only takes effect
+#   when the BLE carrier really started, so a brain is never left with no route.
 # v0.70 (Sue): DEV-337 - reverted DEV-296 (0.68: c.clock + periodic NTP re-sync): with it the brain went deaf on the
 #   network after every power-up (Pi4RFID, 5 of 5). Back to the 0.67 clock handling; DEV-296 is reopened.
 # v0.69 (Sue): DEV-336 - a multi-file product switch crashed every real Pico: noknok_install called
@@ -624,7 +629,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.70"
+CODE_VERSION = "0.71"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1568,7 +1573,8 @@ def _h_hello(args, msg):
         "board": _board_info(),           # DEV-320: which brain board, detected at boot
         # DEV-100: why the last setup join failed (RAM). DEV-141: received = the
         # join_id of the last accepted provision (app: "did it get my request?").
-        "setup": {"last_join": _last_join, "received": _received_join},
+        "setup": {"last_join": _last_join, "received": _received_join,
+                  "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
         "carrier": "wifi",
         "uptime": round(time.monotonic(), 1),
         "ops": rpc.dispatcher().ops(),
@@ -1886,7 +1892,9 @@ def _scan_before_ap():
 def _visible_networks():
     """(networks or None, live). With the hotspot up: the list scanned before it
     started (live False). Without it (home WiFi): a fresh scan (live True)."""
-    if wifi.radio.ap_active:
+    # DEV-324: in setup mode without the hotspot (BLE only) the boot list too: a live
+    # scan right after a failed join can hang the radio (DEV-136).
+    if wifi.radio.ap_active or _hotspot_up is not None:
         return _scan_cache, False
     return _scan_networks(), True
 
@@ -1927,7 +1935,8 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     if bad:
         log(f"[cfg] product source not allowed: {bad}")
         return {"accepted": False, "reason": "source_not_allowed", "url": bad}
-    if wifi.radio.ap_active:
+    # Setup mode = hotspot up, or (DEV-324) setup mode with BLE only (NOKNOK_HOTSPOT = 0).
+    if wifi.radio.ap_active or _hotspot_up is not None:
         if not ssid:
             return {"ok": False, "error": "ssid required"}
         # DEV-100: refuse at once, hotspot kept, when the network is not even
@@ -2217,14 +2226,42 @@ def _join_failed(ssid, reason, attempts, detail):
 BLE_POP_DEFAULT = "4242"
 BLE_DEAD_RESET_S = 30    # BLE stack errors for this long -> reset the brain
 _ble = None
+_hotspot_up = None       # DEV-324: None = not in setup mode; True/False = setup mode with/without hotspot
+
+# ── Setup routes (DEV-324) ──────────────────────────────────────────────────────
+# The customer picks the route in the app; the brain only says which ones it has.
+# Both run together in setup mode (S3-Zero soak 25 Nov 2026: 24 h hotspot + BLE,
+# 1440/1440 sessions), so there is no mode switch. NOKNOK_HOTSPOT = 0 is a TEST switch
+# (BLE only); the hotspot still starts when BLE is unavailable or failed to start.
+
+def _hotspot_wanted():
+    return str(nk.env("NOKNOK_HOTSPOT", "1")).strip() != "0"
+
+def _ble_wanted():
+    """BLE allowed by the board profile and settings (not: started)."""
+    if str(nk.env("NOKNOK_BLE", "1")).strip() == "0":
+        return False
+    return nk._board is None or "ble" in nk._board.profile()["setup"]
+
+def _setup_routes():
+    """`hello.setup.routes`. In setup mode: the routes running now. Otherwise: the
+    routes a setup mode on this brain would offer. Never empty (hotspot fallback)."""
+    if _hotspot_up is not None:
+        r = ["hotspot"] if _hotspot_up else []
+        if _ble is not None:
+            r.append("ble")
+        return r
+    ble = _ble_wanted() and nk._board is not None
+    r = ["hotspot"] if (_hotspot_wanted() or not ble) else []
+    if ble:
+        r.append("ble")
+    return r
 _ble_err_next = 0
 _ble_err_since = None    # monotonic time of the first BluetoothError in a row
 
 def _start_ble_setup():
     global _ble
-    if _ble is not None or str(nk.env("NOKNOK_BLE", "1")).strip() == "0":
-        return
-    if nk._board is not None and "ble" not in nk._board.profile()["setup"]:
+    if _ble is not None or not _ble_wanted():
         return                                       # DEV-320: Pico: no BLE, hotspot only
     try:
         import noknok_ble
@@ -2286,21 +2323,32 @@ def run_ap_provisioning():
     Retries (restarts the AP) if the WiFi join fails.
     """
     _free_tls_room()                     # DEV-331: TLS / product get the block
+    global _hotspot_up                   # DEV-324 (after the line above: test_dev331 checks it is first)
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
-        wifi.radio.start_ap(ssid=AP_SSID, password=AP_PASSWORD)
-        ap_ip = str(wifi.radio.ipv4_address_ap)
-        log(f"[ap] Hotspot started: '{AP_SSID}' — http://{ap_ip}")
-
-        pool   = socketpool.SocketPool(wifi.radio)
-        # One listener on port 80 (plain http://192.168.4.1 must work): the
-        # /rpc carrier plus the legacy routes and captive-portal pages on the
-        # same adafruit_httpserver Server.
         register_ops()
-        server = rpc.start_http(pool, port=80, logfn=log).server
-        register_routes(server)
-        log(f"[ap] HTTP server listening — open http://{ap_ip}  (/rpc + legacy routes)")
+        # DEV-324: NOKNOK_HOTSPOT = 0 (test switch) -> BLE only, but only when BLE is up.
+        if not _hotspot_wanted():
+            _start_ble_setup()
+            if _ble is None:
+                log("[ap] NOKNOK_HOTSPOT = 0 ignored: Bluetooth LE setup is not running")
+        _hotspot_up = _hotspot_wanted() or _ble is None
+        if _hotspot_up:
+            wifi.radio.start_ap(ssid=AP_SSID, password=AP_PASSWORD)
+            ap_ip = str(wifi.radio.ipv4_address_ap)
+            log(f"[ap] Hotspot started: '{AP_SSID}' — http://{ap_ip}")
+
+            pool   = socketpool.SocketPool(wifi.radio)
+            # One listener on port 80 (plain http://192.168.4.1 must work): the
+            # /rpc carrier plus the legacy routes and captive-portal pages on the
+            # same adafruit_httpserver Server.
+            server = rpc.start_http(pool, port=80, logfn=log).server
+            register_routes(server)
+            log(f"[ap] HTTP server listening — open http://{ap_ip}  (/rpc + legacy routes)")
+        else:
+            log("[ap] No hotspot (NOKNOK_HOTSPOT = 0) — setup over Bluetooth LE only")
         _start_ble_setup()                   # DEV-274: ESP32-S3 only; once, stays up across AP rebuilds
+        log("[ap] setup routes: %s" % "+".join(_setup_routes()))
 
         # Reset state and serve requests until credentials arrive
         pending["ready"] = False
@@ -2334,8 +2382,11 @@ def run_ap_provisioning():
         pid  = pending["product_id"]
 
         rpc.stop_http()                          # listener dies with the AP
-        _stop_ap()
-        log("[ap] Hotspot stopped — attempting WiFi join")
+        if _hotspot_up:
+            _stop_ap()
+            log("[ap] Hotspot stopped — attempting WiFi join")
+        else:
+            log("[ap] attempting WiFi join")
         _ble_event("joining", ssid=ssid)     # DEV-274: BLE is not served during the join
 
         # The Pico W radio often fails the FIRST join right after AP mode with

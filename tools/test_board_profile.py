@@ -307,5 +307,106 @@ check("hello.board on the S3: native host, setup hotspot+ble, console uart",
       and h["board"]["console"] == "uart", h["board"])
 check("boot log line names the board", ns["_board_line"]().startswith("espressif_esp32s3_devkitc_1_n8r8 (esp32s3)"))
 
+print("\nDEV-324: setup routes (hello.setup.routes, NOKNOK_HOTSPOT test switch)")
+SET = {}
+ns["nk"].env = lambda k, d=None: SET.get(k, d)
+
+
+def routes():
+    return ns["_h_hello"]({}, {})["setup"]["routes"]
+
+
+ns["_hotspot_up"] = None
+ns["_ble"] = None
+check("S3, not in setup mode: routes hotspot+ble", routes() == ["hotspot", "ble"], routes())
+SET["NOKNOK_BLE"] = "0"
+check("S3, NOKNOK_BLE=0: routes hotspot", routes() == ["hotspot"], routes())
+SET.clear(); SET["NOKNOK_HOTSPOT"] = "0"
+check("S3, NOKNOK_HOTSPOT=0: routes ble", routes() == ["ble"], routes())
+SET["NOKNOK_BLE"] = "0"
+check("S3, both switches 0: never empty, hotspot", routes() == ["hotspot"], routes())
+SET.clear()
+on(PICO2W, GP)
+check("Pico 2 W: routes hotspot", routes() == ["hotspot"], routes())
+SET["NOKNOK_HOTSPOT"] = "0"
+check("Pico 2 W, NOKNOK_HOTSPOT=0: still hotspot (no BLE there)", routes() == ["hotspot"], routes())
+SET.clear()
+on(DEVKITC, IO)
+ns["_hotspot_up"], ns["_ble"] = True, object()
+check("S3 setup mode, both running: hotspot+ble", routes() == ["hotspot", "ble"], routes())
+ns["_hotspot_up"] = False
+check("S3 setup mode, BLE only: ble", routes() == ["ble"], routes())
+ns["_hotspot_up"], ns["_ble"] = True, None
+check("S3 setup mode, BLE failed: hotspot", routes() == ["hotspot"], routes())
+
+# provision in BLE-only setup mode must take the SETUP path (hotspot down, not a product switch)
+ns["_hotspot_up"], ns["_ble"] = False, object()
+ns["wifi"].radio.ap_active = False
+ns["_scan_cache"] = None
+ns["pending"]["ready"] = False
+r = ns["_do_provision"]("HomeNet", "pw", None, None, None)
+check("BLE-only setup mode: provision accepted as setup (mode setup)",
+      r.get("accepted") is True and r.get("mode") == "setup" and ns["pending"]["ready"], r)
+ns["pending"]["ready"] = False
+
+
+# run_ap_provisioning: which carriers start (one loop pass, stopped at the first service call)
+class _Stop(Exception):
+    pass
+
+
+calls = []
+ns["wifi"].radio.start_ap = lambda **k: calls.append("start_ap")
+ns["wifi"].radio.ipv4_address_ap = "192.168.4.1"
+ns["socketpool"].SocketPool = lambda r: None
+ns["rpc"].start_http = lambda pool, port, logfn: types.SimpleNamespace(server=None)
+ns["register_routes"] = lambda s: calls.append("http")
+ns["register_ops"] = lambda: None
+ns["_scan_before_ap"] = lambda: None
+ns["_free_tls_room"] = lambda: None
+ble_ok = [True]
+
+
+def _fake_ble():
+    if ns["_ble"] is None and ns["_ble_wanted"]() and ble_ok[0]:
+        ns["_ble"] = object()
+        calls.append("ble")
+
+
+def _stop_serve():
+    raise _Stop()
+
+
+ns["_start_ble_setup"] = _fake_ble
+ns["_serve_setup"] = _stop_serve
+
+
+def run_setup():
+    del calls[:]
+    ns["_ble"] = None
+    ns["_hotspot_up"] = None
+    try:
+        ns["run_ap_provisioning"]()
+    except _Stop:
+        pass
+    return list(calls), ns["_setup_routes"]()
+
+
+c, rt = run_setup()
+check("setup mode default on S3: hotspot AND ble start together", "start_ap" in c and "ble" in c
+      and rt == ["hotspot", "ble"], (c, rt))
+SET["NOKNOK_HOTSPOT"] = "0"
+c, rt = run_setup()
+check("NOKNOK_HOTSPOT=0: no hotspot, no HTTP, BLE only", "start_ap" not in c and "http" not in c
+      and rt == ["ble"], (c, rt))
+ble_ok[0] = False
+c, rt = run_setup()
+check("NOKNOK_HOTSPOT=0 but BLE fails: hotspot starts anyway", "start_ap" in c and rt == ["hotspot"], (c, rt))
+ble_ok[0] = True
+SET.clear()
+on(PICO2W, GP)
+c, rt = run_setup()
+check("Pico setup mode: hotspot only, no BLE", "start_ap" in c and "ble" not in c and rt == ["hotspot"], (c, rt))
+
 print("\n%s: %d failure(s)" % ("PASS" if not fails else "FAIL", fails))
 sys.exit(1 if fails else 0)
