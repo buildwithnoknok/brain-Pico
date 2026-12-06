@@ -11,7 +11,7 @@
 #    PASS = the ESP32-S3 ROM printed "rst:0x1 (POWERON" (a real power-on, not a soft reset: the ROM line is
 #           the hardware's own reset cause) AND, if --expect is given, that regex appeared afterwards
 #           (default: CircuitPython's code.py banner).
-# Exit 0 PASS, 1 FAIL, 2 setup problem. Plug name from s3rig.json "plug" (Test1/Test2; shelly.py guards
+# Exit 0 PASS, 1 FAIL, 2 setup problem. Plug name from s3rig.json "plug" (S3Power on agent-hq; shelly.py guards
 # the others). Reserve the rig first: ~/bench/rig reserve s3 ...
 import argparse, json, os, sys, time
 

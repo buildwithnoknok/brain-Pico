@@ -11,7 +11,7 @@ bench notes (`tools.md`), not here. No credentials go in any file here.
 |---|---|---|
 | `run_night.py CONFIG.toml [--dry-run]` | bench host (Pi) | The harness: reserve, supply check, WiFi profile, loop or once, stop, restore, ONE report |
 | `run_night.py --recover [RUN_DIR]` | bench host | After a crash / kill -9 of the harness: plug ON, WiFi restored, lock removed |
-| `shelly.py status\|on\|off\|cycle PLUG` | any host on the LAN | Shelly Plug M Gen3: Test1/Test2 only, self-restoring cuts |
+| `shelly.py status\|on\|off\|cycle PLUG` | any host on the LAN | Shelly Plug M Gen3: Test1/Test2/S3Power only, self-restoring cuts |
 | `mango.py check\|show\|reserve\|release\|set PROFILE [--for S]\|restore` | a host with the Mango's ssh key | WiFi-degradation profiles on the GL.iNet Mango 2, with a router-side lock |
 | `check_after_cut.py IP --device ID --max-uptime S --modules a,b` | bench host | Per-cycle check for power-cut runs: right brain back, uptime below S (the cut REALLY reset the Pico), all modules, no strikes or faults. One line, exit 0/1 |
 | `examples/*.toml` | - | Self-test, power-cut soak (plug + USB cut), weak-WiFi run |
@@ -67,7 +67,7 @@ QA-Testing `runs/` (it already has `results.csv` + `environment.txt` in the cata
 | `max_hours` | 8 | hard limit, capped at 12 |
 | `command`, `command_timeout_s` | -, 600 | the check; exit 0 = PASS. `$BRAIN_IP` and `$RUN_DIR` are set. `regress_all` is refused |
 | `fail_marker` | - | regex: a PASS whose log matches it counts as FAIL |
-| `plug`, `cut_seconds` | -, 5 | Shelly Test1/Test2 cut before each cycle (plug restores itself) |
+| `plug`, `cut_seconds` | -, 5 | Shelly Test1/Test2/S3Power cut before each cycle (plug restores itself) |
 | `max_cuts_per_hour` | 20 | cuts above it are skipped (capped at 60) |
 | `cycle_every_s`, `settle_s` | 300, 60 | cycle period; wait after a cut before the check |
 | `stop_after_fails` | 3 | consecutive FAILs that end the run |

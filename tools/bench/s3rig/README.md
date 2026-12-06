@@ -15,7 +15,7 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
 |---|---|
 | Console | 3.3 V USB-UART adapter on the host: adapter RX to S3 **GPIO43** (TX), adapter TX to **GPIO44** (RX), GND to GND. **Do NOT connect the adapter's VCC**: the adapter stays powered by the host, so it keeps logging through a power cut, and the cut is real. 115200 baud. The DevKitC has one on board (its "UART" USB port): use a DATA-ONLY cable there (5 V contact taped), or the host powers the board and a cut is not a cut. |
 | USB host | S3 USB (the Zero's USB-C, the DevKitC's "USB/OTG" port) to the upstream port of a **self-powered** hub; LEDs 16x on the hub. The CircuitPython build must be a host build with the REPL on UART0. |
-| Power | The S3 (5 V pin) and the hub's power supply hang on ONE switchable Shelly plug, so one cut powers down the whole rig at once. |
+| Power | The S3 (5 V pin) and the hub's power supply hang on ONE switchable Shelly plug, so one cut powers down the whole rig at once. On agent-hq that plug is `S3Power` (DEV-326, 6 Dec 2026). |
 | BLE | The host's Bluetooth adapter (bluez), within a few metres of the S3. |
 | Wi-Fi | Open test network (no password), with the S3's Wi-Fi MAC on its allow-list. |
 

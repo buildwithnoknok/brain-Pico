@@ -7,7 +7,7 @@
 # D-017 (Christopher, 3 Dec 2026): ONE standard bench BLE setup code for all rigs, in ~/.bench-ble-code on the
 # bench host (like ~/.bench-wifi): never in a repo, chat, log or ticket, never on a product or customer unit.
 # Example (README.md):
-#   {"port": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "plug": "Test1",
+#   {"port": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "plug": "S3Power",
 #    "ble_prefix": "noknok-setup", "ssid": "agent24-open", "pop_file": "~/.bench-ble-code",
 #    "board": "s3-devkitc", "mac": "aa:bb:cc:dd:ee:ff"}
 import json, os

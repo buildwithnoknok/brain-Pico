@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Bench tools: S3 rig power plug S3Power - 2026-12-06
+
+- DEV-326 - `tools/bench/rig/shelly.py` may now switch a third plug, `S3Power`: the Shelly formerly called "Main Testing Power Supply" (MainSupply), freed by Christopher for the ESP32-S3 rig on agent-hq (nothing else on it). The Overall Main Plug stays refused; a host file that still names the plug MainSupply stays refused under that name. s3rig docs (`README.md`, `s3_cut.py`, `s3rig_conf.py`) name `S3Power`; RUNBOOK and run_night comments list it. Checked on agent-hq: status, on, a 3 s self-restoring cut and read-back worked; Overall was refused (exit 3). Breaking: no.
+
 ## code.py 0.69, noknok_install 1.0.1 - 2026-12-05
 
 - DEV-336 - every multi-file product switch (`provision` / `/connect` with `manifest_url`, DEV-120) crashed a real Pico brain: `noknok_install` called `hashlib.sha256()`, but CircuitPython's `hashlib` has only `new()` (10.3.1 on the Pico 2 W), and the exception ended code.py (brain at the REPL, no `/rpc`, until a hard reset). The host tests passed because CPython has `hashlib.sha256`. `noknok_install` 1.0.1 uses `hashlib.new("sha256")` for the per-file check and the fingerprint (same digest, checked on the Pico). code.py 0.69: `install_product()` catches any installer exception, logs it and keeps the old product. New host test `tools/test_dev336_cp_hashlib.py` runs the whole DEV-120 install test with a CircuitPython-shaped `hashlib` (fails on 1.0.0). Copy `noknok_install.mpy` and `noknok_main.mpy` together. Breaking: no.

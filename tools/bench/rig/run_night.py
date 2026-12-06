@@ -14,7 +14,7 @@
 #         with `max_hours` as its time limit; exit 0 = PASS. The harness only watches and reports.
 # Safety, always on:
 #   * hard time limit `max_hours` (<= 12); cuts limited to `max_cuts_per_hour` (<= 60, default 20)
-#   * only Shelly Test1/Test2 can be switched (shelly.py refuses the others); every cut uses the plug's own
+#   * only Shelly Test1/Test2/S3Power can be switched (shelly.py refuses the others); every cut uses the plug's own
 #     timer, so the plug comes back ON even if this process is killed; the finally-block and --recover
 #     force it ON again and record its state
 #   * the Mango profile is restored at the end, on a crash (finally) and by --recover; with

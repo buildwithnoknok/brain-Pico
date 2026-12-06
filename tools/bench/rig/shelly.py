@@ -5,13 +5,16 @@
 # shelly.py - Shelly Plug M Gen3 control for bench scripts (DEV-242). Python 3 stdlib only, runs on the
 # Pi rigs and agent-hq (port of the Windows helper ~/.claude/scripts/shelly.ps1).
 #
-#   python3 shelly.py status [Test1|Test2|Overall|MainSupply|all]      read-only, always allowed
-#   python3 shelly.py cycle  Test1|Test2 [--seconds 3]                  power-pull, plug restores ITSELF
-#   python3 shelly.py on|off Test1|Test2
+#   python3 shelly.py status [Test1|Test2|S3Power|Overall|all]         read-only, always allowed
+#   python3 shelly.py cycle  Test1|Test2|S3Power [--seconds 3]          power-pull, plug restores ITSELF
+#   python3 shelly.py on|off Test1|Test2|S3Power
 #
 # Safety, baked in:
-#   * Only Testing Plug 1 / 2 can be switched. Overall Main Plug and Main Testing Power Supply feed the
-#     agent box, the Pis, the scope: this script refuses to switch them (exit 3). Status is fine.
+#   * Only Testing Plug 1 / 2 and S3Power can be switched. The Overall Main Plug feeds the whole bench
+#     (agent box, Pis, scope): this script refuses to switch it (exit 3). Status is fine.
+#     S3Power (DEV-326, 6 Dec 2026) = the plug formerly called "Main Testing Power Supply" (MainSupply),
+#     freed by Christopher for the ESP32-S3 rig on agent-hq. A host file that still names it MainSupply
+#     stays refused under that name.
 #   * `cycle` uses the plug's own timer (Switch.Set on=false toggle_after=N): the plug turns itself back
 #     ON after N s even if this script, the harness or the host dies mid-cut.
 #   * `off` also arms a toggle_after (default 600 s) so a forgotten OFF never lasts; --hold-forever
@@ -26,7 +29,7 @@ import concurrent.futures, json, os, sys, time, urllib.request
 # Plug names -> device ids are SITE data, kept on each host, not in this public repo:
 #   ~/.config/noknok/shelly.json  {"plugs": {"Test1": "shellyplugmg3-<mac>", ...}}  (ids: private bench notes)
 # Only the names in SWITCHABLE can ever be switched, whatever the file says.
-SWITCHABLE = {"Test1", "Test2"}
+SWITCHABLE = {"Test1", "Test2", "S3Power"}
 CONF = os.environ.get("SHELLY_CONF", os.path.expanduser("~/.config/noknok/shelly.json"))
 try:
     PLUGS = json.load(open(CONF))["plugs"]
@@ -93,7 +96,7 @@ def status(name):
 
 def _guard(name):
     if name not in SWITCHABLE:
-        raise PermissionError("refused: %s may only be switched by Christopher (agents: Test1/Test2 only)" % name)
+        raise PermissionError("refused: %s may only be switched by Christopher (agents: Test1/Test2/S3Power only)" % name)
 
 
 def _set(name, on, toggle_after=None):
