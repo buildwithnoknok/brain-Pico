@@ -1,13 +1,12 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.69 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.70 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.70 (Sue): DEV-337 - reverted DEV-296 (0.68: c.clock + periodic NTP re-sync): with it the brain went deaf on the
+#   network after every power-up (Pi4RFID, 5 of 5). Back to the 0.67 clock handling; DEV-296 is reopened.
 # v0.69 (Sue): DEV-336 - a multi-file product switch crashed every real Pico: noknok_install called
 #   hashlib.sha256(), which CircuitPython's hashlib lacks (only new()), and the exception ended code.py
 #   (REPL, no /rpc). noknok_install 1.0.1 uses hashlib.new("sha256"); install_product() now catches any
 #   installer exception, logs it and keeps the old product.
-# v0.68 (Sue, Explorer): DEV-296 - periodic NTP re-sync: c.clock (noknok 1.40) asks for one every 6 h (retry 15 min,
-#   never within 30 s of a feeds fetch); _service() queues it with rpc.defer, so it runs alone and outside any
-#   module transaction, bounded to 2 s. sync_time_ntp() gains force= and returns True/False.
 # v0.67 (Sue): DEV-335 / DEV-334 - the DEV-331 64 KB TLS block is held only in a "TLS run" (nvm[25]):
 #   a boot that finds TLS work (module update check due, product switch, product missing) reloads into
 #   one, does the work there and reloads before the product. Holding the block in the product's VM
@@ -625,7 +624,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.69"
+CODE_VERSION = "0.70"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -720,17 +719,15 @@ def events():
     """The audit history, oldest first (what DEV-36 shows the customer)."""
     return list(nk.store().get(EVENTS_KEY) or [])
 
-def sync_time_ntp(pool, timeout=None, force=False):
+def sync_time_ntp(pool, timeout=None):
     """One-time NTP sync to set the RTC so logs get wall-clock timestamps.
     Best-effort: any failure (no adafruit_ntp.mpy, no internet, DNS) is swallowed
     and we simply keep uptime-only logging. Call this AFTER a WiFi connect.
     `pool` is a socketpool from the radio (reuse the existing one). `timeout`
-    (s) bounds the wait for the reply when a product is already running.
-    `force` re-syncs a clock that is already set (DEV-296 periodic re-sync,
-    see _clock_resync). Returns True when the RTC was set."""
+    (s) bounds the wait for the reply when a product is already running."""
     global _rtc_synced
-    if _rtc_synced and not force:
-        return True
+    if _rtc_synced:
+        return
     try:
         import rtc
         import adafruit_ntp
@@ -738,29 +735,10 @@ def sync_time_ntp(pool, timeout=None, force=False):
         kw = {"socket_timeout": timeout} if timeout else {}
         ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
         rtc.RTC().datetime = ntp.datetime
-        nk.clock().synced_at = time.monotonic()   # c.clock: next re-sync in RESYNC_S
-        if not _rtc_synced:
-            log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
         _rtc_synced = True
-        return True
+        log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
     except Exception as e:
-        log(f"[ntp] sync skipped ({e}) — keeping the clock as it is")
-        return False
-
-def _ntp_now(timeout):
-    """c.clock's syncer (DEV-296): one bounded NTP call, only when online."""
-    if not wifi.radio.connected:
-        return False
-    return sync_time_ntp(socketpool.SocketPool(wifi.radio), timeout=timeout, force=True)
-
-def _clock_resync():
-    """Deferred job queued by _service(): runs from rpc.service()'s deferred slot,
-    outside any module transaction and alone (one blocking network call)."""
-    ck = nk.clock()
-    t0 = time.monotonic()
-    good = ck.resync(timeout=2)
-    log("[ntp] re-sync %s in %.1f s (ok %d, failed %d)"
-        % ("done" if good else "failed", time.monotonic() - t0, ck.syncs, ck.fails))
+        log(f"[ntp] sync skipped ({e}) — keeping uptime-only timestamps")
 
 LOG_MAX_BYTES = 32000  # cap so the log can't fill the Pico flash (~32 KB)
 
@@ -3252,8 +3230,6 @@ def _service():
     once SM_STABLE_S after the product started, the safe-mode count back to 0."""
     global _sm_clear_at
     rpc.service()
-    if nk.clock().due():                 # DEV-296: periodic NTP re-sync, run deferred
-        rpc.defer(_clock_resync)
     if _sm_clear_at is not None and time.monotonic() >= _sm_clear_at:
         _sm_clear_at = None
         _sm_clear()
@@ -3712,7 +3688,6 @@ def start_app_channel():
             rpc.arm_watchdog(8, log)
             rpc.dispatcher().register("bench.wifi_drop", _h_bench_wifi_drop)
         nk.set_service_hook(_service)    # rpc.service + the DEV-154 stable-run check
-        nk.clock().set_syncer(_ntp_now)  # DEV-296: c.clock re-syncs NTP while the product runs
         if not wifi.radio.connected:
             log("[rpc] offline — app channel will come up if the network appears")
             return

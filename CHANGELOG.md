@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.70, noknok 1.41, noknok_feeds 0.2.1 - 2026-12-06
+
+- DEV-337 - Reverted DEV-296 (`c.clock`, periodic NTP re-sync; noknok 1.40, code.py 0.68, noknok_feeds 0.2.0). With it in, the brain went deaf on the network after every power-up (no ping, no /rpc). Leaving only the re-sync unarmed did not help (3 of 3 deaf, with a product that never uses `c.clock`); the full revert passed 3 of 3. The time zone handling stays in the products as before; the boot-time NTP sync is unchanged. DEV-296 is reopened to redo the clock without growing the product's memory. Breaking: no (no product uses `c.clock` yet).
+
 ## Bench tools: S3 rig power plug S3Power - 2026-12-06
 
 - DEV-326 - `tools/bench/rig/shelly.py` may now switch a third plug, `S3Power`: the Shelly formerly called "Main Testing Power Supply" (MainSupply), freed by Christopher for the ESP32-S3 rig on agent-hq (nothing else on it). The Overall Main Plug stays refused; a host file that still names the plug MainSupply stays refused under that name. s3rig docs (`README.md`, `s3_cut.py`, `s3rig_conf.py`) name `S3Power`; RUNBOOK and run_night comments list it. Checked on agent-hq: status, on, a 3 s self-restoring cut and read-back worked; Overall was refused (exit 3). Breaking: no.
