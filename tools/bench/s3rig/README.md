@@ -49,3 +49,4 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
 Every script prints one `RESULT` line and exits 0 PASS / 1 FAIL / 2 rig problem (missing adapter, file, plug).
 The app's hotspot path on the S3 runs through the app-flow runner with a rig profile whose `serial` is the
 console port path (`pico.py` accepts a `/dev/...` path as `PICO_SERIAL`).
+| USB hot-plug, no hands (DEV-319) | `PICO_PORT=<console> python3 pico.py run s3_usb_hotplug_sim.py 300` (runs on the brain) | N cycles: gone <1 s, back <= 1 s after CMD_BOOT, stats; device-side detach, VBUS stays on |

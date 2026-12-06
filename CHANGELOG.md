@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools only (no version bump) - 2026-12-07
+
+- DEV-319 - `tools/bench/s3rig/s3_usb_hotplug_sim.py`: hands-free USB hot-plug bench for the S3 brain. Bench (DevKitC, self-powered hub, LEDs 16x fw 2.2.2, noknok_usb 1.7, upstream CP 22f8155): 10 of 10 simulated detach/re-attach cycles (0xB0 -> bootloader PID, then CMD_BOOT), module marked gone after 3 failed transfers in 0.32-0.57 s, back 0.51-1.02 s after the app re-enumerated, last colours replayed, no restart. Device-side detach only (VBUS stays on). Breaking: no.
+
 ## code.py 0.73 - 2026-12-06
 
 - DEV-338 - A product switch could strand the ESP32-S3 brain off the network until a power cut. Cause, bench-proven on the S3 DevKitC: the switch ran on code.py 0.68, whose installer called `hashlib.sha256()` (DEV-336); the exception ended code.py, so the brain sat at "Code done running" with no WiFi and no `/rpc`, and the switch request was already used up, so after the cut the old product came back. 0.69 (DEV-336) removed that cause. 0.73 closes the class: `main()` now guards the whole boot path (`_main()`, everything outside the product, which keeps its own three strikes). An exception that escapes it is logged, recorded as a `[CRASH] boot path` event (in `hello.events`), counted as a strike and followed by a hard reset; past three strikes the brain parks in safe idle as before, and a fault that persists even there retries with a soft reload every 60 s without writing nvm. Ctrl-C, `SystemExit` and `supervisor.reload()` pass through. Bench (S3 DevKitC, agent24-open): 3 switches in a row to Multicolor Lamp 16x on 0.71 and again with this change, back on `/rpc` with the new product after 44-46 s each, no power cut; a forced boot-path exception hard-reset and came back by itself (strike 1/3). Host test `tools/test_dev338_boot_guard.py`. Breaking: no (code.py still calls `noknok_main.main()`).
