@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Bench tools: S3 console no longer resets a DevKitC - 2026-12-06
+
+- DEV-326 - `tools/bench/s3rig/s3_console.py` opened the console with pyserial's default DTR/RTS asserted. On the DevKitC's on-board CH340 these drive EN/IO0, so `capture` / `wait` held the S3 in reset for the whole capture (0 lines, `/rpc` down) and restarted it on close. New `open_port()` opens with both released (the rule `tools/pico.py` already had); `s3_cut.py` uses it. Also measured: the on-board CH340 is powered by the board, so its port drops with every power cut, and the first open after it re-enumerates resets the S3 once. `s3_cut.py` therefore no longer opens a dropped port (that restarted the boot under test, and the REPL reset-reason step failed); it stops with `RESULT SETUP` and says why. For cut logs on the DevKitC: a host-powered adapter listening on GPIO43 (RX + GND only), `tools/bench/s3rig/README.md`. Checked on agent-hq: capture no longer resets (uptime kept counting); a 5 s S3Power cut drops ttyUSB0 for ~5 s; first re-open reset, second did not. Breaking: no.
+
 ## code.py 0.70, noknok 1.41, noknok_feeds 0.2.1 - 2026-12-06
 
 - DEV-337 - Reverted DEV-296 (`c.clock`, periodic NTP re-sync; noknok 1.40, code.py 0.68, noknok_feeds 0.2.0). With it in, the brain went deaf on the network after every power-up (no ping, no /rpc). Leaving only the re-sync unarmed did not help (3 of 3 deaf, with a product that never uses `c.clock`); the full revert passed 3 of 3. The time zone handling stays in the products as before; the boot-time NTP sync is unchanged. DEV-296 is reopened to redo the clock without growing the product's memory. Breaking: no (no product uses `c.clock` yet).

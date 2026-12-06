@@ -34,10 +34,9 @@ def main():
     if not a.plug:
         print("RESULT SETUP no plug: set \"plug\" in ~/.config/noknok/s3rig.json")
         return 2
-    import serial
     import shelly
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    ser = serial.Serial(s3_console.port(), s3_console.BAUD, timeout=0.5)
+    ser = s3_console.open_port()          # DTR/RTS released: opening must not reset the S3
     ser.reset_input_buffer()
     before = shelly.status(a.plug)
     if not before.get("output"):
@@ -59,15 +58,17 @@ def main():
         pass
     reason = None
     if port_dropped:
-        # The ROM line is lost while the port re-enumerates. Wait for the port, log the rest of the boot,
-        # then ask CircuitPython for the reset cause (stops code.py briefly, restarted by reset()).
-        t_end = time.time() + a.off + 30
-        while time.time() < t_end and not os.path.exists(s3_console.port_path()):
-            time.sleep(0.5)
-        time.sleep(1.0)
-        hit_exp = s3_console.stream(a.capture, a.out, a.expect) if a.expect else None
-        reason = s3_console.reset_reason()
-        hit_rom = reason if reason and "POWER_ON" in reason else None
+        # Board-powered UART chip (DevKitC on-board CH340): the port vanishes with the cut and comes back at
+        # power-on, and the FIRST open after that re-enumeration resets the S3 once (EN pulse; measured
+        # 6 Dec 2026: /rpc uptime back to 0 after the first open, not after the second). Opening it here
+        # would restart the very boot under test, and the new ROM line would also read rst:0x1 (an EN reset
+        # is reported as POWERON), so this console cannot prove anything about a cut. Do not touch the port.
+        print("RESULT SETUP " + json.dumps({
+            "verdict": "SETUP", "cut_at": t_cut, "plug": a.plug,
+            "why": "console port dropped with the cut (board-powered USB-UART); its first re-open resets the S3. "
+                   "Use a host-powered adapter listening on GPIO43 (RX + GND only), or check the brain over WiFi.",
+            "plug_on_after": bool(shelly.status(a.plug).get("output")), "log": a.out}))
+        return 2
     after = shelly.status(a.plug)
     ok = bool(hit_rom) and (bool(hit_exp) or not a.expect) and bool(after.get("output"))
     res = {"verdict": "PASS" if ok else "FAIL", "cut_at": t_cut, "off_s": a.off, "plug": a.plug,

@@ -49,10 +49,23 @@ def port():
     return p
 
 
+def open_port(timeout=0.5):
+    """Open the console with DTR and RTS RELEASED. On a DevKit, DTR/RTS of the on-board USB-UART drive EN and
+    IO0 (auto-reset circuit); pyserial asserts both on open, which held the S3 in reset for the whole capture
+    and restarted it on close (seen 6 Dec 2026 on the DevKitC: capture read 0 lines, /rpc went down).
+    Same rule as tools/pico.py. A plain adapter on GPIO43/44 (no DTR/RTS wired) is not affected."""
+    import serial
+    s = serial.Serial(None, BAUD, timeout=timeout)
+    s.port = port()
+    s.dtr = False
+    s.rts = False
+    s.open()
+    return s
+
+
 def stream(seconds, out=None, pattern=None, ser=None):
     """Read lines for up to `seconds`; write them time-stamped to stdout (+ out). Returns the matching line."""
-    import serial
-    s = ser or serial.Serial(port(), BAUD, timeout=0.5)
+    s = ser or open_port()
     rx = re.compile(pattern) if pattern else None
     f = open(out, "a") if out else None
     buf, t_end = b"", time.monotonic() + seconds
