@@ -40,7 +40,9 @@ def read_pop(path):
     path = os.path.expanduser(path)
     if not os.path.exists(path):
         raise SystemExit2("no PoP file %s - create it with s3_pop.py init (README)" % path)
-    if os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+    # POSIX mode bits mean nothing on Windows (st_mode is always 0o666/0o444 there): the file ACL is the
+    # protection there, set once with icacls (README "Windows BLE host"). The mode check runs on POSIX only.
+    if os.name != "nt" and os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise SystemExit2("PoP file %s is readable by others - chmod 600 it" % path)
     pop = open(path, "rb").read().strip()
     if not pop:
@@ -233,27 +235,62 @@ async def run_plain(mode, prefix, scan_s, pop, res):
                 r = await link.raw({"id": i, "op": op, "args": args})
                 res["refused"][op] = r.get("error") == "encryption required"
             return 0 if res["hello"] and all(res["refused"].values()) else 1
-    # lockout
-    async with BleakClient(dev, timeout=20) as c:
-        link = Link(c)
-        await link.start()
-        s = AppSession(pop + b"-wrong")
-        r = await link.raw({"id": 1, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
-        s.finish(r["pub"], r["nonce"])
-        bad = await link.raw(s.seal({"id": 2, "op": "hello", "args": {}}))
+    # lockout. The brain locks session.start for 2^n s after the n-th wrong frame in a row (noknok_ble.py,
+    # LOCK_MAX_S 60). A reconnect takes a few seconds (scan + connect; ~3-13 s on Windows/WinRT), so a 2 s lock is
+    # usually over before the second session.start arrives. So: send wrong frames until the brain's lock is
+    # longer than the last measured reconnect time, then the next session.start must be refused with "locked".
+    # (Fixed 7 Dec 2026, DEV-274: the old version slept 2 s + a full 10 s scan and could never see "locked".)
+    res["rounds"] = []
+    reconnect_s = 0.0
+    from bleak import BleakClient
+    for _ in range(6):                                  # 2,4,8,16,32,60 s: enough for any reconnect time
+        dev = await find_fast(prefix, scan_s)
+        if dev is None:
+            res["error"] = "brain did not advertise again after the dropped link"
+            return 1
+        async with BleakClient(dev, timeout=20) as c:
+            link = Link(c)
+            await link.start()
+            s = AppSession(pop + b"-wrong")
+            r = await link.raw({"id": 1, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+            if r.get("error") == "locked":              # still locked from an earlier wrong frame: wait it out
+                await asyncio.sleep(int(r.get("retry_s", 2)))
+                continue
+            s.finish(r["pub"], r["nonce"])
+            bad = await link.raw(s.seal({"id": 2, "op": "hello", "args": {}}))
+        t_drop = time.monotonic()
         res["first"] = {k: bad.get(k) for k in ("error", "retry_s") if k in bad}
-    await asyncio.sleep(2)
-    dev, _ = await find(prefix, scan_s)
-    if dev is None:
-        res["error"] = "brain did not advertise again after the dropped link"
-        return 1
-    async with BleakClient(dev, timeout=20) as c:
-        link = Link(c)
-        await link.start()
-        s = AppSession(pop)
-        r = await link.raw({"id": 3, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+        lock = int(bad.get("retry_s") or 0)
+        res["rounds"].append(lock)
+        if bad.get("error") != "bad frame":
+            return 1
+        dev = await find_fast(prefix, scan_s)
+        if dev is None:
+            res["error"] = "brain did not advertise again after the dropped link"
+            return 1
+        async with BleakClient(dev, timeout=20) as c:
+            link = Link(c)
+            await link.start()
+            s = AppSession(pop)
+            r = await link.raw({"id": 3, "op": "session.start", "args": {"pub": s.pub.hex(), "nonce": s.nonce.hex()}})
+            took = round(time.monotonic() - t_drop, 1)
         res["second"] = {k: r.get(k) for k in ("ok", "error", "retry_s") if k in r}
-    return 0 if res["first"].get("error") == "bad frame" and res["second"].get("error") == "locked" else 1
+        res["second"]["after_s"] = took
+        if r.get("error") == "locked":
+            return 0
+        if took < lock:                                 # inside the lock window and NOT refused: a real FAIL
+            return 1
+        reconnect_s = took      # too slow to see it. The brain's counter resets only on a GOOD encrypted frame,
+                                # not on session.start, so the next wrong frame doubles the lock.
+    res["error"] = "lock never outlasted the reconnect time (%.1f s)" % reconnect_s
+    return 1
+
+
+async def find_fast(prefix, scan_s):
+    """Return the strongest-first device whose name starts with prefix, as soon as ONE advertisement is seen."""
+    from bleak import BleakScanner
+    return await BleakScanner.find_device_by_filter(
+        lambda d, a: (a.local_name or d.name or "").startswith(prefix), timeout=scan_s)
 
 
 def main():
@@ -263,7 +300,8 @@ def main():
     ap.add_argument("--prefix", default=c.get("ble_prefix", "noknok-setup"))
     ap.add_argument("--scan", type=float, default=10)
     ap.add_argument("--ssid", default=c.get("ssid", "agent24-open"))
-    ap.add_argument("--pop-file", default=c.get("pop_file", DEFAULT_POP_FILE))
+    # S3RIG_POP_FILE (env) wins over s3rig.json: lets a second host (e.g. a Windows PC with BLE) keep its own path.
+    ap.add_argument("--pop-file", default=os.environ.get("S3RIG_POP_FILE") or c.get("pop_file", DEFAULT_POP_FILE))
     ap.add_argument("--json", help="write the result as JSON to this file")
     ap.add_argument("--no-install", action="store_true", help="do not write the bench code into the brain first")
     a = ap.parse_args()

@@ -32,6 +32,19 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
    `s3_ble_setup.py` writes it into the brain (`NOKNOK_BLE_POP`, the setting a label code uses, brain-Pico PR #4)
    before EVERY run and restarts code.py (`--no-install` skips it); `s3_pop.py install` does the same by hand.
 
+### Windows BLE host (the bench host has no BLE yet)
+
+`s3_ble_setup.py` also runs on a Windows PC with a Bluetooth LE adapter (bleak uses WinRT; proven 7 Dec 2026,
+DEV-274, Intel adapter, brain on the agent-hq rig, RSSI about -67 dBm). The console stays on the bench host.
+
+1. `python -m venv %USERPROFILE%\s3rig\venv`, then `...\venv\Scripts\python -m pip install bleak cryptography`.
+2. Copy the bench code file from the bench host with `scp` (never print it) to `%USERPROFILE%\.bench-ble-code` and
+   lock it to your user (Windows has no mode 600; the script skips the mode check on Windows):
+   `icacls "$env:USERPROFILE\.bench-ble-code" /inheritance:r /grant:r "${env:USERNAME}:(R,W)"`.
+3. `$env:S3RIG_POP_FILE = "$env:USERPROFILE\.bench-ble-code"` (wins over `pop_file` in `s3rig.json`).
+4. Write the code into the brain on the bench host (`s3_pop.py install`, `PICO_PORT=<brain console>`), then on
+   Windows always run with `--no-install`, e.g. `python s3_ble_setup.py check --no-install --prefix noknok-setup-bf0c`.
+
 ## Use (reserve the rig first)
 
 | Task | Command (`V=~/s3rig/venv/bin/python`) | Verdict |

@@ -6,6 +6,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
 ## tools only (no version bump) - 2026-12-07
 
+- DEV-274 / DEV-326 - `tools/bench/s3rig/s3_ble_setup.py` runs on a Windows PC with a Bluetooth LE adapter (bleak/WinRT), until the bench host gets its BT 5 stick: `S3RIG_POP_FILE` (env) sets the bench code file and wins over `s3rig.json`; the POSIX mode-600 check is skipped on Windows (the file is locked with icacls, README "Windows BLE host"). `lockout` fixed: it slept 2 s plus a full 10 s scan before the second `session.start`, so the brain's 2-8 s lock was always over and the mode could never pass. It now reconnects at the first advertisement and sends wrong frames until the lock (2^n s) outlasts the measured reconnect time. Bench 7 Dec 2026 (S3-Zero on agent-hq, code.py 0.68 / noknok_ble 2.0.0, client on the Explorer PC, RSSI about -67 dBm): check, wrongpop, plaintext, tamper, replay, lockout (2 s -> 4 s, refused "locked" after 3.5 s) and provision on agent24-open (pushed "connected" event) all PASS. Breaking: no.
+
 - DEV-319 - `tools/bench/s3rig/s3_usb_hotplug_sim.py`: hands-free USB hot-plug bench for the S3 brain. Bench (DevKitC, self-powered hub, LEDs 16x fw 2.2.2, noknok_usb 1.7, upstream CP 22f8155): 10 of 10 simulated detach/re-attach cycles (0xB0 -> bootloader PID, then CMD_BOOT), module marked gone after 3 failed transfers in 0.32-0.57 s, back 0.51-1.02 s after the app re-enumerated, last colours replayed, no restart. Device-side detach only (VBUS stays on). Breaking: no.
 
 ## code.py 0.73 - 2026-12-06
