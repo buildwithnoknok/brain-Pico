@@ -14,6 +14,8 @@
 #                         to another bench host instead of running init there. Never overwrites.
 #   s3_pop.py install     write NOKNOK_BLE_POP into the brain's /settings.toml over the UART console
 #                         (atomic, other lines kept), then soft-reset; prints only OK / the error
+#   s3_pop.py remove      take NOKNOK_BLE_POP out of the brain's /settings.toml again (the brain falls back to the
+#                         app's default code, which the tablet app 1.16.1 always sends), then soft-reset
 #   s3_pop.py status      file present? mode? length - never the value
 # The value is never printed, logged or put on a command line (it travels inside the REPL code only).
 import os, secrets, stat, sys
@@ -47,6 +49,28 @@ try:
 finally:
     storage.remount("/", True)
 print("OK" if os.getenv(_k) == {pop!r} else "MISMATCH")
+'''
+
+
+# Runs ON the brain: drop the NOKNOK_BLE_POP line, keep every other line. Output is only OK or an error line.
+_REMOVE = r'''
+import os, storage
+_k = "NOKNOK_BLE_POP"
+try:
+    _old = open("/settings.toml").read().split("\n")
+except OSError:
+    _old = []
+_new = [l for l in _old if not l.strip().startswith(_k)]
+if len(_new) != len(_old):
+    storage.remount("/", False)
+    try:
+        with open("/settings.toml.tmp", "w") as f:
+            f.write("\n".join(_new))
+        os.rename("/settings.toml.tmp", "/settings.toml")
+        os.sync()
+    finally:
+        storage.remount("/", True)
+print("OK" if not any(l.strip().startswith(_k) for l in open("/settings.toml").read().split("\n")) else "STILL_SET")
 '''
 
 
@@ -94,6 +118,24 @@ def install(reset=True):
     return 0 if ok else 1
 
 
+def remove(reset=True):
+    if C.get("port"):
+        os.environ.setdefault("PICO_PORT", C["port"])
+    import pico
+    p = pico.Pico()
+    p.enter_raw()
+    try:
+        out, err = p.exec_raw(_REMOVE, echo=False, timeout=30)
+    finally:
+        p.exit_raw()
+    text = out.decode("utf-8", "replace").strip()
+    ok = text.endswith("OK") and not err
+    print("remove: %s" % ("OK" if ok else "FAILED (%s)" % (text.splitlines()[-1] if text else "no output")))
+    if ok and reset:
+        p.reset()                     # code.py reads the setting at start
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.exit({"init": init, "status": status, "install": install}.get(cmd, lambda: print(__doc__) or 2)())
+    sys.exit({"init": init, "status": status, "install": install, "remove": remove}.get(cmd, lambda: print(__doc__) or 2)())

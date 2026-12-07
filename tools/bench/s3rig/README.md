@@ -46,6 +46,15 @@ DEV-274, Intel adapter, brain on the agent-hq rig, RSSI about -67 dBm). The cons
 4. Write the code into the brain on the bench host (`s3_pop.py install`, `PICO_PORT=<brain console>`), then on
    Windows always run with `--no-install`, e.g. `python s3_ble_setup.py check --no-install --prefix noknok-setup-bf0c`.
 
+**One command from the Windows PC (`s3_pc_run.ps1`):** with the rig reserved under your name on the bench host
+and ssh key login to it, `pwsh s3_pc_run.ps1 -BenchHost agents@<bench host> -Who <reservation>` runs everything
+without hands: `setup` (bench host: factory-reset the setup data, write the bench code, wait for `setup routes`),
+`ble` (this PC: `check`, `wrongpop`, `provision`; the join is checked on the bench host's log adapter), `cut`
+(`s3_cut.py`, then `Connected` again from the Store) and `restore` (`s3_pop.py remove`: the brain goes back to the
+app's default code, which tablet runs need). `-Steps ble -BleModes check` runs one part only. The script never reads
+the code itself; it refuses (exit 2) when the rig is not reserved by `-Who` or when the code file's ACL lets other
+users read it. One `STEP` line per part and a final `RESULT`; logs in `%USERPROFILE%\s3rig\runs\<stamp>\` and on the bench host `~/runs/s3/pcrun_<stamp>_*.log`. Only ONE board may advertise `noknok-setup` during a run.
+
 ## Use (reserve the rig first)
 
 | Task | Command (`V=~/s3rig/venv/bin/python`) | Verdict |

@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools only (no version bump) - 2026-12-07 (3)
+
+- DEV-326 - S3 rig with a Windows PC as the BLE client (Christopher, 7 Dec 2026: do not wait for the bench host's BT 5 stick). New `tools/bench/s3rig/s3_pc_run.ps1`: one hands-free command on the PC: `setup` (bench host: factory-reset the setup data, write the bench code, wait for `setup routes`), `ble` (PC: `s3_ble_setup.py check`, `wrongpop`, `provision`; join seen on the bench host's log adapter), `cut` (`s3_cut.py --expect Connected`: power-on banner, then the WiFi join from the Store) and `restore`. It never reads the code itself, refuses when the rig is not reserved under `-Who`, and the console port must come from `s3rig.json` (an empty `PICO_PORT` makes `pico.py` take the first Pico on the host, which is another rig's brain; that happened once while the script was being written). New `s3_pop.py remove`: takes `NOKNOK_BLE_POP` out again, so tablet runs (app 1.16.1 always sends the default code) keep working after a bench-code run. Bench 7 Dec 2026 (DevKitC on agent-hq, code.py 0.73, client on the Explorer PC, RSSI -49..-61 dBm): 2 of 2 full rounds PASS (setup, check, wrongpop, provision + join, cut + rejoin, restore), about 2.5 min each. Breaking: no.
+
 ## tools only (no version bump) - 2026-12-07 (2)
 
 - DEV-326 - S3 rig: optional `log_port` in `s3rig.json` (or `S3_LOG_PORT`): `s3_console.py capture/wait` and `s3_cut.py` listen on a host-powered adapter wired RX + GND only to GPIO43, so the log runs through a power cut and opening it never resets the S3; the REPL stays on `port`. Breaking: no.
