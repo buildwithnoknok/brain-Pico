@@ -74,6 +74,16 @@ print("OK" if not any(l.strip().startswith(_k) for l in open("/settings.toml").r
 '''
 
 
+def _need_port():
+    """The S3 console must be NAMED: with no PICO_PORT, pico.py takes the first Raspberry Pi Pico on the host,
+    i.e. another rig's brain (7 Dec 2026: a run wiped the rig3 Pico's setup data that way)."""
+    if C.get("port"):
+        os.environ.setdefault("PICO_PORT", C["port"])
+    if not os.environ.get("PICO_PORT", "").startswith("/dev/"):
+        print("RESULT SETUP no console port: set \"port\" in ~/.config/noknok/s3rig.json or PICO_PORT=/dev/...")
+        sys.exit(2)
+
+
 def init():
     if os.path.exists(POP_FILE):
         print("exists: %s (unchanged)" % POP_FILE)
@@ -98,8 +108,7 @@ def status():
 
 
 def install(reset=True):
-    if C.get("port"):
-        os.environ.setdefault("PICO_PORT", C["port"])
+    _need_port()
     import pico
     pop = open(POP_FILE).read().strip()
     p = pico.Pico()
@@ -119,8 +128,7 @@ def install(reset=True):
 
 
 def remove(reset=True):
-    if C.get("port"):
-        os.environ.setdefault("PICO_PORT", C["port"])
+    _need_port()
     import pico
     p = pico.Pico()
     p.enter_raw()

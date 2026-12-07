@@ -128,7 +128,7 @@ if ($Steps -contains 'setup') {
     $w = "~/runs/s3/pcrun_${stamp}_setup.log"
     $cmd = "mkdir -p ~/runs/s3; $RPORT; ( $RV s3_console.py wait 'setup routes' --timeout 180 --out $w > /tmp/pcrun_$stamp.wait 2>&1; echo WAIT=`$? >> /tmp/pcrun_$stamp.wait ) & W=`$!; " +
            "F=1; for i in 1 2 3; do sleep 8; PICO_PORT=`$P python3 ~/s3rig/tools/pico.py run ~/bench-install/bench_factory_reset.py 40 | grep -q 'store wifi after: False' && { F=0; break; }; echo RESET_RETRY `$i; done; " +
-           "[ `$F = 0 ] && echo FACTORY_RESET_OK && $RV s3_pop.py install; wait `$W; cat /tmp/pcrun_$stamp.wait; rm -f /tmp/pcrun_$stamp.wait"
+           "[ `$F = 0 ] && echo FACTORY_RESET_OK && PICO_PORT=`$P $RV s3_pop.py install; wait `$W; cat /tmp/pcrun_$stamp.wait; rm -f /tmp/pcrun_$stamp.wait"
     $r = Invoke-Remote $cmd
     $ok = ($r.out -match 'FACTORY_RESET_OK') -and ($r.out -match 'install: OK') -and ($r.out -match 'RESULT MATCH') -and ($r.out -match 'WAIT=0')
     Set-Result 'setup' $(if ($ok) { 'PASS' } else { 'FAIL' }) '(factory reset + bench code + setup routes up)'
@@ -173,7 +173,7 @@ if ($Steps -contains 'cut') {
 # ---- restore: brain back on the app's default code ---------------------------------------------------
 if ($Steps -contains 'restore') {
     # The first console open after a cut restarts the S3 (on-board CH340); a try during boot times out: retry.
-    $r = Invoke-Remote "cd $RT && for i in 1 2 3; do sleep 10; $RV s3_pop.py remove 2>&1 | grep -q 'remove: OK' && { echo 'remove: OK'; break; }; echo REMOVE_RETRY `$i; done"
+    $r = Invoke-Remote "$RPORT; for i in 1 2 3; do sleep 10; PICO_PORT=`$P $RV s3_pop.py remove 2>&1 | grep -q 'remove: OK' && { echo 'remove: OK'; break; }; echo REMOVE_RETRY `$i; done"
     Set-Result 'restore' $(if ($r.out -match 'remove: OK') { 'PASS' } else { 'FAIL' }) '(NOKNOK_BLE_POP removed)'
 }
 
