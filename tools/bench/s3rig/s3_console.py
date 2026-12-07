@@ -49,6 +49,18 @@ def port():
     return p
 
 
+def log_port():
+    """The port to LISTEN on: "log_port" (S3_LOG_PORT) when the rig has a host-powered adapter that only
+    listens on GPIO43 (DEV-326: it keeps logging through a power cut and cannot reset the S3), else the
+    console "port". The REPL (pico.py, reset_reason, mac, s3_pop) always uses "port"."""
+    p = os.environ.get("S3_LOG_PORT") or conf().get("log_port") or ""
+    if not p:
+        return port()
+    if not os.path.exists(p):
+        sys.exit("log port %s not found - listen-only adapter plugged in?" % p)
+    return p
+
+
 def open_port(timeout=0.5):
     """Open the console with DTR and RTS RELEASED. On a DevKit, DTR/RTS of the on-board USB-UART drive EN and
     IO0 (auto-reset circuit); pyserial asserts both on open, which held the S3 in reset for the whole capture
@@ -56,7 +68,7 @@ def open_port(timeout=0.5):
     Same rule as tools/pico.py. A plain adapter on GPIO43/44 (no DTR/RTS wired) is not affected."""
     import serial
     s = serial.Serial(None, BAUD, timeout=timeout)
-    s.port = port()
+    s.port = log_port()
     s.dtr = False
     s.rts = False
     s.open()

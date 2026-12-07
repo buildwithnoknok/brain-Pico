@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools only (no version bump) - 2026-12-07 (2)
+
+- DEV-326 - S3 rig: optional `log_port` in `s3rig.json` (or `S3_LOG_PORT`): `s3_console.py capture/wait` and `s3_cut.py` listen on a host-powered adapter wired RX + GND only to GPIO43, so the log runs through a power cut and opening it never resets the S3; the REPL stays on `port`. Breaking: no.
+
 ## noknok.py 1.43 - 2026-12-07
 
 - DEV-319 - Follow-up to 1.42, found on the S3-Zero: `pins()` (used by the USB driver for the host pins), `env_pin()` and the I2C bus setup still looked pins up with `getattr(board, ...)`, so the Zero failed in `NoknokLEDs16.find()` with `no attribute 'IO20'`. All go through the new `_pin()` (= `noknok_board.board_pin`). Breaking: no.

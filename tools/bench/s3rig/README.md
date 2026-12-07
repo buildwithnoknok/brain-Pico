@@ -26,6 +26,7 @@ facts (host, plug, port, MAC, network) live in the bench notes, not here.
 2. Copy `tools/pico.py`, `tools/bench/rig/shelly.py` and this folder with the same relative paths.
 3. `~/.config/noknok/s3rig.json` (nothing secret in it):
    `{"port": "/dev/serial/by-id/<adapter>", "plug": "Test1", "ble_prefix": "noknok-setup", "ssid": "<open test SSID>", "pop_file": "~/.bench-ble-code", "board": "s3-devkitc", "mac": "<S3 wifi mac>"}`
+   Optional `"log_port": "/dev/serial/by-path/<listen-only adapter>"`: capture, wait and `s3_cut.py` then listen there (logs run through a cut); the REPL stays on `"port"`. Two CH340s share one by-id name, so use by-path names when both are plugged in.
 4. Setup code (D-017): ONE standard bench code for all rigs in `~/.bench-ble-code` (mode 600, like `~/.bench-wifi`):
    never in a repo, chat, log or ticket, never on a product or customer unit. On agent-hq it exists; on a new
    bench host copy that file (keep mode 600) - `s3_pop.py init` only creates one where none exists at all.
