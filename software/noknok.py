@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.41"   # 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.42"   # 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -417,7 +417,15 @@ def pin_config(refresh=False):
                                    % (label, k1, k2))
             continue
         a, b = str(a).strip(), str(b).strip()
-        bad = [n for n in (a, b) if not hasattr(board, n)]
+        def _known(n):
+            if _board is None:
+                return hasattr(board, n)
+            try:
+                _board.board_pin(n)
+                return True
+            except AttributeError:
+                return False
+        bad = [n for n in (a, b) if not _known(n)]
         if bad:
             cfg["problems"].append("%s is off: %s is not a pin on this board (settings.toml)"
                                    % (label, " / ".join(repr(n) for n in bad)))

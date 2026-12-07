@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok.py 1.42, noknok_board 1.0.1 - 2026-12-07
+
+- DEV-319 - The Waveshare ESP32-S3-Zero could not start its USB host: its CircuitPython board file has no pin names `IO19` / `IO20` (they are the chip's USB pins, wired to the USB-C socket), so `NOKNOK_USB_DP = "IO20"` / `NOKNOK_USB_DM = "IO19"` were rejected and the brain booted with "USB host port is off". New `noknok_board.board_pin()`: on an ESP32 an `IOnn` name the board file lacks resolves to the chip pin `microcontroller.pin.GPIOnn`; used by `pin_problem()`, `usb_host_at_boot()` and `noknok.pin_config()`. The DevKitC is unchanged (its board file has the names). Host tests: all `tools/test_*.py` PASS. Breaking: no.
+
 ## tools only (no version bump) - 2026-12-07
 
 - DEV-274 / DEV-326 - `tools/bench/s3rig/s3_ble_setup.py` runs on a Windows PC with a Bluetooth LE adapter (bleak/WinRT), until the bench host gets its BT 5 stick: `S3RIG_POP_FILE` (env) sets the bench code file and wins over `s3rig.json`; the POSIX mode-600 check is skipped on Windows (the file is locked with icacls, README "Windows BLE host"). `lockout` fixed: it slept 2 s plus a full 10 s scan before the second `session.start`, so the brain's 2-8 s lock was always over and the mode could never pass. It now reconnects at the first advertisement and sends wrong frames until the lock (2^n s) outlasts the measured reconnect time. Bench 7 Dec 2026 (S3-Zero on agent-hq, code.py 0.68 / noknok_ble 2.0.0, client on the Explorer PC, RSSI about -67 dBm): check, wrongpop, plaintext, tamper, replay, lockout (2 s -> 4 s, refused "locked" after 3.5 s) and provision on agent24-open (pushed "connected" event) all PASS. Breaking: no.

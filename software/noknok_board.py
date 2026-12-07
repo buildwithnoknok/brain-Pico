@@ -38,7 +38,7 @@
 
 import os
 
-__version__ = "1.0.0"   # 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
+__version__ = "1.0.1"   # 1.0.1 = DEV-319: board_pin() resolves "IOnn" to the chip pin when the board file has no such name (S3-Zero IO19/IO20); 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
 
 # Chip family -> facts. Keep this table small: it is in RAM on every boot.
 _FAMILIES = {
@@ -142,6 +142,27 @@ def describe():
 
 # ── Reserved pins ────────────────────────────────────────────────────────────
 
+def board_pin(name):
+    """The pin object for a settings.toml pin name: board.<name>, or, for an ESP32
+    name "IOnn" the board file does not list, the chip pin microcontroller.pin.GPIOnn
+    (DEV-319: the Waveshare S3-Zero's board file has no IO19 / IO20, they are its USB
+    pins). Raises AttributeError for an unknown name."""
+    import board
+    p = getattr(board, name, None)
+    if p is not None:
+        return p
+    import sys
+    if sys.platform == "Espressif" and name[:2] == "IO" and name[2:].isdigit():
+        try:
+            import microcontroller
+            p = getattr(microcontroller.pin, "GPIO" + name[2:], None)
+        except ImportError:
+            p = None
+        if p is not None:
+            return p
+    raise AttributeError("%s is not a pin on this board" % name)
+
+
 def pin_problem(group, names, label):
     """None if the pin pair `names` (settings.toml pin names) may be used for the pin
     group `group` ("i2c_a", "i2c_b", "usb") on this board, else the reason (text for
@@ -233,7 +254,7 @@ def usb_host_at_boot(env=os.getenv, out=print):
             raise ValueError(why)
         import board
         import usb_host
-        _port = usb_host.Port(getattr(board, names[0]), getattr(board, names[1]))
+        _port = usb_host.Port(board_pin(names[0]), board_pin(names[1]))
         out("noknok boot: USB port is a host (NOKNOK_USB_DP/DM set), no USB drive or USB console")
         return True
     except Exception as e:
