@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok.py 1.43 - 2026-12-07
+
+- DEV-319 - Follow-up to 1.42, found on the S3-Zero: `pins()` (used by the USB driver for the host pins), `env_pin()` and the I2C bus setup still looked pins up with `getattr(board, ...)`, so the Zero failed in `NoknokLEDs16.find()` with `no attribute 'IO20'`. All go through the new `_pin()` (= `noknok_board.board_pin`). Breaking: no.
+
 ## noknok.py 1.42, noknok_board 1.0.1 - 2026-12-07
 
 - DEV-319 - The Waveshare ESP32-S3-Zero could not start its USB host: its CircuitPython board file has no pin names `IO19` / `IO20` (they are the chip's USB pins, wired to the USB-C socket), so `NOKNOK_USB_DP = "IO20"` / `NOKNOK_USB_DM = "IO19"` were rejected and the brain booted with "USB host port is off". New `noknok_board.board_pin()`: on an ESP32 an `IOnn` name the board file lacks resolves to the chip pin `microcontroller.pin.GPIOnn`; used by `pin_problem()`, `usb_host_at_boot()` and `noknok.pin_config()`. The DevKitC is unchanged (its board file has the names). Host tests: all `tools/test_*.py` PASS. Breaking: no.

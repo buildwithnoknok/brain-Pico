@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.42"   # 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.43"   # 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -357,6 +357,15 @@ def env(key, default=None):
         v = None
     return default if v is None else v
 
+def _pin(name):
+    """Board pin object for a settings.toml pin name (DEV-319: via noknok_board.board_pin,
+    so an ESP32 "IOnn" the board file lacks still works). Raises AttributeError."""
+    name = str(name).strip()
+    if _board is not None:
+        return _board.board_pin(name)
+    return getattr(board, name)
+
+
 def env_pin(key, default):
     """A board pin named in settings.toml (e.g. "GP8"), or `default`. An unknown
     pin name is reported once and the default used. The library's own buses no
@@ -366,7 +375,7 @@ def env_pin(key, default):
     if not name:
         return default
     try:
-        return getattr(board, str(name).strip())
+        return _pin(name)
     except AttributeError:
         _print(f"[settings] {key}={name!r} is not a pin on this board — using default")
         return default
@@ -508,7 +517,7 @@ def pins(group):
     names = pin_config().get(group)
     if not names:
         return None
-    return getattr(board, names[0]), getattr(board, names[1])
+    return _pin(names[0]), _pin(names[1])
 
 
 # ── Filesystem policy (DEV-18) ────────────────────────────────────────────────
@@ -803,7 +812,7 @@ class Store:
         sda, scl = env("NOKNOK_I2C_SDA"), env("NOKNOK_I2C_SCL")
         if not sda or not scl:
             raise OSError("no I2C bus A pins in settings.toml")
-        scl_pin, sda_pin = getattr(board, str(scl).strip()), getattr(board, str(sda).strip())
+        scl_pin, sda_pin = _pin(scl), _pin(sda)
         _bus_clear(sda_pin, scl_pin)    # DEV-245: every bus open (a jammed bus = wrong record)
         bus = busio.I2C(scl_pin, sda_pin, frequency=int(env("NOKNOK_I2C_FREQ", 100_000)))
         try:
