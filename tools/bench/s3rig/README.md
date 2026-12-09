@@ -55,6 +55,33 @@ app's default code, which tablet runs need). `-Steps ble -BleModes check` runs o
 the code itself; it refuses (exit 2) when the rig is not reserved by `-Who` or when the code file's ACL lets other
 users read it. One `STEP` line per part and a final `RESULT`; logs in `%USERPROFILE%\s3rig\runs\<stamp>\` and on the bench host `~/runs/s3/pcrun_<stamp>_*.log`. Only ONE board may advertise `noknok-setup` during a run.
 
+## Console keeper (DEV-350): open the DevKit console without resetting the S3
+
+On the DevKitC the on-board CH340 drives EN and IO0 with DTR/RTS. The Linux `ch341` driver raises DTR **and** RTS on
+every open, and DTR=1/RTS=1 holds this S3 in reset until the program lowers them again. No host setting avoids that
+pulse (pyserial `dtr=False` / `rts=False` before or after `open()`, in either order, `stty -hupcl`, an O_NONBLOCK raw
+open: all measured 9 Dec 2026): 19 of 20 plain opens printed the ROM banner `rst:0x1`. It made `T-BRAIN-102` pass
+only 3 of 7 rounds, because the REPL entry of `pico.py` then raced the S3's own boot.
+
+The fix is to open the CH340 **once**. `s3_console_keeper.py` holds it (lowering RTS first, then DTR, which boots the
+S3 once), copies bytes to and from a pty and links it as `~/s3rig/console`. Every client opens the pty, which has no
+modem lines: `pico.py`, `s3_console.py`, `s3_pop.py`, the app-flow runner's `brain_reset`. When the S3 loses power the
+CH340 vanishes; the keeper waits for it, reopens and releases the lines again (one extra reset while the S3 is still
+booting after power-on, harmless). The pty stays, so clients need no change after a cut.
+
+```
+# s3rig.json: console_device = the CH340 by-path name (what `port` was), port = the keeper's link
+{"console_device": "/dev/serial/by-path/pci-0000:00:14.0-usb-0:4:1.0-port0", "port": "/home/agents/s3rig/console", ...}
+mkdir -p ~/.config/systemd/user && cp s3-console-keeper.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now s3-console-keeper
+```
+
+Rig profiles of the app-flow runner that name the console (`PICO_SERIAL`) use the same link. Check:
+`s3_console.py opentest 20` = 20 opens, `RESULT PASS 0 of 20 opens reset the S3`. Measured 9 Dec 2026: 20 of 20
+`pico.py exec` calls through the keeper with `supervisor.ticks_ms()` rising every time (no reset), 20 of 20 `opentest`
+opens clean, and the keeper came back by itself after an `S3Power` cut. Do not open the CH340's by-path name directly
+while the keeper runs: that open pulses EN again. The listen-only `log_port` adapter (no DTR/RTS wired) is not affected.
+
 ## Use (reserve the rig first)
 
 | Task | Command (`V=~/s3rig/venv/bin/python`) | Verdict |

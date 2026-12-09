@@ -102,12 +102,36 @@ def stream(seconds, out=None, pattern=None, ser=None):
     return None
 
 
+def open_test(count, listen):
+    """DEV-350: open the REPL console (`port`) `count` times and listen `listen` s each time. A hard reset of the S3
+    prints the ROM banner ("ESP-ROM:esp32s3" / "rst:0x"), an idle brain prints nothing. PASS = no open reset it.
+    On a DevKit this only passes when `port` is the keeper's pty (s3_console_keeper.py): opening the CH340
+    itself always pulses EN (the kernel raises DTR+RTS), whatever the program sets afterwards."""
+    import serial
+    p, resets = port(), 0
+    for i in range(1, count + 1):
+        s = serial.Serial(p, BAUD, timeout=0.3)
+        buf, t_end = b"", time.monotonic() + listen
+        while time.monotonic() < t_end:
+            buf += s.read(512)
+        s.close()
+        hit = b"ESP-ROM" in buf or b"rst:0x" in buf
+        resets += hit
+        print("open %2d/%d: %s (%d bytes)" % (i, count, "RESET" if hit else "ok", len(buf)), flush=True)
+        time.sleep(0.3)
+    print("RESULT %s %d of %d opens reset the S3" % ("PASS" if not resets else "FAIL", resets, count))
+    return 0 if not resets else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description="DEV-326 S3 rig UART console")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("capture"); c.add_argument("seconds", type=float); c.add_argument("--out")
     w = sub.add_parser("wait"); w.add_argument("regex"); w.add_argument("--timeout", type=float, default=120); w.add_argument("--out")
     sub.add_parser("mac")
+    o = sub.add_parser("opentest", help="DEV-350: open the REPL console N times, fail if any open resets the S3")
+    o.add_argument("count", type=int, nargs="?", default=20)
+    o.add_argument("--listen", type=float, default=2.0, help="seconds to listen after each open")
     a = ap.parse_args()
     if a.cmd == "capture":
         stream(a.seconds, a.out)
@@ -116,6 +140,8 @@ def main():
         hit = stream(a.timeout, a.out, a.regex)
         print("RESULT %s" % ("MATCH " + hit if hit else "TIMEOUT after %.0f s" % a.timeout))
         return 0 if hit else 1
+    if a.cmd == "opentest":
+        return open_test(a.count, a.listen)
     if a.cmd == "mac":
         os.environ.setdefault("PICO_PORT", port())
         import pico

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+# DEV-350: systemd USER unit for s3_console_keeper.py on the S3 bench host.
+#   mkdir -p ~/.config/systemd/user && cp s3-console-keeper.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now s3-console-keeper
+# (lingering is on for the agents user, so it runs without a login). Needs "console_device" in s3rig.json.
+[Unit]
+Description=noknok S3 rig console keeper (DEV-350)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/s3rig/tools/bench/s3rig/s3_console_keeper.py --link %h/s3rig/console
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
