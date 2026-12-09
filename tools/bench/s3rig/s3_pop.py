@@ -79,8 +79,11 @@ def _need_port():
     i.e. another rig's brain (7 Dec 2026: a run wiped the rig3 Pico's setup data that way)."""
     if C.get("port"):
         os.environ.setdefault("PICO_PORT", C["port"])
-    if not os.environ.get("PICO_PORT", "").startswith("/dev/"):
-        print("RESULT SETUP no console port: set \"port\" in ~/.config/noknok/s3rig.json or PICO_PORT=/dev/...")
+    p = os.environ.get("PICO_PORT", "")
+    # DEV-350: an absolute path that exists = a /dev/ port or the console keeper's pty link (~/s3rig/console).
+    if not (p.startswith("/") and os.path.exists(p)):
+        print("RESULT SETUP no console port: set \"port\" in ~/.config/noknok/s3rig.json or PICO_PORT=<absolute path>"
+              " (%s)" % (p or "empty"))
         sys.exit(2)
 
 

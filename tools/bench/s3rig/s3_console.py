@@ -55,8 +55,15 @@ def log_port():
     console "port". The REPL (pico.py, reset_reason, mac, s3_pop) always uses "port"."""
     p = os.environ.get("S3_LOG_PORT") or conf().get("log_port") or ""
     if not p:
-        return port()
+        c = port()
+        return c + "-log" if not c.startswith("/dev/") and os.path.exists(c + "-log") else c
     if not os.path.exists(p):
+        c = port_path()
+        if c and not c.startswith("/dev/") and os.path.exists(c + "-log"):
+            # DEV-350: the console is the keeper's pty; its listen-only copy `<port>-log` cannot reset the S3 either,
+            # does not steal bytes from the REPL, and the keeper reopens the CH340 after a power cut.
+            print("note: log port %s not found, listening on the console keeper %s-log" % (p, c), file=sys.stderr)
+            return c + "-log"
         sys.exit("log port %s not found - listen-only adapter plugged in?" % p)
     return p
 

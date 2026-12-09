@@ -76,7 +76,12 @@ mkdir -p ~/.config/systemd/user && cp s3-console-keeper.service ~/.config/system
 systemctl --user daemon-reload && systemctl --user enable --now s3-console-keeper
 ```
 
-Rig profiles of the app-flow runner that name the console (`PICO_SERIAL`) use the same link. Check:
+Rig profiles of the app-flow runner that name the console (`PICO_SERIAL`) use the same link (`pico.py` takes any
+absolute `PICO_SERIAL` path as the port; `s3_pc_run.ps1` and `s3_pop.py` accept any existing absolute path, not only
+`/dev/...`). The keeper also publishes `~/s3rig/console-log`, a listen-only copy of the output: `capture`, `wait`
+and `s3_cut.py` listen there when no `log_port` adapter is plugged in, because two programs reading ONE pty steal
+bytes from each other. A REPL session no longer resets the S3 as a side effect, so a tool that needs code.py running
+again must say so (`pico.py reset` = soft reboot; `s3_pop.py` does it). Check:
 `s3_console.py opentest 20` = 20 opens, `RESULT PASS 0 of 20 opens reset the S3`. Measured 9 Dec 2026: 20 of 20
 `pico.py exec` calls through the keeper with `supervisor.ticks_ms()` rising every time (no reset), 20 of 20 `opentest`
 opens clean, and the keeper came back by itself after an `S3Power` cut. Do not open the CH340's by-path name directly

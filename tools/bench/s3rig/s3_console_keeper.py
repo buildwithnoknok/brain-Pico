@@ -21,6 +21,8 @@
 # reset right after power-on, while the S3 is still booting: harmless). The pty and its link stay put meanwhile.
 # While the CH340 is gone, bytes written to the pty are dropped.
 #
+# A second pty, `<link>-log` (~/s3rig/console-log), gets a copy of everything the S3 prints: listeners (s3_console.py
+# capture / wait, s3_cut.py) use it, so they never steal bytes from the REPL client on the first pty.
 # Clients: point `port` in ~/.config/noknok/s3rig.json (and PICO_PORT / PICO_SERIAL of the rig profiles) at the
 # link instead of the by-path name. Run it as a service: s3-console-keeper.service next to this file.
 # Stdlib only (os, termios, select).
@@ -63,25 +65,33 @@ def open_device(path):
     return fd
 
 
-def pump(dev_path, master):
-    """Copy bytes between the CH340 and the pty master until the CH340 goes away. Returns when it did."""
+def pump(dev_path, master, log_master=None):
+    """Copy bytes between the CH340 and the pty master until the CH340 goes away. Returns when it did.
+    Everything the S3 prints is copied to `log_master` too: a pty has ONE input queue, so two programs reading the
+    same pty steal bytes from each other (seen 9 Dec: a `wait` listener and pico.py both lost characters)."""
     fd = open_device(dev_path)
     log("opened %s, lines released" % dev_path)
     try:
         while True:
-            r, _, _ = select.select([fd, master], [], [], 1.0)
+            r, _, _ = select.select([fd, master] + ([log_master] if log_master is not None else []), [], [], 1.0)
             if not os.path.exists(dev_path):
                 return
             if fd in r:
                 data = os.read(fd, 4096)                        # raises OSError (EIO) when the device is unplugged
                 if not data:
                     return
+                for m in (master, log_master):
+                    if m is None:
+                        continue
+                    try:
+                        os.write(m, data)
+                    except OSError:
+                        pass                                    # nobody reads that pty (buffer full): drop
+            if log_master is not None and log_master in r:
                 try:
-                    os.write(master, data)
-                except BlockingIOError:
-                    pass                                        # nobody reads the pty: drop
+                    os.read(log_master, 4096)                   # the log pty is listen-only: input is discarded
                 except OSError:
-                    pass
+                    time.sleep(0.05)
             if master in r:
                 try:
                     data = os.read(master, 4096)
@@ -102,35 +112,47 @@ def pump(dev_path, master):
             pass
 
 
+def make_pty(link):
+    """A pty whose slave stays open (held here), raw, linked as `link`. Returns the master fd."""
+    master, slave = os.openpty()
+    a = termios.tcgetattr(slave)
+    a[0] = a[1] = a[3] = 0
+    a[2] = (a[2] & ~termios.CSIZE) | termios.CS8 | termios.CREAD | termios.CLOCAL
+    termios.tcsetattr(slave, termios.TCSANOW, a)
+    fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
+    _held.append(slave)                                         # keep the slave open: the pty never goes away
+    tmp = link + ".tmp"
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    os.symlink(os.ttyname(slave), tmp)
+    os.replace(tmp, link)
+    return master
+
+
+_held = []
+
+
 def main():
     ap = argparse.ArgumentParser(description="DEV-350 S3 console keeper (one open of the CH340, clients use a pty)")
     ap.add_argument("--device", help="CH340 by-path name (default: console_device in s3rig.json)")
     ap.add_argument("--link", default=DEFAULT_LINK, help="symlink clients open (default %s)" % DEFAULT_LINK)
+    ap.add_argument("--log-link", help="listen-only copy of the console output (default: <link>-log)")
     a = ap.parse_args()
     dev = a.device or os.environ.get("S3_CONSOLE_DEVICE") or device_from_conf()
     if not dev.startswith("/dev/"):
         sys.exit("no device: pass --device or set \"console_device\" (by-path name of the DevKit CH340) in s3rig.json")
     link = os.path.expanduser(a.link)
-    master, slave = os.openpty()
-    a_ = termios.tcgetattr(slave)
-    a_[0] = a_[1] = a_[3] = 0
-    a_[2] = (a_[2] & ~termios.CSIZE) | termios.CS8 | termios.CREAD | termios.CLOCAL
-    termios.tcsetattr(slave, termios.TCSANOW, a_)
-    fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
-    slave_name = os.ttyname(slave)                              # keep `slave` open: the pty never goes away
-    tmp = link + ".tmp"
-    if os.path.lexists(tmp):
-        os.unlink(tmp)
-    os.symlink(slave_name, tmp)
-    os.replace(tmp, link)
-    log("clients: %s -> %s; CH340: %s" % (link, slave_name, dev))
+    log_link = os.path.expanduser(a.log_link) if a.log_link else link + "-log"
+    master = make_pty(link)
+    log_master = make_pty(log_link)
+    log("clients: %s (REPL, read+write), %s (listen only); CH340: %s" % (link, log_link, dev))
     while True:
         if not os.path.exists(dev):
             time.sleep(0.5)
             continue
         time.sleep(0.3)                                         # let udev finish
         try:
-            pump(dev, master)
+            pump(dev, master, log_master)
         except OSError as e:
             log("device error: %s" % e)
         log("CH340 gone (power cut or unplugged), waiting")

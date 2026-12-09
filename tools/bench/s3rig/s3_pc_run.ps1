@@ -50,7 +50,7 @@ $RV = '~/s3rig/venv/bin/python'
 $RT = '~/s3rig/tools/bench/s3rig'
 # Sets P in the CALLING shell and stops the remote line when it is empty: an empty PICO_PORT makes pico.py take the
 # first Raspberry Pi Pico on the host, i.e. ANOTHER rig's brain (happened 7 Dec 2026). Always follow it with '; '.
-$RPORT = 'cd ' + $RT + ' || exit 2; P=$(' + $RV + ' -c "from s3rig_conf import conf;print(conf().get(\"port\",\"\"))"); case "$P" in /dev/*) ;; *) echo "NO_S3_PORT in s3rig.json"; exit 2;; esac'
+$RPORT = 'cd ' + $RT + ' || exit 2; P=$(' + $RV + ' -c "from s3rig_conf import conf;print(conf().get(\"port\",\"\"))"); case "$P" in /*) ;; *) echo "NO_S3_PORT in s3rig.json"; exit 2;; esac; [ -e "$P" ] || { echo "S3_PORT_MISSING $P (keeper not running? systemctl --user status s3-console-keeper)"; exit 2; }'
 
 function Write-Log([string]$text) {
     $line = '{0} {1}' -f (Get-Date -Format 'HH:mm:ss'), $text
