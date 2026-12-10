@@ -342,6 +342,13 @@ def build(cp_uf2, mpy_cross, out_dir, settings_path=None, wipe_store=False, allo
     if dirty and not allow_dirty:
         raise SystemExit("software/ or tools/image/ has uncommitted changes - commit first "
                          "(a release image must come from a commit), or pass --allow-dirty for a test build")
+    # DEV-158: core.autocrlf=true (Git for Windows default) checks files out with CRLF, which a
+    # "clean" git status hides; the image would then not be the commit's bytes.
+    crlf = [l.split("	")[-1] for l in (git("ls-files", "--eol", "software") or "").splitlines()
+            if "w/crlf" in l or "w/mixed" in l]
+    if crlf and not allow_dirty:
+        raise SystemExit("%d file(s) in software/ are checked out with CRLF line endings (e.g. %s) - "
+                         "build from an LF checkout (git clone -c core.autocrlf=input)" % (len(crlf), crlf[0]))
     epoch = int(git("log", "-1", "--format=%ct") or "1767225600")   # commit time; fallback 2026-01-01
 
     cp_blocks = uf2_parse(cp)

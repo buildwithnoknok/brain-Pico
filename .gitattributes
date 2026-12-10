@@ -1,4 +1,4 @@
-﻿# Binary assets - never apply line-ending conversion.
+# Binary assets - never apply line-ending conversion.
 # Without this, core.autocrlf=true corrupts PDFs (and any binary git
 # misdetects as text) on checkout. Verified: a 388495-byte schematic PDF
 # came out of a fresh clone at 414032 bytes.
@@ -32,3 +32,8 @@
 
 # Shell scripts run on Linux bench hosts: always LF, even when checked out on Windows.
 *.sh text eol=lf
+
+# DEV-158: what goes into the brain image is always checked out with LF.
+*.py   text eol=lf
+*.toml text eol=lf
+software/lib/README.md text eol=lf

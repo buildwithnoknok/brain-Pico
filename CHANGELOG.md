@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## release brain-0.73 and image build guard (no version bump) - 2026-12-10
+
+- DEV-158 - Published the Pico 2 W brain image [`brain-0.73`](https://github.com/buildwithnoknok/brain-Pico/releases/tag/brain-0.73) (commit 6693711: code.py 0.73, noknok.py 1.43, CircuitPython 10.3.1; system release v1.6.0). A Git checkout with `core.autocrlf=true` (Git for Windows default) silently put CRLF files into a first build, which `check_release.py` caught; the release now holds the LF rebuild. `build_brain_uf2.py` refuses CRLF files in `software/`, `.gitattributes` checks out `.py` / `.toml` with LF. Bench (rig3, agent-hq): recovery boots and keeps the saved WiFi and module records, wipe opens the setup hotspot, file list = manifest. Breaking: no.
+
 ## tools only (no version bump) - 2026-12-09 (2)
 
 - DEV-350 (sent back by Bob: `s3_pc_run.ps1` refused the keeper link) - `s3_pc_run.ps1`, `s3_pop.py` and `pico.py` (`PICO_SERIAL`) accept any existing absolute console path, not only `/dev/...` (the empty-port guard stays: an empty or relative path still stops with exit 2). The keeper adds a listen-only copy `~/s3rig/console-log`; `s3_console.py` listens there when the `log_port` adapter is missing (it is not plugged in on agent-hq right now), because a listener and the REPL on one pty stole bytes from each other (first rework run: setup FAIL). Bench 9 Dec 2026 (DevKitC on agent-hq, keeper service, client on the Explorer PC): `s3_pc_run.ps1` 2 of 2 full rounds PASS (setup, check, wrongpop, provision + join, cut + rejoin, restore). Breaking: no.

@@ -131,7 +131,8 @@ RP2350-E10 note above (drag `flash_nuke.uf2` first).
 **Who:** the agent that owns brain-Pico for that story (Sue by default), from a clean checkout
 of the released commit. Bob checks the published files as part of the story's test.
 
-1. `git pull --rebase`; `git status` clean; HEAD = the commit to release.
+1. `git pull --rebase`; `git status` clean; HEAD = the commit to release. The checkout must have LF line
+   endings (`git ls-files --eol software` shows no `w/crlf`; the build refuses otherwise).
 2. Build both images (the commands under *Build*, once without and once with `--wipe-store`).
    The build stamps the HEAD commit time into the image, so build AFTER the last commit.
 3. `python -I tools/test_brain_uf2.py` - must say `PASS`.
