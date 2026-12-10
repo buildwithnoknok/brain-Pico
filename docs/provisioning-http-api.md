@@ -257,7 +257,7 @@ home LAN); pairing / authorisation is DEV-35. Implementation: `software/noknok_r
 in Ecosystem `software/thirdparty-boards.json`; the brain sends only types and addresses.
 `status {"full": true}` (code.py 0.53+; before 0.53 every `status`) adds one row per third-party board after the noknok modules; the default `status` carries only `thirdparty_total`:
 `{type, uid: "tp-<type>-<bus>-<addr hex>", fw: null, bus, address (int), thirdparty: true,
-confidence}` (`id` > `fingerprint` > `family` > `user`; `null` for `type:"unknown"`), plus
+confidence}` (`id` > `fingerprint` > `family` > `user`; `manifest` = no ID, named by the product's manifest, DEV-367; `null` for `type:"unknown"`), plus
 `height` (OLED) or `candidates[]` and maybe `hint` (unknown boards). The rows are cached by the
 library at boot / after an op, so `status` never probes. With third-party rows `status` drops
 events (oldest of the page without `since`, end of the page with `since`) to stay under 3000

@@ -22,12 +22,13 @@ only when a chip answers at one of its addresses. A driver that matches nothing 
 unloaded again, so a product pays for the core plus the drivers of the boards it has.
 
 Boards without any ID (e.g. the Soldered PIR) are never probed; attach() lists them as
-unknown with `candidates`, and the app / product names them:
+unknown with `candidates`, unless the product's manifest gives the board a fixed `address`
+(DEV-367: the brain then names it itself, on either bus). Otherwise the app / product names them:
     tp.assign(c, "soldered_pir", "A", 0x30)            # or attach(c, assign={("A", 0x30): "soldered_pir"})
 
 Identification confidence: "id" (ID register matched), "fingerprint" (read-only or
 power-on register values matched), "family" (chip family only, e.g. SSD1306 size unknown),
-"user" (named by the user, not probed).
+"user" (named by the user, not probed), "manifest" (no ID, named by the product's manifest).
 
 Rules kept: no bit-banging (uses the Conductor's busio buses), no FS writes,
 reads return None on an I2C hiccup or a bus that is gone (same contract as noknok modules),
@@ -43,7 +44,9 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.3.1"   # 0.3.1: attach() survives a bad saved naming (unknown type, broken key);
+__version__ = "0.4.0"   # 0.4.0: attach() names a board without an ID from the fixed addresses in
+                        #        the product's manifest (Store record "pslot", DEV-367)
+                        # 0.3.1: attach() survives a bad saved naming (unknown type, broken key);
                         #        a transfer on a bus that is gone returns None (ValueError /
                         #        RuntimeError too, not only OSError) (DEV-248 review)
                         # 0.3.0: RESERVED_ADDRESSES removed (no address pool: DEV-246 cancelled);
@@ -109,6 +112,21 @@ def forget(bus_name, address):
     if had:
         store().set(STORE_KEY, sv)
     return had
+
+
+def _manifest_type(address):
+    """DEV-367: the type the installed product's manifest gives `address` (noknok_install keeps
+    it in the Store record "pslot"), only for boards that have no ID; else None. Boards with
+    an ID are recognised by it, so a wrong board at their address is never misnamed."""
+    try:
+        from noknok import store
+        t = store().get("pslot")["boards"]["%02x" % address]
+    except Exception:                   # no Store, older install, no fixed addresses
+        return None
+    for name, addrs, auto in REGISTRY:
+        if name == t and not auto and address in addrs:
+            return t
+    return None
 
 
 def load(type_name):
@@ -386,6 +404,7 @@ def attach(c, log=print, assign_map=None):
     Boards must be present at boot (plug them in with the brain off); hot-plug is not supported.
     assign_map: {(bus, address): type} for boards without an ID. Default: what the user saved
     through the app (Store key "thirdparty", see remember()).
+    Order per address: that naming, the chip's own ID, the product's manifest (DEV-367).
     Also sets c.thirdparty_rows: compact rows for the app's status reply (cached here so a
     status poll never imports a helper).
     Adds c.thirdparty, c.unknown_devices and c.<type> lists (maybe empty)."""
@@ -413,6 +432,8 @@ def attach(c, log=print, assign_map=None):
                     log("[3p] 0x%02X (bus %s): saved naming %r skipped: %r" % (a, bus_name, named, e))
             m = identify(bus, a, bus_name, log)
             if isinstance(m, UnknownDevice):
+                m = _from_manifest(bus, a, bus_name, log) or m
+            if isinstance(m, UnknownDevice):
                 c.unknown_devices.append(m)
                 log("[3p] 0x%02X (bus %s): unknown board%s" % (
                     a, bus_name, (", could be: " + ", ".join(m.candidates)) if m.candidates else ""))
@@ -434,6 +455,21 @@ def attach(c, log=print, assign_map=None):
         c.thirdparty_rows = info.describe(c)
         _unload("info")
     return c.thirdparty
+
+
+def _from_manifest(bus, address, bus_name, log):
+    """The driver for a board only the manifest can name, or None."""
+    t = _manifest_type(address)
+    if t is None:
+        return None
+    try:
+        m = load(t)(bus, address, bus_name)
+        if m.setup():
+            m.CONFIDENCE = "manifest"   # the app: not "named by you", nothing to forget
+            return m
+    except Exception as e:
+        log("[3p] 0x%02X (bus %s): %s from the manifest: %r" % (address, bus_name, t, e))
+    return None
 
 
 def _saved_namings(sv, log):

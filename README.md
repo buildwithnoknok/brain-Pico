@@ -633,7 +633,7 @@ import noknok_thirdparty as tp
 c = Conductor()
 c.enumerate()                  # noknok modules first
 tp.attach(c)                   # then identify the boards: c.veml7700, c.tmp102, ... (lists, maybe empty)
-tp.assign(c, "soldered_pir", "A", 0x30)   # boards without an ID are named, never guessed
+tp.assign(c, "soldered_pir", "A", 0x30)   # name a board without an ID (see "Boards without an ID")
 
 light = c.veml7700[0]          # keep the object: it sets the chip up again after a power loss
 light.lux                      # None on an I2C hiccup, like noknok modules
@@ -653,7 +653,13 @@ tp.remember("A", 0x30, type="soldered_pir")   # what the app saves (Store); atta
 | `ads1115` | Adafruit 1085 / generic 4-channel ADC | 0x48-0x4B | register fingerprint | `a0`-`a3` (V) |
 | `msa311` | Adafruit 5309 / generic accelerometer | 0x62 | PART_ID | `acceleration` (m/s²) |
 | `ssd1306` | Adafruit 4440 0.91" OLED and compatibles | 0x3C / 0x3D | status byte (family) | `display`; `text()`, `show()` |
-| `soldered_pir` | Soldered PIR with easyC | 0x30-0x37 | none: `tp.assign()` only | `motion` |
+| `soldered_pir` | Soldered PIR with easyC | 0x30-0x37 | none: manifest, app or `tp.assign()` | `motion` |
+
+**Boards without an ID** (`noknok_thirdparty` 0.4.0 + `noknok_install` 1.1.0, DEV-367): when the product's manifest gives
+the board a fixed `address`, the install keeps it in the product record and `attach()` names the board itself, on either
+bus (`confidence: "manifest"`). Order per address: the name the user saved in the app, the chip's own ID, the manifest. A
+product installed before this change, or with a `script_url` only, has no addresses in its record: there the app or
+`tp.assign()` names the board, as before. Installing the product again adds them.
 
 RAM (`.mpy`, 18 Nov 2026): core 6.4 KB; each driver 1.0-2.3 KB, loaded only when its chip is
 present; all 7 boards 20.9 KB. Two identical chips on one address cannot be told apart (move one

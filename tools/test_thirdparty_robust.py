@@ -11,6 +11,9 @@
 #   xfer-*    - a transfer on a bus that was deinit'ed (ValueError / RuntimeError from
 #               try_lock or the transfer) returns None and marks the chip lost; OSError as
 #               before.
+#   mf-*      - DEV-367: a board without an ID is named from the manifest's fixed addresses
+#               (Store record "pslot"), on either bus; the user's naming and a chip's own ID
+#               win; old or broken records change nothing.
 #   veml-keep - VEML7700 recovery after a power loss keeps the product's autorange /
 #               start step (setup() without arguments reuses them).
 # Run from the repo root:   python -I tools/test_thirdparty_robust.py
@@ -116,6 +119,67 @@ check("saved-good", [m.TYPE for m in c.thirdparty] == ["soldered_pir"] and c.thi
 check("saved-logged", sum("skipped" in l for l in logs) == 4, [l for l in logs if "skipped" in l])
 check("saved-unknown", sorted(u.address for u in c.unknown_devices) == [0x31, 0x48],
       c.unknown_devices)
+
+# ── DEV-367: names from the manifest ──
+class TwoBus(Conductor):
+    def __init__(self, a, b):
+        Conductor.__init__(self, a)
+        self.b = b
+
+    def _buses(self):
+        return [("A", self.bus), ("B", self.b)]
+
+
+def named(record, a=None, b=None, saved=None):
+    """attach() with this Store content -> [(type, bus, address, confidence)], unknown addresses."""
+    STORE.clear()
+    if record is not None:
+        STORE["pslot"] = record
+    if saved:
+        STORE[tp.STORE_KEY] = saved
+    cc = TwoBus(Bus(a or {}), Bus(b or {}))
+    tp.attach(cc, log=lambda l: None)
+    return ([(m.TYPE, m.i2c_bus, m.address, m.CONFIDENCE) for m in cc.thirdparty],
+            [u.address for u in cc.unknown_devices], cc)
+
+
+PIR = {0x30: {None: b"\x00"}}
+REC = {"n": 0, "src": "x", "fp": "y", "boards": {"30": "soldered_pir", "62": "msa311", "10": "veml7700"}}
+_before = dict(STORE)
+for side in "AB":
+    r = named(REC, **{side.lower(): PIR})
+    check("mf-bus-" + side, r[0] == [("soldered_pir", side, 0x30, "manifest")] and r[1] == [], r[:2])
+    check("mf-list-" + side, len(r[2].soldered_pir) == 1
+          and r[2].thirdparty_rows[0]["confidence"] == "manifest", r[2].thirdparty_rows)
+r = named(REC, a=PIR, saved={"A-30": {"type": "soldered_pir"}})
+check("mf-user-wins", r[0] == [("soldered_pir", "A", 0x30, "user")], r[:2])
+_reg = tp.REGISTRY
+
+
+class OtherChip(tp.ThirdPartyModule):
+    TYPE, NAME, CONFIDENCE = "veml7700", "other chip with an ID", "id"
+
+    @classmethod
+    def identify(cls, i2c, address):
+        return tp._probe_reg(i2c, address, 0x0F, 1) == b"\x6c"
+
+
+_load = tp.load
+tp.REGISTRY = (("veml7700", (0x30,), True),) + _reg
+tp.load = lambda t: OtherChip if t == "veml7700" else _load(t)
+r = named(REC, a={0x30: {0x0F: b"\x6c"}})
+check("mf-id-wins", r[0] == [("veml7700", "A", 0x30, "id")], r[:2])
+tp.REGISTRY, tp.load = _reg, _load
+r = named(REC, a={0x62: {}, 0x10: {}})
+check("mf-id-boards", r[0] == [] and r[1] == [0x10, 0x62], r[:2])
+r = named(REC, a={0x31: {None: b"\x00"}})
+check("mf-other-addr", r[0] == [] and r[1] == [0x31], r[:2])
+for i, rec in enumerate((None, {"n": 0, "src": "x", "fp": "y"}, {"boards": None}, {"boards": ["30"]}, "junk",
+                         {"boards": {"30": "no_such"}}, {"boards": {"30": 5}}, {"boards": {"30": "tmp102"}})):
+    r = named(rec, a=PIR)
+    check("mf-old-%d" % i, r[0] == [] and r[1] == [0x30], (rec, r[:2]))
+STORE.clear()
+STORE.update(_before)
 
 # An explicit assign_map with a bad type (a product passing it by hand) must not raise either.
 logs = []

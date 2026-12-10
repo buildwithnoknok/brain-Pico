@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_thirdparty 0.4.0, noknok_install 1.1.0 - 2026-12-10
+
+- DEV-367 - the brain reads the fixed addresses of third-party boards from the product manifest. `noknok_install` keeps them (`modules_required` / `modules_optional` entries with `thirdparty` and `address`) in the product record (Store `pslot`, new optional key `boards`, e.g. `{"30": "soldered_pir"}`); `noknok_thirdparty.attach()` names a board WITHOUT an ID from it, on bus A and B, with `confidence: "manifest"`. The name a user saved in the app and a chip's own ID win. `noknok_main.py` / `code.py` unchanged. Products installed earlier work as before (no `boards` in their record). Tests: `test_thirdparty_robust.py` (mf-*), `test_dev120_install.py` (boards). Breaking: no.
+
 ## release brain-0.73 and image build guard (no version bump) - 2026-12-10
 
 - DEV-158 - Published the Pico 2 W brain image [`brain-0.73`](https://github.com/buildwithnoknok/brain-Pico/releases/tag/brain-0.73) (commit 6693711: code.py 0.73, noknok.py 1.43, CircuitPython 10.3.1; system release v1.6.0). A Git checkout with `core.autocrlf=true` (Git for Windows default) silently put CRLF files into a first build, which `check_release.py` caught; the release now holds the LF rebuild. `build_brain_uf2.py` refuses CRLF files in `software/`, `.gitattributes` checks out `.py` / `.toml` with LF. Bench (rig3, agent-hq): recovery boots and keeps the saved WiFi and module records, wipe opens the setup hotspot, file list = manifest. Breaking: no.

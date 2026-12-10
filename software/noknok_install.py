@@ -14,6 +14,8 @@
 #     slot to the product in the saved credentials: a slot whose src is not the product in
 #     wifi.json is not run (a new setup, a factory reset or a cut between the flip and the
 #     credentials save then downloads the product the credentials name).
+#   - DEV-367: "boards" in the record = the fixed addresses of the manifest's third-party boards
+#     ({"30": "soldered_pir"}). noknok_thirdparty.attach() names a board without an ID from it.
 #   - Only reviewed sources (D1, decided 4 Dec 2026): raw files of the public poc repo's main
 #     branch. A maker testing on their own brain adds their source in settings.toml
 #     (NOKNOK_DEV_SOURCES, comma separated https prefixes); that needs USB access to the
@@ -28,12 +30,13 @@
 import os
 import noknok as nk
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
 PRODUCT = "product.py"
 MAX_FILES = 8
+MAX_BOARDS = 8                  # fixed board addresses kept in the Store record (~22 bytes each)
 MAX_TOTAL = 128 * 1024          # bytes over all files (the brain's flash and RAM, not a policy)
 MAX_MANIFEST = 16 * 1024        # the biggest poc manifest is ~7 KB
 CHUNK = 1024
@@ -121,8 +124,26 @@ def plan_single(script_url):
     return [{"dest": PRODUCT, "url": script_url, "required": True}]
 
 
+def manifest_boards(m):
+    """DEV-367: {"30": "soldered_pir"} from the third-party entries with a fixed `address` in
+    modules_required / modules_optional. A bad entry is left out: it never stops an install."""
+    out = {}
+    for k in ("modules_required", "modules_optional"):
+        rows = m.get(k)
+        for r in rows if isinstance(rows, list) else ():
+            try:
+                t, a = r["type"], int(r["address"], 16)
+                if r.get("thirdparty") is True and isinstance(t, str) and len(t) <= 24 \
+                        and 0x08 <= a <= 0x77 and len(out) < MAX_BOARDS:
+                    out["%02x" % a] = t
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
+    return out
+
+
 def plan_manifest(m):
-    """The install plan from a product manifest's files[]. Raises InstallError."""
+    """The install plan from a product manifest's files[]. Raises InstallError. The product.py
+    entry also carries the manifest's fixed board addresses ("boards", DEV-367)."""
     files = m.get("files") if isinstance(m, dict) else None
     if not isinstance(files, list) or not files:
         raise InstallError("manifest has no files")
@@ -153,6 +174,11 @@ def plan_manifest(m):
         raise InstallError("manifest has no product.py")
     if total > MAX_TOTAL:
         raise InstallError("files are %d bytes, the limit is %d" % (total, MAX_TOTAL))
+    boards = manifest_boards(m)
+    if boards:
+        for e in out:
+            if e["dest"] == PRODUCT:
+                e["boards"] = boards
     return out
 
 
@@ -203,7 +229,7 @@ def fetch_manifest(session, url, timeout=30):
 # -- the slots ----------------------------------------------------------------------------
 
 def record():
-    """The active slot record {"n", "src", "fp"} or None (no slot install ever happened)."""
+    """The active slot record {"n", "src", "fp", maybe "boards"} or None (no slot install ever happened)."""
     v = nk.store().get(SLOT_KEY)
     return v if isinstance(v, dict) and v.get("n") in (0, 1) else None
 
@@ -365,6 +391,10 @@ def install(session, plan, src, log=print):
                     pass
                 return False, "%s: %s" % (e["dest"], why)
             log("[install] optional %s left out: %s" % (e["dest"], why))
-    nk.store().set(SLOT_KEY, {"n": n, "src": src, "fp": fingerprint(plan)})
+    new = {"n": n, "src": src, "fp": fingerprint(plan)}
+    for e in plan:
+        if e.get("boards"):
+            new["boards"] = e["boards"]
+    nk.store().set(SLOT_KEY, new)
     log("[install] product %s now runs from %s" % (src.rsplit("/", 1)[-1], folder))
     return True, None

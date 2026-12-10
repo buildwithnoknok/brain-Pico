@@ -14,6 +14,9 @@
 #   - noknok_main: provision refuses foreign sources (source_not_allowed), a manifest
 #     product runs from its slot only, never from another product's slot
 #
+#   - DEV-367: the manifest's fixed board addresses end up in the record ("boards"); bad
+#     entries are left out; the next product's record never keeps them
+#
 # Run from the repo root:   python -I tools/test_dev120_install.py
 
 import hashlib
@@ -223,6 +226,30 @@ ok, why = ni.install(Session(served(("product.py", PRODUCT2), ("helper.py", HELP
 check("second install -> slot p1, p0 untouched", ok and ni.record()["n"] == 1
       and slot_files(1) == ["helper.py", "product.py"] and len(slot_files(0)) == 3)
 check("  ...fingerprint differs from the first product", ni.record()["fp"] != rec["fp"])
+
+
+# DEV-367: fixed addresses of third-party boards
+tpb = dict(manifest(entry("product.py", PRODUCT)),
+           modules_required=[{"type": "buzzer", "count": 1}],
+           modules_optional=[{"type": "soldered_pir", "count": 1, "thirdparty": True, "address": "0x30"},
+                             {"type": "msa311", "count": 1, "thirdparty": True, "address": "0x62"},
+                             {"type": "tmp102", "count": 1, "thirdparty": True},
+                             {"type": "display", "count": 1, "address": "0x20"},
+                             {"type": "x", "thirdparty": True, "address": "zz"},
+                             {"type": "x", "thirdparty": True, "address": 48},
+                             {"type": "x", "thirdparty": True, "address": "0x7f"}, "junk", None])
+keep = dict(ni.record())
+want = {"30": "soldered_pir", "62": "msa311"}
+check("boards: only third-party entries with a good address", ni.manifest_boards(tpb) == want, ni.manifest_boards(tpb))
+check("boards: no lists / broken lists -> none", ni.manifest_boards({}) == {}
+      and ni.manifest_boards({"modules_required": "x", "modules_optional": {"a": 1}}) == {})
+for _ in range(2):                  # twice: the slot order for the tests below stays the same
+    ok, why = ni.install(Session(served(("product.py", PRODUCT))), ni.plan_manifest(tpb), SRC_A, log)
+    check("boards: in the record after the install", ok and ni.record().get("boards") == want, ni.record())
+for _ in range(2):
+    ok, why = ni.install(Session(served(("product.py", PRODUCT2), ("helper.py", HELPER))), plan2, SRC_B, log)
+    check("boards: gone with the next product", ok and "boards" not in ni.record(), ni.record())
+check("boards: record as before", ni.record() == keep, (ni.record(), keep))
 
 
 def refused_install(name, files, plan_, why_part):
