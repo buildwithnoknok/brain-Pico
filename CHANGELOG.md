@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_clock 1.1.0 - 2026-12-11
+
+- DEV-370 - Manual time fallback for brains without internet at power-on. `Clock.source` says where the time came from (`ntp` / `manual` / `none`); `set_manual(utc)` and `set_local(h, m, zone)` (a product's knob menu) set the RTC by hand, but are REFUSED while the source is `ntp` (a fallback, never an override), and the next good NTP re-sync switches a manual time back to `ntp`. A manual time is lost at power-off (no battery-backed clock). New /rpc ops `clock.get` / `clock.set`, registered by `noknok_clock` itself at the first `clock()` call, so they exist only while a clock product runs; `noknok.py` and `noknok_main.py` unchanged (DEV-337). Docs: `provisioning-http-api.md` /rpc table, `device-protocol.md`. Tests: new `tools/test_dev370_manual_clock.py` (25 checks), `test_dev296_clock.py` unchanged and passing. Ships with the next brain image. Breaking: no.
+
 ## noknok_thirdparty 0.4.0, noknok_install 1.1.0 - 2026-12-10
 
 - DEV-367 - the brain reads the fixed addresses of third-party boards from the product manifest. `noknok_install` keeps them (`modules_required` / `modules_optional` entries with `thirdparty` and `address`) in the product record (Store `pslot`, new optional key `boards`, e.g. `{"30": "soldered_pir"}`); `noknok_thirdparty.attach()` names a board WITHOUT an ID from it, on bus A and B, with `confidence: "manifest"`. The name a user saved in the app and a chip's own ID win. `noknok_main.py` / `code.py` unchanged. Products installed earlier work as before (no `boards` in their record). Tests: `test_thirdparty_robust.py` (mf-*), `test_dev120_install.py` (boards). Breaking: no.

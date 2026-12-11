@@ -24,12 +24,20 @@ sync is retried every RETRY_S (15 min); never within QUIET_S (30 s) of other net
 (noknok_feeds calls note_net()); queued through rpc.defer so it runs alone, outside any module
 transaction, bounded to 2 s. New: the clock is seeded from the boot sync of the same VM, so a
 product start never triggers an NTP call, and the first try without a boot sync waits RETRY_S.
+
+MANUAL TIME FALLBACK (DEV-370): without internet at power-on the clock can be set by hand, from
+the app (/rpc op `clock.set`, the phone's UTC) or from a product's own menu (set_local()). It is
+a FALLBACK, never an override: it is refused while the time came from NTP, and the next good NTP
+sync replaces it. `clk.source` says where the time came from: "ntp", "manual" or "none". A manual
+time is lost at power-off (no battery-backed clock). Products show it differently (Smart Alarm:
+amber digits). The ops `clock.get` / `clock.set` are registered here, by the first clock() call,
+so only brains running a clock product offer them (the app shows its clock card only then).
 """
 
 import sys
 import time
 
-__version__ = "1.0.0"   # 1.0.0: DEV-296 redo - Clock moved out of noknok.py (DEV-337)
+__version__ = "1.1.0"   # 1.1.0: DEV-370 manual time fallback (source, set_manual, clock.get/set); 1.0.0: DEV-296 redo (DEV-337)
 
 
 def _days(y, m, d):
@@ -86,6 +94,13 @@ class Clock:
         self._net_at = None
         self._syncer = None     # fn(timeout) -> bool
         self._dst = {}
+        # DEV-370: where the time came from. A valid RTC without a sync in this VM (soft reload
+        # after a manual set, or a sync we did not see) counts as "manual" until NTP confirms it.
+        if synced_at is not None:
+            self.source = "ntp"
+        else:
+            self.source = "manual" if self.ok else "none"
+        self.manual_at = None   # time.monotonic() of the last manual set
 
     @property
     def ok(self):
@@ -138,6 +153,40 @@ class Clock:
         t = self.local(utc, zone)
         return None if t is None else (t.tm_hour, t.tm_min)
 
+    # ── manual time fallback (DEV-370) ──────────────────────────────────────
+
+    MAX_UTC = 4102444800        # 2100-01-01: anything later is a typo / bad phone clock
+
+    def set_manual(self, utc, now=None):
+        """Set the clock by hand to UTC epoch `utc`. A FALLBACK: refused (returns False) while
+        the time came from NTP. Raises ValueError for an impossible time."""
+        utc = int(utc)
+        if not self.VALID_AFTER < utc < self.MAX_UTC:
+            raise ValueError("utc out of range")
+        if self.source == "ntp":
+            return False
+        _set_rtc(utc)
+        self.source = "manual"
+        self.manual_at = time.monotonic() if now is None else now
+        return True
+
+    def set_local(self, hour, minute, zone=None):
+        """Set the clock by hand from a local wall time (a product's knob menu). Keeps today's
+        local date when the clock has one; without any date it uses a fixed one (only hours and
+        minutes matter to a clock product, summer time may then switch on the wrong day).
+        Same rules as set_manual()."""
+        utc = self.now()
+        base = utc if utc is not None else self.VALID_AFTER + 86400   # Nov 2023, any fixed day
+        local = base + self.offset(base, zone)
+        day = local - local % 86400                    # local midnight, in "local seconds"
+        want = day + int(hour) % 24 * 3600 + int(minute) % 60 * 60
+        guess = want - self.offset(want, zone)
+        return self.set_manual(want - self.offset(guess, zone))
+
+    def state(self):
+        """What clock.get reports: {"utc": epoch or None, "source": ...}."""
+        return {"utc": self.now(), "source": self.source}
+
     # ── re-sync bookkeeping ──────────────────────────────────────────────────
 
     def set_syncer(self, fn):
@@ -176,9 +225,16 @@ class Clock:
         if good:
             self.synced_at = time.monotonic()
             self.syncs += 1
+            self.source = "ntp"     # DEV-370: NTP always replaces a manual time
         else:
             self.fails += 1
         return good
+
+
+def _set_rtc(utc):
+    """Write the RTC (CircuitPython: time.localtime() IS UTC). Host / tests: replace this."""
+    import rtc
+    rtc.RTC().datetime = time.localtime(utc)
 
 
 # ── Wiring into the running brain (noknok_main = the body of code.py) ─────────
@@ -209,6 +265,29 @@ def _job():
                % ("done" if good else "failed", time.monotonic() - t0, ck.syncs, ck.fails))
 
 
+def _op_get(args, msg):
+    """/rpc clock.get -> {"utc": epoch or null, "source": "ntp" | "manual" | "none"}."""
+    return _clock.state()
+
+
+def _op_set(args, msg):
+    """/rpc clock.set {"utc": epoch} -> {"applied": bool, "utc", "source"}. Not applied while
+    the time came from NTP (a fallback, never an override)."""
+    rpc = sys.modules.get("noknok_rpc")
+    try:
+        applied = _clock.set_manual(args.get("utc"))
+    except (TypeError, ValueError):
+        if rpc is not None:
+            raise rpc.RpcError("bad utc")
+        raise
+    nm = _brain()
+    if nm is not None and applied:
+        nm.log("[clock] set by hand (app) - fallback until the next NTP sync")
+    out = _clock.state()
+    out["applied"] = applied
+    return out
+
+
 def _tick():
     """Called from code.py's _service() (the drivers' servicing slot). Cheap when not due."""
     if _clock.due():
@@ -232,6 +311,14 @@ def clock():
         if tasks is not None:
             _clock.set_syncer(_ntp)
             tasks.append(_tick)
+        rpc = sys.modules.get("noknok_rpc")
+        if rpc is not None and hasattr(rpc, "dispatcher"):
+            try:
+                d = rpc.dispatcher()
+                d.register("clock.get", _op_get)
+                d.register("clock.set", _op_set)
+            except Exception:
+                pass
         nk = sys.modules.get("noknok")
         c = nk.conductor() if nk is not None and hasattr(nk, "conductor") else None
         if c is not None:
