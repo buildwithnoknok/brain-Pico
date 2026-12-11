@@ -30,7 +30,7 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | `config_schema` v2 and `c.settings` (product and device scope) | Shipped |
 | Authorisation of `/rpc` | **Not built.** `Dispatcher.authorize` exists as a hook and nothing sets it (see section 5) |
 | `status`: per-module installed-vs-published firmware state | **Not built** (the op returns modules, events, strikes and link state only) |
-| `clock.get` / `clock.set` (manual time fallback) | Shipped (noknok_clock 1.1.0, DEV-370): registered by `noknok_clock` when a clock product runs; `clock.set` is refused while the time came from NTP. Time zones stay a product setting (`timezone`, noknok_clock zone ids), not a device setting |
+| `clock.get` / `clock.set` (time set by hand) | Shipped (noknok_clock 1.2.0, DEV-370): registered by `noknok_clock` when a clock product runs; a time set by hand is always accepted and kept as an offset to internet time (saved in the Store). Time zones stay a product setting (`timezone`, noknok_clock zone ids), not a device setting |
 | Device status alerts and codes, power facts, settings state (ADR-008) | **Planned, not built** (DEV-210/211/212): names and values in [provisioning-http-api.md](provisioning-http-api.md#planned-device-status-alerts-and-codes-adr-008---not-built-yet) |
 | BLE setup carrier (NUS, `session.start`, encrypted frames, setup code) | Shipped on **ESP32-S3 brains only, setup mode only** (code.py 0.59, noknok_ble 2.0.0, DEV-274/277). Pico 2 W: no BLE, hotspot only. See section 3 |
 | Setup route discovery (`hello.setup.routes`) | Shipped (code.py 0.71, DEV-324): `["hotspot"]` on the Pico, `["hotspot", "ble"]` on the S3; the customer picks the route in the app. See section 3.2 |
