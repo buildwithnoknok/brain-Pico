@@ -44,6 +44,14 @@ over I2C.
 | `bench_lamp16.py` | Runs a real product script (`/lamp16_product.py`) unmodified and plays the app between its loop turns — product + settings test **without WiFi**. |
 | `../tools/usb_sim.py` / `../tools/usb_hw_leds16.py` | USB driver on the desktop: fake USB bus (39 checks) / the real driver against a module plugged straight into a Pi or PC via its CDC port (fast-host stress test). |
 
+**Adding a brain feature? Read ADR-016 first** (Confluence SD 146276353, "Brain stays lean"). `noknok.py` and
+`noknok_main.py` grow only for what EVERY product needs: every line there costs every product heap, and the WiFi chip
+shares that heap (DEV-337: the brain went deaf after power-up). An optional feature is its own module
+`software/noknok_<feature>.py` (shipped as `.mpy`), imported only by the products that use it, and it wires itself into
+the running brain via `sys.modules`: `/rpc` ops with `noknok_rpc.dispatcher().register(...)`, periodic work with
+`noknok_main.service_tasks.append(tick)`, blocking work with `noknok_rpc.defer(fn)`. Clients find such ops in
+`hello.ops`. Template: `noknok_clock.py` (functions `clock()`, `_tick()`, `_op_get()`).
+
 ## Provisioning (PoC Step 1 — done)
 
 First boot: Pico starts a WiFi AP `noknok-setup-xxxx` and serves a captive-portal setup page. `xxxx` is the brain's short id, the same 4 hex digits as its network name
