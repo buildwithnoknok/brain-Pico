@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## CircuitPython build CI (tools, no version bump) - 2026-12-13
+
+- DEV-182 - `tools/cpbuild/` + `.github/workflows/cp-build.yml`: builds UNCHANGED CircuitPython 10.3.1 for the Pico 2 W
+  (Arm GNU 15.2.Rel1, empty patch series `tools/cpbuild/patches/`) twice and compares the two images with each other and
+  with Adafruit's official image (`compare_uf2.py`: differing ranges and their symbols). Reproducible: run a == run b.
+  Two upstream build-order effects are neutralised without touching CircuitPython's source: the ulab source list
+  (an unsorted `find` in py.mk, so link and qstr order depend on the filesystem) is passed sorted on the make command
+  line, and gzip headers of the web-workflow files get `SOURCE_DATE_EPOCH` (a build-environment shim). Against the
+  official image: same size; the differences are the 11 gzip timestamps and the ulab block (Adafruit's own unsorted
+  order). The shipped brain image stays the official one. Breaking: no.
+
 ## code.py 0.76 - 2026-12-13
 
 - DEV-344 - Before the product starts, the brain drops the libraries only its boot uses (adafruit_ntp, module_flasher, noknok_install, noknok_fetch, traceback) from `sys.modules` and collects, so the product gets that memory. It logs the heap before/after and what stays loaded (`[mem] product start ...`, `[mem] loaded: ...`). No trial allocation (DEV-335). Measured on rig3 (Pico 2 W, Button Light): +6000 B free at product start (104080 -> 110080); `noknok_install`/`noknok_fetch` add more on a boot that downloaded. New test `tools/test_dev344_boot_only_unload.py`; `test_dev243_write_errors.py` accepts code.py >= 0.75. Breaking: no.
