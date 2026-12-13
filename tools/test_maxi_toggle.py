@@ -20,8 +20,11 @@ import os
 import sys
 import types
 
-script = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "poc", "scripts", "smart_lamp_maxi.py")
+# poc DEV-364 (ADR-015): scripts/<name>.py is a one-line stub; the product source is scripts/src/<name>.py
+_POC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "poc", "scripts")
+script = sys.argv[1] if len(sys.argv) > 1 else next(
+    (p for p in (os.path.join(_POC, "src", "smart_lamp_maxi.py"), os.path.join(_POC, "smart_lamp_maxi.py"))
+     if os.path.exists(p)), os.path.join(_POC, "src", "smart_lamp_maxi.py"))
 
 
 class Clock:

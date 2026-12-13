@@ -10,7 +10,8 @@
 import sys, os, types, calendar, json, traceback
 
 BP = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(BP, "..", "..", "poc", "scripts", "smart_alarm_maxi.py")
+# poc DEV-364 (ADR-015): scripts/<name>.py is a one-line stub; the product source is scripts/src/<name>.py
+SCRIPT = os.path.join(BP, "..", "..", "poc", "scripts", "src", "smart_alarm_maxi.py")
 OUT = os.environ.get("SIM_PNG_DIR")   # set it to get PNG screenshots (needs Pillow)
 sys.path.insert(0, BP)
 import display_sim

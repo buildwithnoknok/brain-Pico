@@ -15,8 +15,11 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-script = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    HERE, "..", "..", "poc", "scripts", "smart_lamp_maxi.py")
+# poc DEV-364 (ADR-015): scripts/<name>.py is a one-line stub; the product source is scripts/src/<name>.py
+_POC = os.path.join(HERE, "..", "..", "poc", "scripts")
+script = sys.argv[1] if len(sys.argv) > 1 else next(
+    (p for p in (os.path.join(_POC, "src", "smart_lamp_maxi.py"), os.path.join(_POC, "smart_lamp_maxi.py"))
+     if os.path.exists(p)), os.path.join(_POC, "src", "smart_lamp_maxi.py"))
 try:
     ZoneInfo("Europe/Zurich")
 except Exception:                               # Windows Python ships no tz database
