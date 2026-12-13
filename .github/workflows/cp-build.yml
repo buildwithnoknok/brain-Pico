@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# DEV-182 (ADR-007 step 1): build CircuitPython for the Pico 2 W brain from upstream + our patch series
+# (tools/cpbuild/patches, empty today) twice, check both builds are byte-identical, and compare with
+# Adafruit's official image. Manual start (Actions tab or `gh workflow run cp-build.yml -f tag=10.3.1`),
+# or on a push that changes tools/cpbuild/.
+name: cp-build
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: CircuitPython tag
+        default: "10.3.1"
+  push:
+    branches: [main]
+    paths: ["tools/cpbuild/**", ".github/workflows/cp-build.yml"]
+permissions:
+  contents: read
+env:
+  TAG: ${{ github.event.inputs.tag || '10.3.1' }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        run: [a, b]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: build
+        run: bash tools/cpbuild/build.sh "$TAG" "$RUNNER_TEMP/cpw"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp-${{ env.TAG }}-pico2w-${{ matrix.run }}
+          path: ${{ runner.temp }}/cpw/out/
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: tools
+        run: sudo apt-get install -y -qq binutils-arm-none-eabi >/dev/null
+      - name: reproducible (run a == run b)
+        run: |
+          cmp art/cp-$TAG-pico2w-a/firmware.uf2 art/cp-$TAG-pico2w-b/firmware.uf2 && echo "REPRODUCIBLE: the two builds are identical" | tee -a $GITHUB_STEP_SUMMARY
+      - name: compare with the official image
+        run: |
+          curl -fsSL -o official.uf2 "https://downloads.circuitpython.org/bin/raspberry_pi_pico2_w/en_US/adafruit-circuitpython-raspberry_pi_pico2_w-en_US-$TAG.uf2"
+          python3 tools/cpbuild/compare_uf2.py art/cp-$TAG-pico2w-a/firmware.uf2 official.uf2 \
+            --elf art/cp-$TAG-pico2w-a/firmware.elf | tee report.txt || true
+          { echo '```'; cat report.txt; echo '```'; } >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare-report-${{ env.TAG }}
+          path: report.txt
