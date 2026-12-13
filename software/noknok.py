@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.43"   # 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.44"   # 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -5300,6 +5300,7 @@ class NoknokDisplay:
         self._fallback  = (self._FALLBACK_W, self._FALLBACK_H)
         self._info_next = 0.0     # monotonic time of the next GET_INFO try after a failure
         self._info_warned = False # "GET_INFO failed" is logged once
+        self._pending_err = 0     # DEV-153: error byte a wait_ready() poll read, kept for status()
         self._bg        = BLACK   # last clear() colour = default text background
         self._backlight = None    # last level we set (0-255), for role_cue()
         self.auto_wait  = True    # wait for the module to finish before each draw
@@ -5361,11 +5362,18 @@ class NoknokDisplay:
     # ── Status ────────────────────────────────────────────────────────────────
 
     def status(self):
-        """Return (busy, last_error) from the module, or (False, None) on error."""
+        """Return (busy, error) from the module, or (False, None) on an I2C error.
+        `error` is the first error code since the last status() call, 0 = none.
+        Display fw 0.7.1+ clears its error byte on every read, and the driver's
+        own wait_ready() polls read it before each draw; those polls keep a code
+        they see, so an error from an earlier command in a sequence is not lost
+        (DEV-153). Reported once: the next status() starts from 0 again."""
         buf = self._read_raw(2)
         if buf is None:
-            return (False, None)
-        return (bool(buf[0] & 0x01), buf[1])
+            return (False, None)         # the pending code waits for a good read
+        err = self._pending_err or buf[1]
+        self._pending_err = 0
+        return (bool(buf[0] & 0x01), err)
 
     def wait_ready(self, timeout=1.0):
         """Block until the module has finished drawing. Returns True if it is
@@ -5375,6 +5383,8 @@ class NoknokDisplay:
             buf = self._read_raw(2)
             if buf is None:
                 return False
+            if buf[1] and not self._pending_err:
+                self._pending_err = buf[1]   # DEV-153: read-to-clear, keep it for status()
             if not (buf[0] & 0x01):
                 return True
             time.sleep(0.002)

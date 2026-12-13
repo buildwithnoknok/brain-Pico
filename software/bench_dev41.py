@@ -13,9 +13,10 @@
 # runs this file against tools/display_sim.py's virtual module.
 #
 # Error byte: on display fw 0.7.1+ (DEV-44) it is READ-TO-CLEAR, and the driver
-# reads it in wait_ready() before every draw and drops it. So a plain d.status()
-# after a step only shows the step's LAST command. ErrorTap below records every
-# error byte any read sees, so each step reports all its errors. (On fw <= 0.7.0
+# reads it in wait_ready() before every draw. Since noknok.py 1.44 (DEV-153) the
+# driver keeps the first code those polls see and d.status() reports it; before,
+# it was dropped and d.status() only showed the step's LAST command. ErrorTap below
+# still records every error byte any read sees, as a second check. (On fw <= 0.7.0
 # the byte was sticky: start from a freshly power-cycled module there.)
 # Error 4 mid-run = blit data without a blit (the old lost-command race, DEV-41).
 
