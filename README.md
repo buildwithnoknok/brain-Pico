@@ -339,13 +339,17 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (`/data`), as module `product`, not `exec()`'d from one string: the import compiles from the
   file in small chunks, so a big product (Smart Lamp Maxi, 37 KB) no longer needs a block the
   size of its source. A product script must therefore not rely on `__name__ == "__main__"`.
-- **Room for HTTPS at boot (DEV-331, code.py 0.63, Pico only):** CircuitPython's TLS takes its
-  buffers from the Python heap and needs one large free block. `main()` holds a 64 KB block from
-  before the Store's first load until right before the OTA pass or a product download (and
-  frees it at the latest when the product, the setup hotspot or safe idle starts), so the
-  Store's objects cannot cut the heap's big free block into pieces too small for TLS. Without
-  it, the daily module update pass was skipped on every boot (`module registry unavailable
-  (MemoryError())`). ESP32-S3 brains take no block (their TLS memory is outside the Python heap).
+- **Room for HTTPS at boot (DEV-331 code.py 0.63, DEV-335 code.py 0.67, Pico only):** CircuitPython's TLS takes its
+  buffers from the Python heap and needs one large free block. The brain holds a 64 KB block from
+  before the Store's first load until right before the HTTPS work, so the Store's objects cannot cut
+  the heap's big free block into pieces too small for TLS (without it the daily module update pass
+  was skipped on every boot: `module registry unavailable (MemoryError())`). **Only in a "TLS run"**
+  (DEV-335): a boot that finds HTTPS work to do (the daily module update check, a product switch, a
+  missing product) sets `nvm[25]` and reloads; the next run takes the block, does the work and always
+  reloads (or hard-resets) before the product. A parked brain (three crashes) also takes it. The
+  product never runs in a VM that held the block: holding it there left the brain deaf on the
+  network and the product short of memory (DEV-335 / DEV-334). ESP32-S3 brains take no block
+  (their TLS memory is outside the Python heap).
 - **Boot-only libraries out before the product (DEV-344, code.py 0.76):** right before the product
   starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `adafruit_ntp`,
   `module_flasher`, `noknok_install`, `noknok_fetch`, `traceback`) from `sys.modules`, collects, and
@@ -394,7 +398,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   `noknok_events.txt` are gone (an old `noknok_state.json` is imported once, read-only). See
   *Filesystem policy* and DEV-18 for why this matters on an unjournaled FAT filesystem.
 - **Image integrity + offline rescue cache.** Downloads are checked against `index.json`
-  `size`/`crc32` before touching a module, and every fetched image is kept on the Pico with a
+  `size`/`crc32` before touching a module (an index without both is skipped, code.py 0.77), and every fetched image is kept on the Pico with a
   sidecar so a module parked after a power cut is rescued with no internet.
 
 Earlier features:

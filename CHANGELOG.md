@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.77 - 2026-12-13
+
+- DEV-377 - a module firmware index without `size` or `crc32` is now skipped (log line, like one without version / url).
+  Before, `_resolve_module_firmware()` only logged it and the image went onto the module unchecked (the download check and
+  the cache sidecar skip a value that is None), although this README promises the check. No effect on today's modules: all 7
+  published indexes carry both. Host test `tools/test_index_integrity.py` (4 of 5 checks failed before). Breaking: no.
+- DEV-378 - README: "Room for HTTPS at boot" now describes the DEV-335 TLS run (the 64 KB block is held only in a run that
+  does HTTPS work and reloads before the product), not the 0.63 behaviour. Docs only.
+
 ## noknok_feeds 0.3.1 - 2026-12-13
 
 - DEV-281 - robustness review of the data feeds (timeouts, no network, bad data). Found with new host tests and a random

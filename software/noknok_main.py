@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.75 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.77 (Sue, Explorer): DEV-377 (docs-vs-code review) - a module firmware index without size or crc32 is skipped
+#   (was: logged, then installed unchecked although the README promises the check). Test tools/test_index_integrity.py.
 # v0.76 (Sue, Explorer): DEV-344 - more heap for the product. Right before product.py starts, the libraries only
 #   the boot needs (BOOT_ONLY_MODULES: NTP, module flasher, product installer, firmware fetch, traceback) are
 #   dropped from sys.modules and collected, so their code no longer sits in the product's heap. A later use
@@ -650,7 +652,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.76"
+CODE_VERSION = "0.77"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -2658,13 +2660,17 @@ def _resolve_module_firmware(session, module_firmware):
                 f"minimum {minimum} — skipping")
             continue
 
+        # No image without its checksum (code.py 0.77): the download check and the cache
+        # sidecar skip a value that is None, so an index without size/crc32 used to put an
+        # unchecked image on the module. Every published index has both (13 Dec 2026).
+        if index.get("size") is None or index.get("crc32") is None:
+            log(f"[fw] {mtype}: index has no size/crc32 — skipping (an image is never "
+                f"installed unchecked; add them to firmware/index.json)")
+            continue
         resolved[mtype] = {"version": version, "url": url,
                            "layout": index.get("layout"),
                            "size":   index.get("size"),
                            "crc32":  index.get("crc32")}
-        if index.get("size") is None or index.get("crc32") is None:
-            log(f"[fw] {mtype}: index has no size/crc32 — download will not be "
-                f"integrity-checked (add them to firmware/index.json)")
         log(f"[fw] {mtype}: current is {version} (min {minimum or 'none'}, "
             f"layout {index.get('layout', '-')})")
     return resolved, stage1
