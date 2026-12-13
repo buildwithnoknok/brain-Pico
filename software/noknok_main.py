@@ -1,6 +1,12 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.75 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.76 (Sue, Explorer): DEV-344 - more heap for the product. Right before product.py starts, the libraries only
+#   the boot needs (BOOT_ONLY_MODULES: NTP, module flasher, product installer, firmware fetch, traceback) are
+#   dropped from sys.modules and collected, so their code no longer sits in the product's heap. A later use
+#   (NTP after a rejoin, an OTA pass) simply imports again. New log line "[mem] product start" with the free
+#   heap before / after and what is still loaded (gc numbers only: no trial allocation, which could grow the
+#   heap into the WiFi chip's memory, DEV-335).
 # v0.75 (Sam, Explorer): DEV-243 item 1.3 - a product download that cannot be written was always logged as
 #   "filesystem read-only", whatever the real OSError was (a full drive, a missing folder). _stream_to_tmp() now
 #   says "readonly" only for EROFS (30); any other open/write error is logged with its errno and the download
@@ -644,7 +650,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.75"
+CODE_VERSION = "0.76"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3662,6 +3668,30 @@ def _boot_hold_reset_check():
 
 # ── Main flow ──────────────────────────────────────────────────────────────────
 
+# DEV-344: libraries the boot path imports but the running product never needs from the brain.
+# Only modules WITHOUT module-level state are listed (a re-import must give the same behaviour):
+# adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
+# noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
+# imports one of them itself (or a later NTP / OTA step) gets it again from the file.
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_fetch", "traceback")
+
+def _unload_boot_only():
+    """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
+    No trial allocation here: a large bytearray probe can make CircuitPython add a heap area
+    from the WiFi chip's memory (DEV-335), so only gc numbers are logged."""
+    import sys
+    gc.collect()
+    before = gc.mem_free()
+    dropped = [n for n in BOOT_ONLY_MODULES if sys.modules.pop(n, None) is not None]
+    gc.collect()
+    after = gc.mem_free()
+    log("[mem] product start: free %d -> %d (+%d), in use %d, dropped %s"
+        % (before, after, after - before, gc.mem_alloc(), ",".join(dropped) or "-"))
+    names = sorted(sys.modules)                  # short lines: a long one is cut on the console
+    for i in range(0, len(names), 6):
+        log("[mem] loaded: " + ",".join(names[i:i + 6]))
+
+
 def _start_product(path):
     """Run the product script by IMPORTING it, not exec(open().read()) (DEV-302).
     exec() needs the whole source as ONE string first: the 37 KB Smart Lamp Maxi
@@ -3699,6 +3729,10 @@ def run_product(connected):
         _crash_clear_at = time.monotonic() + CRASH_STABLE_S  # DEV-282: so do the strikes
     log(f"[boot] product.py present — running {product_script_path()}"
         + (f" (strike {strikes}/{CRASH_MAX})" if strikes else ""))
+    try:
+        _unload_boot_only()              # DEV-344: boot-only libraries out of the product's heap
+    except Exception as e:
+        log(f"[mem] unload skipped: {e!r}")
     try:
         _start_product(product_script_path())
         # A product that returns is a product that stopped: treat like a crash

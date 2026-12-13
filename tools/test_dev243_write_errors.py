@@ -61,7 +61,8 @@ def check(name, cond, extra=""):
 src = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read().rstrip()
 ns = {"__name__": "code_under_test"}
 exec(compile(src, "noknok_main.py", "exec"), ns)
-check("CODE_VERSION is 0.75", ns["CODE_VERSION"] == "0.75", ns["CODE_VERSION"])
+check("CODE_VERSION is 0.75 or newer", tuple(int(x) for x in ns["CODE_VERSION"].split(".")) >= (0, 75),
+      ns["CODE_VERSION"])
 
 logs = []
 ns["log"] = logs.append

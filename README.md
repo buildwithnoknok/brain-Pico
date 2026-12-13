@@ -346,6 +346,13 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   Store's objects cannot cut the heap's big free block into pieces too small for TLS. Without
   it, the daily module update pass was skipped on every boot (`module registry unavailable
   (MemoryError())`). ESP32-S3 brains take no block (their TLS memory is outside the Python heap).
+- **Boot-only libraries out before the product (DEV-344, code.py 0.76):** right before the product
+  starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `adafruit_ntp`,
+  `module_flasher`, `noknok_install`, `noknok_fetch`, `traceback`) from `sys.modules`, collects, and
+  logs `[mem] product start: free A -> B (+D), in use U, dropped ...` plus `[mem] loaded: ...` lines
+  (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
+  what stays is the brain itself (`noknok_main` ~51 KB, `noknok` ~68 KB as .mpy) and the app channel.
+  A product that imports one of those libraries itself just loads it again.
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
   lives in `microcontroller.nvm` and clears on a real power-on, and (code.py 0.74, DEV-282) after the
   product has run 10 min since its last restart, so rare faults hours apart (a USB module dropping

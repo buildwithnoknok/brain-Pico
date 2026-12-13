@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.76 - 2026-12-13
+
+- DEV-344 - Before the product starts, the brain drops the libraries only its boot uses (adafruit_ntp, module_flasher, noknok_install, noknok_fetch, traceback) from `sys.modules` and collects, so the product gets that memory. It logs the heap before/after and what stays loaded (`[mem] product start ...`, `[mem] loaded: ...`). No trial allocation (DEV-335). Measured on rig3 (Pico 2 W, Button Light): +6000 B free at product start (104080 -> 110080); `noknok_install`/`noknok_fetch` add more on a boot that downloaded. New test `tools/test_dev344_boot_only_unload.py`; `test_dev243_write_errors.py` accepts code.py >= 0.75. Breaking: no.
+
 ## noknok_ble_session 1.1.0 - 2026-12-13
 
 - DEV-301 - The BLE setup session (ESP32-S3 brains) uses CircuitPython's `hashlib` for SHA-256 again when the board
