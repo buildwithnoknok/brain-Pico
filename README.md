@@ -347,7 +347,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   it, the daily module update pass was skipped on every boot (`module registry unavailable
   (MemoryError())`). ESP32-S3 brains take no block (their TLS memory is outside the Python heap).
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
-  lives in `microcontroller.nvm` and clears on a real power-on. After three, a clean boot parks
+  lives in `microcontroller.nvm` and clears on a real power-on, and (code.py 0.74, DEV-282) after the
+  product has run 10 min since its last restart, so rare faults hours apart (a USB module dropping
+  out, a loose cable) never add up to a parked lamp; a fault that repeats within minutes still parks.
+  Test: `tools/test_dev282_strike_decay.py`. After three, a clean boot parks
   in a safe idle that still answers the knob-hold factory reset and, if online, fetches a fresh
   `product.py` once — acting on it only if it differs. (It used to end at "Code done running".)
   Since code.py 0.64 (DEV-199) that check streams the published script against the file on

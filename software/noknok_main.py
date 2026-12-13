@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.73 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.74 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.74 (Sue, Explorer): DEV-282 - crash strikes decay. A product that has run CRASH_STABLE_S (10 min) since
+#   its last crash sets the strike count back to 0 (one nvm write + one [CRASH] event), like the DEV-154
+#   safe-mode count. Three transient faults hours apart (a USB module dropping out, DEV-303) no longer
+#   add up to a parked lamp; a fault that repeats within minutes still parks after CRASH_MAX.
 # v0.73 (Sam): DEV-338 - boot-path guard. An exception outside the product (switch, install, OTA,
 #   enumeration) ended code.py: the brain sat at "Code done running", off the network until a power cut
 #   (S3 DevKitC, 0.68 switch hit the DEV-336 hashlib error). main() now counts it as a strike and
@@ -636,7 +640,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.73"
+CODE_VERSION = "0.74"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3179,9 +3183,15 @@ def rescue_offline():
 # the clean boot goes straight to a safe idle that still answers the factory-
 # reset gesture (DEV-7), rather than a dead "Code done running" prompt the
 # customer cannot see.
+# The count decays (DEV-282): once the product has run CRASH_STABLE_S since its
+# last crash, the count goes back to 0, so three unrelated faults hours or days
+# apart (a USB module dropping out, a cable) never add up to a parked lamp. A
+# fault that repeats within minutes still parks after CRASH_MAX.
 CRASH_NVM_INDEX  = 0            # one byte
 CRASH_MAX        = 3
 CRASH_MAGIC      = 0xC0         # high bits mark "this byte is ours"
+CRASH_STABLE_S   = 600          # DEV-282: product run that clears the strikes
+_crash_clear_at  = None         # monotonic time to clear the strikes while the product runs
 
 def _crash_count():
     try:
@@ -3294,13 +3304,20 @@ service_tasks = []   # DEV-296: cheap checks a library adds (noknok_clock append
 
 def _service():
     """The drivers' servicing slot (noknok.set_service_hook): the app channel, and
-    once SM_STABLE_S after the product started, the safe-mode count back to 0."""
-    global _sm_clear_at
+    once SM_STABLE_S after the product started, the safe-mode count back to 0,
+    and once CRASH_STABLE_S after it started, the crash strikes (DEV-282)."""
+    global _sm_clear_at, _crash_clear_at
     rpc.service()
     if _sm_clear_at is not None and time.monotonic() >= _sm_clear_at:
         _sm_clear_at = None
         _sm_clear()
         log("[safe] product ran %d s - safe-mode restart count back to 0" % SM_STABLE_S)
+    if _crash_clear_at is not None and time.monotonic() >= _crash_clear_at:
+        _crash_clear_at = None           # DEV-282: a stable run forgives earlier strikes
+        n = _crash_count()
+        if n:
+            _set_crash_count(0)
+            event("[CRASH] product ran %d s - strike count %d back to 0" % (CRASH_STABLE_S, n))
     for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
         f()
 
@@ -3663,10 +3680,12 @@ def run_product(connected):
     """Run product.py with three-strikes crash recovery (see the crash-recovery
     block above). Never returns on the happy path — a product loops forever."""
     _free_tls_room()                     # DEV-331: TLS / product get the block
-    global _sm_clear_at
+    global _sm_clear_at, _crash_clear_at
     strikes = _crash_count()
     if _sm_count():
         _sm_clear_at = time.monotonic() + SM_STABLE_S    # DEV-154: stable run clears it
+    if strikes:
+        _crash_clear_at = time.monotonic() + CRASH_STABLE_S  # DEV-282: so do the strikes
     log(f"[boot] product.py present — running {product_script_path()}"
         + (f" (strike {strikes}/{CRASH_MAX})" if strikes else ""))
     try:
@@ -3677,7 +3696,7 @@ def run_product(connected):
     except KeyboardInterrupt:
         raise                                   # bench Ctrl-C: not a crash
     except (Exception, SystemExit) as e:
-        strikes += 1
+        strikes = _crash_count() + 1     # re-read: a stable run may have cleared it (DEV-282)
         _set_crash_count(strikes)
         log(f"[crash] product.py {type(e).__name__}: {e}  (strike {strikes}/{CRASH_MAX})")
         try:
