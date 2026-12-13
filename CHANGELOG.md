@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_ble_session 1.1.0 - 2026-12-13
+
+- DEV-301 - The BLE setup session (ESP32-S3 brains) uses CircuitPython's `hashlib` for SHA-256 again when the board
+  runs CircuitPython 11.0.0 final or later; older and pre-release builds keep the pure-Python SHA-256 (the 11.0.0
+  pre-releases leak one hash operation per `hashlib.new()`, adafruit/circuitpython#11966, fixed by #11995 in 11.0.0).
+  The check reads `os.uname().version`, not `.release`: a build from main after 11.0.0-beta.0 already reports release
+  "11.0.0". Same digests, wire format unchanged. The S3 image now pins the release tag 11.0.0 instead of commit
+  22f8155 (`build_brain_s3.py`, `build_cp_usbhost.sh`). Minimum CircuitPython for the hashlib path: 11.0.0.
+  New: `tools/test_dev301_ble_sha.py`, `tools/bench/s3rig/hashlib_leak_check.py`, `tools/bench/s3rig/ble_session_soak.py`.
+  Breaking: no.
+
 ## code.py 0.75 - 2026-12-13
 
 - DEV-243 (item 1.3) - a product download that could not be written was always logged as "filesystem read-only", whatever the real error was (a full drive, a missing folder), and such an error was retried as if the network had failed. Now "read-only" is said only for EROFS (errno 30, checked on a real brain); any other error opening the file is logged with its errno and the download stops at once; a failed rename into place logs its real error too. Tests: new `tools/test_dev243_write_errors.py` (10 checks, 5 fail on 0.74), all `tools/test_*.py` pass. Ships with the next brain image. Breaking: no.

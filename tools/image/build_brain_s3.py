@@ -51,9 +51,14 @@ import build_brain_uf2 as pico                # noqa: E402  (Fat16, collect help
 REPO = pico.REPO
 SW = pico.SW
 
-# ── Pinned CircuitPython (D-019): upstream main at this commit (merge of adafruit/circuitpython#12026, which turns on USB host for both boards), built by build_cp_usbhost.sh ──
-CP_COMMIT = "22f81551737c1cd05fdcc5249825b8645af2cc67"
-CP_TAG = CP_COMMIT[:7]
+# ── Pinned CircuitPython (D-019), built by build_cp_usbhost.sh ──
+# Since DEV-301 (13 Dec 2026) the official release tag 11.0.0: the first tag that contains both
+# adafruit/circuitpython#12026 (USB host on for both boards, was the pin 22f8155) and #11995 (hashlib frees its
+# PSA operation, so noknok_ble_session uses hashlib on it). A tag build says "11.0.0 on <date>" in its version
+# string, a build from main "11.0.0-beta.0-64-g22f815517 on <date>": the checks below look for CP_VERSION.
+CP_COMMIT = "490c2d0460ba38a6e25a71f16db35cf96d3fe7e5"   # = tag 11.0.0
+CP_TAG = "11.0.0"
+CP_VERSION = "%s on " % CP_TAG                           # exact start of the tag build's version string
 
 ESP32S3_CHIP_ID = 9                           # esp_image_header_t.chip_id
 FLASH_SIZE_CODE = {"2MB": 1, "4MB": 2, "8MB": 3, "16MB": 4}
@@ -140,12 +145,12 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     check_image_header(app, "CircuitPython app")
     if len(app) > ota0["size"]:
         raise SystemExit("CircuitPython app (%d B) is larger than ota_0 (%d B)" % (len(app), ota0["size"]))
-    if CP_COMMIT[:9].encode() not in app:
-        raise SystemExit("this CircuitPython build is not the pinned commit %s (version string not found)" % CP_TAG)
+    if CP_VERSION.encode() not in app:
+        raise SystemExit("this CircuitPython build is not the pinned release %s (version string not found)" % CP_TAG)
     if b["cp_board"].encode() not in app and b["cp_board"].split("_")[-1].encode() not in app:
         print("warning: board name %s not found in the app image" % b["cp_board"])
     ver = subprocess.run([mpy_cross, "--version"], capture_output=True, text=True).stdout.strip()
-    if CP_COMMIT[:9] not in ver:
+    if ("CircuitPython " + CP_VERSION) not in ver:
         raise SystemExit("mpy-cross must come from the same CircuitPython tree (%s), got: %s" % (CP_TAG, ver))
 
     commit = pico.git("rev-parse", "HEAD") or "unknown"

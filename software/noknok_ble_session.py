@@ -21,12 +21,14 @@
 import binascii
 import os
 
+__version__ = "1.1.0"   # 1.1.0 = DEV-301: hashlib on CircuitPython 11.0.0 final and later
+
 LABEL = b"noknok-ble-v2"
 APP_TO_BRAIN = 1
 BRAIN_TO_APP = 2
 
 
-# SHA-256 in pure Python ON PURPOSE. CircuitPython 11.0.0-alpha.3 on the ESP32-S3: every
+# SHA-256 in pure Python on CircuitPython before 11.0.0 final (DEV-301 below). CircuitPython 11.0.0-alpha.3 on the ESP32-S3: every
 # hashlib.new() sets up a PSA hash operation that is never freed, and gc does not get the
 # memory back. About 1700-1950 hash objects use up the ESP-IDF internal heap; then hashlib
 # raises "Unsupported hash algorithm" and BLE fails (start_advertising 0x0207, or
@@ -34,8 +36,11 @@ BRAIN_TO_APP = 2
 # BLE connections (RDM-24 / DEV-274 soak, 24 Nov 2026). The session hashes a few short
 # messages, so the pure-Python cost is small. aesio does not leak (6000 objects tested).
 # Upstream: adafruit/circuitpython#11966, fixed by #11995 (merged 30 Nov 2026, confirmed on an
-# S3 DevKitC 1 Dec 2026), not in 11.0.0-beta.0. Switch back to hashlib once the brain's minimum
-# CircuitPython is the official 11.0.0 and the leak test passes on it (DEV-301).
+# S3 DevKitC 1 Dec 2026), not in 11.0.0-beta.0.
+# DEV-301 (13 Dec 2026): the official 11.0.0 contains #11995 and passed the leak test on the S3 DevKitC
+# (12000 sha256 objects). sha256() now uses hashlib when the running CircuitPython is 11.0.0 FINAL or later
+# (no alpha/beta/rc in the build's version string); every older or pre-release build keeps the pure-Python code
+# below, so a lab board still on 11.0.0-beta never meets the leak. Same digests either way (same wire format).
 _K = (
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -53,7 +58,48 @@ def _rotr(x, n):
     return ((x >> n) | (x << (32 - n))) & _M
 
 
+def hashlib_safe(release=None):
+    """DEV-301: True when `release` is CircuitPython 11.0.0 final or later, i.e. hashlib frees
+    its PSA hash operation (#11995). Pre-releases ("11.0.0-beta.0", "-alpha.3", "-rc.1", also with
+    "-N-gSHA" after them) and 10.x are not. Default: the first word of os.uname().version, NOT
+    os.uname().release - a build from main after 11.0.0-beta.0 reports release "11.0.0" but version
+    "11.0.0-beta.0-64-g22f815517 on 2026-12-04" (seen on the S3 DevKitC, 13 Dec 2026).
+    A board without os.uname (host Python) gets False: the pure-Python code is the reference."""
+    if release is None:
+        try:
+            release = os.uname().version.split(" ")[0]
+        except Exception:
+            return False
+    base, _, rest = str(release).partition("-")
+    try:
+        nums = tuple(int(x) for x in base.split("."))
+    except ValueError:
+        return False
+    if nums < (11, 0, 0):
+        return False
+    return not any(t in rest for t in ("alpha", "beta", "rc"))
+
+
+_hashlib = None
+if hashlib_safe():
+    try:
+        import hashlib as _hashlib
+    except ImportError:
+        _hashlib = None
+SHA_IMPL = "hashlib" if _hashlib is not None else "python"
+
+
 def sha256(*parts):
+    """SHA-256 of the concatenated parts: hashlib on CircuitPython 11.0.0 final+, else pure Python."""
+    if _hashlib is not None:
+        h = _hashlib.new("sha256")
+        for p in parts:
+            h.update(p)
+        return h.digest()
+    return sha256_py(*parts)
+
+
+def sha256_py(*parts):
     """SHA-256 of the concatenated parts, in pure Python (see the note above)."""
     data = b"".join(parts)
     n = len(data)

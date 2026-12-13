@@ -99,6 +99,10 @@ Code: `software/noknok_ble.py` (carrier), `software/noknok_ble_session.py` (cryp
 details (UUIDs, key derivation, IV layout, lockout, events): [provisioning-http-api.md, "BLE
 setup carrier"](provisioning-http-api.md#ble-setup-carrier---esp32-s3-brains-only-dev-274-codepy-058-wire-v2-since-codepy-059-noknok_ble-200-dev-277).
 
+- **SHA-256 (noknok_ble_session 1.1.0, DEV-301):** `hashlib` on CircuitPython 11.0.0 final or later
+  (first word of `os.uname().version` without alpha/beta/rc), pure Python on anything older - the 11.0.0
+  pre-releases leak one hash operation per `hashlib.new()` (adafruit/circuitpython#11966) and stop BLE after
+  ~128 sessions. Same digests either way, so the wire format does not change.
 - **When:** only while the brain is in setup mode, next to the hotspot; it stops with the reset
   that ends setup. `noknok_ble.available()` decides at run time (native `_bleio` present), so a
   Pico 2 W simply skips it. `NOKNOK_BLE = 0` in `settings.toml` turns it off.

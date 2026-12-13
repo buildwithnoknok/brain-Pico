@@ -100,6 +100,8 @@ while the keeper runs: that open pulses EN again. The listen-only `log_port` ada
 | BLE session only | `$V s3_ble_setup.py check` | PASS = encrypted hello with the file's code |
 | Wrong code refused | `$V s3_ble_setup.py wrongpop` | PASS = refused |
 | BLE setup | `$V s3_ble_setup.py provision` then `s3_console.py wait "Connected"` | provision accepted + join seen |
+| BLE session soak (DEV-301) | `$V ble_session_soak.py 320 soak.csv --prefix noknok-setup-xxxx` (bench code already installed: `s3_pop.py install`; runs on the Windows BLE host too) | PASS = >= 99 % sessions ok, no 3 failures in a row, last 10 ok; prints the `session.start` median |
+| hashlib leak (DEV-301) | `PICO_PORT=<console> python3 tools/pico.py run tools/bench/s3rig/hashlib_leak_check.py` (runs on the brain) | `RESULT hashlib leak PASS` = 15000 hash objects, BLE advertises afterwards |
 
 Every script prints one `RESULT` line and exits 0 PASS / 1 FAIL / 2 rig problem (missing adapter, file, plug).
 The app's hotspot path on the S3 runs through the app-flow runner with a rig profile whose `serial` is the

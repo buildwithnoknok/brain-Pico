@@ -211,14 +211,15 @@ from the partition table inside the build (MD5-checked), never from a hard-coded
 
 ```
 python3 -I tools/image/build_brain_s3.py --board devkitc \
-    --cp-bin ~/runs/cpbuild/out/espressif_esp32s3_devkitc_1_n8r8-22f8155-usbhost-uartcon.bin \
+    --cp-bin ~/runs/cpbuild/out/espressif_esp32s3_devkitc_1_n8r8-11.0.0-usbhost-uartcon.bin \
     --mpy-cross ~/build/circuitpython/mpy-cross/build/mpy-cross
 ```
 
 `--board zero` for the Waveshare ESP32-S3-Zero. The CircuitPython `.bin` comes from
-`tools/bench/s3rig/build_cp_usbhost.sh` (unchanged upstream at the pinned commit `22f8155`, the merge of
-adafruit/circuitpython#12026, whose board files turn USB host on; we only add the console on UART0). The script refuses a build that is not the pinned
-commit, not an ESP32-S3 image, has the wrong flash size, or an `mpy-cross` from another tree.
+`tools/bench/s3rig/build_cp_usbhost.sh` (unchanged upstream at the pinned release tag `11.0.0`, the first release
+with adafruit/circuitpython#12026, whose board files turn USB host on, and with the hashlib fix #11995 that the BLE
+session needs; we only add the console on UART0). The script refuses a build that is not the pinned
+release, not an ESP32-S3 image, has the wrong flash size, or an `mpy-cross` from another tree.
 Output `build/s3-<board>/` is a complete static web page: `index.html` (from `tools/image/s3/`),
 `manifest-recovery.json` + `manifest-wipe.json` (ESP Web Tools), the part files, the build
 manifest `noknok-brain-s3-<board>-<version>-cp<pin>.json` (every input, part and file with its

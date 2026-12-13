@@ -4,11 +4,11 @@
 #
 # build_cp_usbhost.sh - DEV-319 / D-019: build CircuitPython for the S3 brain boards from UNCHANGED upstream
 # source at a pinned commit. USB host comes from upstream itself: adafruit/circuitpython#12026 (merged 4 Dec 2026,
-# merge commit 22f8155 = the pin, first upstream commit with it; no release contains it yet) sets
+# merge commit 22f8155, first upstream commit with it; first release with it: 11.0.0 = the pin since DEV-301) sets
 # CIRCUITPY_USB_HOST = 1 and CIRCUITPY_MAX3421E = 0 in the board files of both boards. (MAX3421E=0 matters: with
 # the espressif default 1, TinyUSB uses the MAX3421E SPI driver and usb_host.Port() panics in hcd_init.) The
-# script refuses a pin whose board files lack them. Move the pin to the first tagged release that contains
-# 22f8155 once one exists. No fork, no patches. Unattended: logs to ~/runs/cpbuild/<time>.log, verdict to ~/runs/cpbuild/VERDICT.
+# script refuses a pin whose board files lack them. Default pin: the tag 11.0.0 (13 Dec 2026, DEV-301; also has the
+# hashlib fix #11995). Any tag or commit can be given as $1. No fork, no patches. Unattended: logs to ~/runs/cpbuild/<time>.log, verdict to ~/runs/cpbuild/VERDICT.
 #   nohup bash build_cp_usbhost.sh [commit] > /dev/null 2>&1 &
 # Output: ~/runs/cpbuild/out/<board>-<short>-usbhost-uartcon.{bin,uf2} + SHA256SUMS
 #
@@ -18,7 +18,7 @@
 # not pushed upstream. Output <board>-<short>-usbhost-uartcon.{bin,uf2}. Becomes part of the DEV-158 brain image
 # pipeline (CP image + our files), DEV-322.
 set -u
-PIN=${1:-22f81551737c1cd05fdcc5249825b8645af2cc67}
+PIN=${1:-11.0.0}
 BOARDS="waveshare_esp32_s3_zero espressif_esp32s3_devkitc_1_n8r8"
 R=~/runs/cpbuild; mkdir -p $R/out; LOG=$R/$(date +%Y%m%d_%H%M%S).log
 exec >>"$LOG" 2>&1
