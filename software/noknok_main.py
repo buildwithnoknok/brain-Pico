@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.74 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.75 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.75 (Sam, Explorer): DEV-243 item 1.3 - a product download that cannot be written was always logged as
+#   "filesystem read-only", whatever the real OSError was (a full drive, a missing folder). _stream_to_tmp() now
+#   says "readonly" only for EROFS (30); any other open/write error is logged with its errno and the download
+#   stops (no pointless network retry). The rename into place logs its real error too.
 # v0.74 (Sue, Explorer): DEV-282 - crash strikes decay. A product that has run CRASH_STABLE_S (10 min) since
 #   its last crash sets the strike count back to 0 (one nvm write + one [CRASH] event), like the DEV-154
 #   safe-mode count. Three transient faults hours apart (a USB module dropping out, DEV-303) no longer
@@ -640,7 +644,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.74"
+CODE_VERSION = "0.75"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1357,8 +1361,9 @@ def _remove_quiet(path):
 def _stream_to_tmp(response, tmp):
     """Write the HTTP body to `tmp` in DOWNLOAD_CHUNK pieces (DEV-139), never
     holding it whole. Returns (ok, bytes_written, content_length_or_None, err);
-    err is "readonly" when the file cannot be opened for writing, else the
-    network error text. Always closes the response."""
+    err is "readonly" when the filesystem is read-only (EROFS, DEV-243), "cannot
+    write: <error>" when the file cannot be opened for another reason (full drive,
+    missing folder), else the network error text. Always closes the response."""
     expected = None
     try:
         expected = int(response.headers.get("content-length"))
@@ -1382,7 +1387,9 @@ def _stream_to_tmp(response, tmp):
         return True, got, expected, None
     except OSError as e:
         if not opened:
-            return False, got, expected, "readonly"
+            if e.args and e.args[0] == 30:          # EROFS: drive visible to a PC
+                return False, got, expected, "readonly"
+            return False, got, expected, "cannot write: %r" % (e,)   # DEV-243 1.3
         _remove_quiet(tmp)
         return False, got, expected, "download interrupted: %r" % (e,)
     finally:
@@ -1440,6 +1447,9 @@ def download_and_save_script(script_url=None):
                     log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — filesystem "
                         "read-only (drive visible to a PC? see settings.toml)")
                     return False
+                if err.startswith("cannot write"):     # DEV-243: the real reason, no retry
+                    log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — {err}")
+                    return False
                 raise OSError(err)                      # network error: retry
             if expected is not None and got != expected:
                 _remove_quiet(tmp)
@@ -1467,9 +1477,10 @@ def download_and_save_script(script_url=None):
             try:
                 with nk.writable():
                     os.rename(tmp, PRODUCT_SCRIPT_FILE)   # replaces the old copy
-            except OSError:
-                log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — filesystem "
-                    "read-only (drive visible to a PC? see settings.toml)")
+            except OSError as e:
+                why = ("filesystem read-only (drive visible to a PC? see settings.toml)"
+                       if e.args and e.args[0] == 30 else "rename failed: %r" % (e,))
+                log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — {why}")   # DEV-243
                 return False
 
             log(f"[download] SUCCESS — saved {PRODUCT_SCRIPT_FILE} ({got} bytes) from {url}")

@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.75 - 2026-12-13
+
+- DEV-243 (item 1.3) - a product download that could not be written was always logged as "filesystem read-only", whatever the real error was (a full drive, a missing folder), and such an error was retried as if the network had failed. Now "read-only" is said only for EROFS (errno 30, checked on a real brain); any other error opening the file is logged with its errno and the download stops at once; a failed rename into place logs its real error too. Tests: new `tools/test_dev243_write_errors.py` (10 checks, 5 fail on 0.74), all `tools/test_*.py` pass. Ships with the next brain image. Breaking: no.
+
 ## noknok.py 1.44 - 2026-12-13
 
 - DEV-153 - `NoknokDisplay.status()` reports every Display error since the last `status()` call, not only the last command's. Display fw 0.7.1+ clears its error byte on every status read (DEV-44), and the driver's own `wait_ready()` polls (before every draw, `auto_wait`) read and dropped it, so an error from an earlier command in a sequence was lost. `wait_ready()` now keeps the first error code it sees (`_pending_err`); `status()` returns it (else the module's byte) and starts from 0 again. A failed status read returns `(False, None)` and keeps the pending code. Products are unaffected (none reads errors); bench/QA error checks get every error. `bench_dev41.py` needed no change any more (its regions step already sizes to `d.height`, pins come from settings.toml since DEV-74; its ErrorTap stays as a second check). Tests: new `tools/test_dev153_display_errors.py` (11 checks against `display_sim.py`, 3 fail on 1.43), all `tools/test_*.py` pass. Ships with the next brain image. Breaking: no.
