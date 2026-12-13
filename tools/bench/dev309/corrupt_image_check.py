@@ -16,7 +16,8 @@
 #                   _cached_usb_image (USB flash) all raise; _cache_damage names it (online pass refetches)
 #   cache_short  cache .bin truncated            -> same gates raise
 #   control_good intact cache + good download    -> accepted (proves the gates are not just always-refuse)
-# Last line: "RESULT corrupt rejected K of N, control ok|FAIL"
+# Last line: "RESULT corrupt rejected K of N, control ok|FAIL". A brain where noknok_main does not
+# import adds a failed case "noknok_main_import" (K < N), so the run can never PASS without it.
 #
 # Needs code 0.74+ (noknok_main.mpy with _cache_open/_cache_damage) and noknok_fetch 1.1.0.
 import json
@@ -117,13 +118,18 @@ try:
     import noknok_main as nm
     print("noknok_main", nm.CODE_VERSION, "| noknok", getattr(nk, "__version__", "?"),
           "| noknok_fetch", nf.__version__)
-except Exception as e:                       # the cache_* cases then test noknok_fetch only
+except Exception as e:                       # recorded as a FAILED case below
     nm = None
     print("noknok_main not importable (%r): brain-side gates tested via noknok_fetch only" % e)
 gc.collect()
 
 # a stale test slot from an aborted run must not decide anything
 cleanup()
+
+# Bob, DEV-309 review: without noknok_main only the noknok_fetch gates would be tested, and the
+# rescue / USB / refetch gates would silently drop out - that must never be a PASS.
+if nm is None:
+    case("noknok_main_import", False, "noknok_main did not import: rescue/USB/refetch gates untested")
 
 
 def dl_case(name, body, want_word):
