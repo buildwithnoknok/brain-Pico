@@ -42,7 +42,9 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.3.0"   # 0.3.0 = DEV-296 redo: time zone / summer time / clock_ok come from noknok_clock (own module, loaded
+__version__ = "0.3.1"   # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
+                        # a 57-year price list), a body read is cut after 3 x TIMEOUT_S in total, a half-read socket is closed.
+                        # 0.3.0 = DEV-296 redo: time zone / summer time / clock_ok come from noknok_clock (own module, loaded
                         # on first use); fetches hold its NTP re-sync off. 0.2.1 = DEV-337: back to the 0.1.1 code (0.2.0 used c.clock, reverted with DEV-296). 0.1.1: heap guard (a fetch with too little free heap hung for 153 s on a real Pico, bench 20 Nov 2026)
 
 MAX_BYTES = 6144          # never read more than this (the Pico has big blocks only early after boot)
@@ -61,6 +63,21 @@ class FeedError(Exception):
 # ---------------------------------------------------------------------------------------------
 _http = [None]
 _session = [None]
+_pool = [None]
+
+
+def _drop(r):
+    """Close the socket of a response whose body was NOT read to the end. adafruit_requests' close() hands the
+    socket back for reuse with the unread rest still in it; the next request then sees garbage (or, by luck, an
+    'H') instead of the status line. Closing it costs a new TLS handshake next time, but that socket is unusable anyway
+    (a good answer keeps its socket: never close a working connection, bench 20 Nov 2026)."""
+    try:
+        import adafruit_connection_manager
+        if r.socket is not None:
+            adafruit_connection_manager.get_connection_manager(_pool[0]).close_socket(r.socket)
+            r.socket = None
+    except Exception:
+        pass
 
 
 def _real_get(url, timeout, max_bytes):
@@ -73,9 +90,9 @@ def _real_get(url, timeout, max_bytes):
     if _session[0] is None:
         import adafruit_connection_manager
         import adafruit_requests
-        pool = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
+        _pool[0] = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
         ctx = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
-        _session[0] = adafruit_requests.Session(pool, ctx)
+        _session[0] = adafruit_requests.Session(_pool[0], ctx)
     gc.collect()
     try:
         r = _session[0].get(url, timeout=timeout)
@@ -83,19 +100,33 @@ def _real_get(url, timeout, max_bytes):
         raise FeedError("net %s" % (e,))
     except RuntimeError as e:
         raise FeedError("tls %s" % (e,))
+    done = False
     try:
         if r.status_code != 200:
             raise FeedError("http %d" % r.status_code)
         n = r.headers.get("content-length")
-        if n and int(n) > max_bytes:
-            raise FeedError("too big %s" % n)
+        try:
+            n = int(n) if n else 0
+        except ValueError:
+            n = 0                               # unreadable header: the read below still caps the size
+        if n > max_bytes:
+            raise FeedError("too big %d" % n)
         buf = bytearray()
-        for chunk in r.iter_content(CHUNK):
-            buf += chunk
-            if len(buf) > max_bytes:
-                raise FeedError("too big")
+        end = time.monotonic() + 3 * timeout    # the socket timeout is per read: a server that trickles a byte
+        try:                                    # every 5 s would hold the product (and the app channel) for minutes
+            for chunk in r.iter_content(CHUNK):
+                buf += chunk
+                if len(buf) > max_bytes:
+                    raise FeedError("too big")
+                if time.monotonic() > end:
+                    raise FeedError("slow")
+        except OSError as e:
+            raise FeedError("net %s" % (e,))
+        done = True
         return bytes(buf)
     finally:
+        if not done:
+            _drop(r)
         r.close()
 
 
@@ -226,7 +257,7 @@ def departures(station, limit=15):
         url += "&fields%5B%5D=" + f
     j = get_json(url)
     rows = j.get("stationboard") if isinstance(j, dict) else None
-    if rows is None:
+    if not isinstance(rows, list):
         raise FeedError("bad data")
     out = []
     for r in rows:
@@ -235,11 +266,12 @@ def departures(station, limit=15):
             out.append({"cat": str(r.get("category") or "")[:3], "line": str(r.get("number") or "")[:5],
                         "to": str(r.get("to") or "")[:30], "ts": int(st["departureTimestamp"]),
                         "delay": int(st.get("delay") or 0), "pl": str(st.get("platform") or "")[:4]})
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if not out:
         raise FeedError("no departures")
-    name = (j.get("station") or {}).get("name") or station
+    name = j.get("station")
+    name = (name.get("name") if isinstance(name, dict) else None) or station
     return {"stop": str(name)[:40], "rows": out, "src": SRC_DEPARTURES}
 
 
@@ -257,9 +289,12 @@ def geocode(place):
     res = (j.get("results") if isinstance(j, dict) else None) or []
     if not res:
         raise FeedError("unknown place")
-    r = res[0]
-    out = {"lat": float(r["latitude"]), "lon": float(r["longitude"]), "name": str(r.get("name") or place)[:30],
-           "cc": str(r.get("country_code") or "")}
+    try:
+        r = res[0]
+        out = {"lat": float(r["latitude"]), "lon": float(r["longitude"]), "name": str(r.get("name") or place)[:30],
+               "cc": str(r.get("country_code") or "")}
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        raise FeedError("bad data")
     _geo_cache[place.lower()] = out
     return out
 
@@ -278,21 +313,38 @@ def weather(place, hours=12):
            "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=%d&timezone=auto"
            % (g["lat"], g["lon"], int(hours)))
     j = get_json(url)
+    # Open-Meteo sends null for a value its model does not have. The products do arithmetic on every field
+    # (round(temp), min() over the hours), so: current temperature must be a number, wind / rain / codes /
+    # rain chance null -> 0, an hour without a temperature is left out, and at least one hour must remain.
     try:
         cur, hr = j["current"], j["hourly"]
+        n = len(hr["time"])
+        tl, pl, cl = hr["temperature_2m"], hr["precipitation_probability"], hr["weather_code"]
+        if len(tl) != n or len(pl) != n or len(cl) != n:
+            raise FeedError("bad data")
         h = []
-        for i in range(len(hr["time"])):
-            h.append({"t": hr["temperature_2m"][i], "p": hr["precipitation_probability"][i] or 0,
-                      "c": hr["weather_code"][i]})
-        return {"place": g["name"], "temp": cur["temperature_2m"], "code": int(cur["weather_code"]),
-                "wind": cur["wind_speed_10m"], "rain": cur["precipitation"],
+        for i in range(n):
+            if _num(tl[i]) is None:
+                continue
+            h.append({"t": tl[i], "p": _num(pl[i]) or 0, "c": int(_num(cl[i]) or 0)})
+        temp = _num(cur["temperature_2m"])
+        if temp is None or not h:
+            raise FeedError("bad data")
+        return {"place": g["name"], "temp": temp, "code": int(_num(cur["weather_code"]) or 0),
+                "wind": _num(cur.get("wind_speed_10m")) or 0, "rain": _num(cur.get("precipitation")) or 0,
                 "off": int(j.get("utc_offset_seconds") or 0), "h": h, "src": SRC_WEATHER}
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         raise FeedError("bad data")
+
+
+def _num(v):
+    """v if it is a real number (not a bool, not text), else None."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 ZONES = ("AT", "BE", "CH", "CZ", "DE-LU", "DK1", "DK2", "FR", "HU", "IT-North", "NL", "NO2", "PL", "SE4", "SI")
 SRC_POWER = "energy-charts.info (CC BY 4.0)"
+MAX_HOURS = 72                              # two days are asked for; more than three = a broken answer
 
 
 def power_price(zone="CH", std_hours=1):
@@ -312,7 +364,7 @@ def power_price(zone="CH", std_hours=1):
         ts, pr = j["unix_seconds"], j["price"]
         sums, cnt, cur = {}, {}, None
         for i in range(len(ts)):
-            if pr[i] is None:
+            if _num(pr[i]) is None:
                 continue
             v = pr[i] / 10.0
             hr = ts[i] // 3600
@@ -324,6 +376,8 @@ def power_price(zone="CH", std_hours=1):
             raise FeedError("no prices")
         first = min(sums)
         last = max(sums)
+        if last - first > MAX_HOURS:            # a broken answer must not build a list of 500,000 hours
+            raise FeedError("bad data")
         p = []
         for hr in range(first, last + 1):
             p.append(round(sums[hr] / cnt[hr], 2) if hr in sums else None)

@@ -171,6 +171,151 @@ nf.gc = real_gc
 nf._http[0] = net
 del sys.modules["wifi"]
 
+print("hostile answers (DEV-281 review: every bad answer is a FeedError, never a crash in the product)")
+W = json.loads(fixture("weather_bern.json"))
+
+
+def wx_with(**patch):
+    """The recorded weather answer with some fields replaced (dotted keys: 'current.temperature_2m')."""
+    j = json.loads(json.dumps(W))
+    for k, v in patch.items():
+        o = j
+        ks = k.split("__")
+        for x in ks[:-1]:
+            o = o[x]
+        o[ks[-1]] = v
+    return json.dumps(j).encode()
+
+
+def wx(body):
+    nf._geo_cache.clear()
+    net.override["open-meteo.com/v1/forecast"] = body
+    try:
+        return nf.weather("Bern")
+    finally:
+        net.override.clear()
+
+
+check(raises(wx, wx_with(current__temperature_2m=None)) == "bad data", "weather: current temperature null = bad data (the board did round(None) and crashed)")
+r = wx(wx_with(current__wind_speed_10m=None, current__precipitation=None))
+check(r["wind"] == 0 and r["rain"] == 0, "weather: null wind / rain read as 0, not None")
+t = list(W["hourly"]["temperature_2m"])
+t[3] = None
+r = wx(wx_with(hourly__temperature_2m=t))
+check(len(r["h"]) == 11 and all(isinstance(x["t"], (int, float)) for x in r["h"]), "weather: an hour with null temperature is left out (min() over None crashed page 2)")
+r = wx(wx_with(hourly__weather_code=[None] * 12))
+check(all(isinstance(x["c"], int) for x in r["h"]), "weather: null hourly weather code read as 0")
+check(raises(wx, wx_with(hourly__temperature_2m=[None] * 12)) == "bad data", "weather: no usable hour at all = bad data (page 2 did min() of nothing)")
+check(raises(wx, wx_with(hourly__temperature_2m=t[:5])) == "bad data", "weather: hourly lists of different length = bad data (was IndexError, 'bug')")
+check(raises(wx, wx_with(current__temperature_2m="7.4")) == "bad data", "weather: temperature as text = bad data")
+check(raises(wx, b"[]") == "bad data", "weather: a list instead of an object = bad data")
+for body in (b'{"results": [{"name": "Bern"}]}', b'{"results": [null]}', b'{"results": {"a": 1}}',
+             b'{"results": [{"latitude": "x", "longitude": 7}]}', b'{"results": 5}'):
+    nf._geo_cache.clear()
+    net.override["geocoding"] = body
+    check(raises(nf.geocode, "Bern") in ("bad data", "unknown place"), "geocode: %s -> FeedError, not a crash (%s)" % (body.decode()[:34], raises(nf.geocode, "Bern")))
+    net.override.clear()
+nf._geo_cache.clear()
+net.override["stationboard"] = b'{"station": "Bern", "stationboard": [{"number": "9", "stop": {"departureTimestamp": 1795159500}}]}'
+check(raises(nf.departures, "Bern") is None and nf.departures("Bern")["stop"] == "Bern", "departures: 'station' as text instead of an object still works (was AttributeError)")
+net.override["stationboard"] = b'{"stationboard": 5}'
+check(raises(nf.departures, "Bern") == "bad data", "departures: stationboard not a list = bad data (was TypeError)")
+net.override["stationboard"] = b'{"stationboard": [{"stop": {"departureTimestamp": 1795159500, "delay": "x"}}, {"stop": {"departureTimestamp": 1795159600}}]}'
+check(len(nf.departures("Bern")["rows"]) == 1, "departures: a row with a bad delay is skipped, the rest kept")
+net.override.clear()
+time.time = lambda: float(utc(2026, 11, 20, 7, 25))
+net.override["energy-charts"] = json.dumps({"unix_seconds": [0, 1795159500], "price": [10.0, 20.0]}).encode()
+t0 = time.monotonic()
+check(raises(nf.power_price, "CH") == "bad data" and time.monotonic() - t0 < 1, "power: timestamps 57 years apart = bad data at once (was a 500,000-hour list: minutes on a Pico, MemoryError)")
+net.override["energy-charts"] = json.dumps({"unix_seconds": [1795159500.5], "price": [10.0]}).encode()
+check(raises(nf.power_price, "CH") in (None, "bad data"), "power: float timestamps do not crash")
+net.override["energy-charts"] = json.dumps({"unix_seconds": [1795159500], "price": [True]}).encode()
+check(raises(nf.power_price, "CH") in (None, "bad data", "no prices"), "power: odd price values do not crash")
+net.override.clear()
+time.time = real_time
+
+print("real fetch: body read and socket handling (fake adafruit_requests)")
+
+
+class FakeResp:
+    def __init__(self, status=200, headers=None, chunks=(), slow=0.0, fail_at=None):
+        self.status_code, self.headers, self._chunks = status, headers or {}, chunks
+        self.slow, self.fail_at = slow, fail_at
+        self.socket = object()
+        self.closed = False
+
+    def iter_content(self, n):
+        for i, ch in enumerate(self._chunks):
+            if self.fail_at == i:
+                raise OSError(116)
+            mono[0] += self.slow
+            yield ch
+
+    def close(self):
+        self.closed = True
+        self.socket = None
+
+
+class FakeCM:
+    def __init__(self):
+        self.closed = []
+
+    def close_socket(self, s):
+        self.closed.append(s)
+
+
+mono = [0.0]
+cm = FakeCM()
+resp = [None]
+fake_ar = types.ModuleType("adafruit_requests")
+fake_ar.Session = lambda pool, ctx: types.SimpleNamespace(get=lambda url, timeout: resp[0])
+fake_acm = types.ModuleType("adafruit_connection_manager")
+fake_acm.get_radio_socketpool = lambda radio: "pool"
+fake_acm.get_radio_ssl_context = lambda radio: "ctx"
+fake_acm.get_connection_manager = lambda pool: cm
+sys.modules.update({"wifi": fake_wifi, "adafruit_requests": fake_ar, "adafruit_connection_manager": fake_acm})
+nf._http[0] = None
+nf._session[0] = None
+real_time_mod = nf.time
+nf.gc = types.SimpleNamespace(collect=lambda: None, mem_free=lambda: 200000)
+nf.time = types.SimpleNamespace(monotonic=lambda: mono[0], time=time.time)
+fake_wifi.radio.connected = True
+
+
+def real(r):
+    resp[0] = r
+    cm.closed.clear()
+    return raises(nf._real_get, "https://x.invalid/", 6, 6144)
+
+
+ok_r = FakeResp(chunks=[b"{}"])
+check(real(ok_r) is None and ok_r.closed and not cm.closed, "good answer: socket kept for reuse (bench rule: never reopen)")
+big = FakeResp(headers={"content-length": "99999"}, chunks=[b"x"])
+sock = big.socket
+check(real(big) == "too big 99999" and cm.closed == [sock], "too big by header: the half-read socket is closed, not handed back with 99 KB unread")
+big2 = FakeResp(chunks=[b"x" * 4000] * 3)
+sock = big2.socket
+check(real(big2) == "too big" and cm.closed == [sock], "too big while reading: socket closed")
+slow = FakeResp(chunks=[b"x" * 10] * 20, slow=2.0)
+sock = slow.socket
+check(real(slow) == "slow" and cm.closed == [sock], "a server that trickles (2 s per chunk) is cut after %d s in total, not 20 x 6 s" % (3 * 6))
+cut = FakeResp(chunks=[b"{", b"}"], fail_at=1)
+sock = cut.socket
+check((real(cut) or "").startswith("net") and cm.closed == [sock], "connection lost mid-body: FeedError('net ...'), socket closed")
+e500 = FakeResp(status=502, chunks=[b"<html>"])
+sock = e500.socket
+check(real(e500) == "http 502" and cm.closed == [sock], "HTTP 502: FeedError, body not read, socket closed")
+bad_len = FakeResp(headers={"content-length": "abc"}, chunks=[b"{}"])
+check(real(bad_len) in (None, "bad length"), "content-length that is not a number: no crash (%s)" % real(FakeResp(headers={"content-length": "abc"}, chunks=[b"{}"])))
+fake_wifi.radio.connected = False
+check(real(FakeResp(chunks=[b"{}"])) == "wifi down", "WiFi down: FeedError at once, no request")
+fake_wifi.radio.connected = True
+nf.time = real_time_mod
+nf.gc = real_gc
+nf._http[0] = net
+for m in ("wifi", "adafruit_requests", "adafruit_connection_manager"):
+    sys.modules.pop(m, None)
+
 print("feed manager")
 clock = [1000.0]
 fm = nf.Feeds(clock=lambda: clock[0])

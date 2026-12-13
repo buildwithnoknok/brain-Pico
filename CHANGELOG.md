@@ -4,6 +4,22 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_feeds 0.3.1 - 2026-12-13
+
+- DEV-281 - robustness review of the data feeds (timeouts, no network, bad data). Found with new host tests and a random
+  network-failure sweep of the three data products (poc `tools/sim/test_fuzz_products.py`): Weather Board crashed (a strike
+  on the brain) when Open-Meteo sent null or text for a value (`round(None)`, `min()` over None, `'str' / float`), and several
+  malformed answers escaped the providers as Python errors instead of `FeedError` (geocode without coordinates, `station` as
+  text, `stationboard` not a list, hourly lists of different length), and an Energy-Charts answer with timestamps years apart
+  built a list of 500,000 hours. Now: every malformed answer is `FeedError("bad data")`; weather numbers are always numbers
+  (null wind / rain / codes = 0, hours without a temperature left out, at least one hour); prices that are not numbers are
+  skipped; more than 72 hours = bad data. The body read is cut after 3 x TIMEOUT_S in total (`"slow"`; the socket timeout is
+  per read), a lost connection mid-body is `FeedError("net ...")`, an unreadable content-length no longer matters, and a
+  socket whose answer was NOT read to the end (too big, HTTP error, slow, cut) is closed instead of handed back to
+  adafruit_requests with unread bytes in it; a good answer keeps its socket as before. `tools/test_feeds.py`: 27 new checks (81 in all)
+  (hostile answers, fake adafruit_requests). `.mpy` 6.1 -> 6.7 KB (only products that import it). No bench run in this
+  change (host + simulator only). Breaking: no (same result shape; `wind` / `rain` are 0 instead of None).
+
 ## CircuitPython build CI (tools, no version bump) - 2026-12-13
 
 - DEV-182 - `tools/cpbuild/` + `.github/workflows/cp-build.yml`: builds UNCHANGED CircuitPython 10.3.1 for the Pico 2 W
