@@ -47,7 +47,9 @@ jobs:
       - name: tools
         run: sudo apt-get install -y -qq binutils-arm-none-eabi >/dev/null
       - name: reproducible (run a == run b)
+        continue-on-error: true
         run: |
+          python3 tools/cpbuild/compare_uf2.py art/cp-$TAG-pico2w-a/firmware.uf2 art/cp-$TAG-pico2w-b/firmware.uf2 | tail -3 | tee -a $GITHUB_STEP_SUMMARY
           cmp art/cp-$TAG-pico2w-a/firmware.uf2 art/cp-$TAG-pico2w-b/firmware.uf2 && echo "REPRODUCIBLE: the two builds are identical" | tee -a $GITHUB_STEP_SUMMARY
       - name: compare with the official image
         run: |

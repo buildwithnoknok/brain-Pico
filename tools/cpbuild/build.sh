@@ -46,7 +46,14 @@ done
 echo "patches applied: $(wc -l < "$W/out/patches.txt")"
 
 make -C mpy-cross -j"$(nproc)" >/dev/null
-make -C ports/raspberrypi BOARD=$BOARD TRANSLATION=en_US -j"$(nproc)"
+# Reproducibility without touching CircuitPython's source (DEV-182):
+#  - py.mk lists ulab with an unsorted `find`, so the filesystem's directory order decides ulab's link order and the
+#    qstr order: two runners give two images. A make command-line variable overrides the makefile's ULAB_SRCS.
+#  - gzip headers of the web-workflow files carry the build clock: pyshim/sitecustomize.py uses SOURCE_DATE_EPOCH.
+# same path form as py.mk ($(TOP) = ../.. seen from the port), so its $(TOP)/ strip and the object names stay the same
+ULAB_SORTED=$(cd ports/raspberrypi && find ../../extmod/ulab/code -type f -name "*.c" | LC_ALL=C sort | tr '\n' ' ')
+export PYTHONPATH="$HERE/pyshim${PYTHONPATH:+:$PYTHONPATH}"
+make -C ports/raspberrypi BOARD=$BOARD TRANSLATION=en_US ULAB_SRCS="$ULAB_SORTED" -j"$(nproc)"
 B=ports/raspberrypi/build-$BOARD
 cp $B/firmware.uf2 $B/firmware.elf $B/firmware.elf.map "$W/out/"
 (cd "$W/out" && sha256sum firmware.* > SHA256SUMS && cat SHA256SUMS)
