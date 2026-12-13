@@ -15,6 +15,10 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   official image: same size; the differences are the 11 gzip timestamps and the ulab block (Adafruit's own unsorted
   order). The shipped brain image stays the official one. Breaking: no.
 
+## noknok_rpc 0.7.3 - 2026-12-13
+
+- DEV-376 - `Dispatcher.dispatch()` promised never to raise, but a request whose `op` was a JSON list or object (`{"id": 1, "op": []}`) raised `TypeError` (unhashable): over HTTP `/rpc` the client got its connection closed with no reply, over the encrypted BLE session the error left the session handler. Now only a string op is looked up and any other answers `unknown op: <type>`; an `authorize()` hook that raises answers `unauthorized`. Valid requests are unchanged. New test `tools/test_rpc_dispatch_types.py`. Breaking: no.
+
 ## code.py 0.76 - 2026-12-13
 
 - DEV-344 - Before the product starts, the brain drops the libraries only its boot uses (adafruit_ntp, module_flasher, noknok_install, noknok_fetch, traceback) from `sys.modules` and collects, so the product gets that memory. It logs the heap before/after and what stays loaded (`[mem] product start ...`, `[mem] loaded: ...`). No trial allocation (DEV-335). Measured on rig3 (Pico 2 W, Button Light): +6000 B free at product start (104080 -> 110080); `noknok_install`/`noknok_fetch` add more on a boot that downloaded. New test `tools/test_dev344_boot_only_unload.py`; `test_dev243_write_errors.py` accepts code.py >= 0.75. Breaking: no.

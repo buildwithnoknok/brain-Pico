@@ -1,4 +1,4 @@
-# noknok_rpc.py  v0.7.2 — Device Protocol v1: message dispatcher + carriers (DEV-34)
+# noknok_rpc.py  v0.7.3 — Device Protocol v1: message dispatcher + carriers (DEV-34)
 #
 # v0.2 (Sue): DEV-79 — an offline brain rejoins WiFi without stalling the
 #   product: most rejoin attempts only START the join (LINK_KICK_S, 0.5 s) and
@@ -23,6 +23,9 @@
 #   first segment yet) is retried like EAGAIN within SEND_BUDGET; the library retried EAGAIN
 #   only, so the timeout ended the reply after its headers, uncounted. Every reply a send
 #   error ends now counts in cut_replies; status.link adds send_errors / last_send_err.
+# v0.7.3 (Sue): DEV-376 — dispatch() answers a non-string op (JSON list/object) with "unknown op"
+#   instead of raising TypeError (the HTTP client got no reply), and a raising authorize() hook
+#   answers "unauthorized". Test: tools/test_rpc_dispatch_types.py.
 # v0.7.2 (Sue): DEV-293 — after a "Connection: close" reply the brain no longer closes
 #   first: it waits up to LINGER_S (non-blocking, in poll()) for the client's close. Whoever
 #   closes first keeps the TCP TIME_WAIT record for 2 x 60 s, and on CircuitPython every
@@ -73,7 +76,7 @@ import gc
 import json
 import time
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -457,11 +460,17 @@ class Dispatcher:
         if not isinstance(msg, dict):
             return {"id": None, "ok": False, "error": "bad message"}
         mid, op = msg.get("id"), msg.get("op")
-        fn = self._ops.get(op)
+        # A list or object as op is unhashable: .get() raised TypeError and the client got no reply.
+        fn = self._ops.get(op) if isinstance(op, str) else None
         if fn is None:
-            return {"id": mid, "ok": False, "error": "unknown op: %s" % (op,)}
-        if self.authorize is not None and not self.authorize(msg):
-            return {"id": mid, "ok": False, "error": "unauthorized"}
+            return {"id": mid, "ok": False, "error": "unknown op: %s" % (op if isinstance(op, str) else type(op).__name__,)}
+        if self.authorize is not None:
+            try:
+                allowed = self.authorize(msg)
+            except Exception:
+                allowed = False              # a failing check never lets a request through
+            if not allowed:
+                return {"id": mid, "ok": False, "error": "unauthorized"}
         args = msg.get("args") or {}
         if not isinstance(args, dict):
             return {"id": mid, "ok": False, "error": "bad args"}
