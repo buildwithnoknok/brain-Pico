@@ -9,7 +9,7 @@
 #          <= 1460 bytes), has no `link` / `last_bad_request` and no third-party
 #          rows (count in `thirdparty_total` when the product uses the library); `status
 #          {"since": 0}` is an event page (no `modules` / `power`); `status {"full": true}`
-#          carries `link`; `mem.link` carries `cut_replies`, `send_errors`, `last_send_err`.
+#          has `modules` and fits one segment too (code.py 0.78+, DEV-295: `link` only if it fits); `mem.link` carries `cut_replies`, `send_errors`, `last_send_err`.
 #          Each shape 3 times.
 #   cut    (T-BRAIN-064): 40 `status` requests whose client resets the connection (SO_LINGER 0)
 #          right after sending, before reading anything. The brain must COUNT the replies it
@@ -98,7 +98,8 @@ def layout():
     for i in range(3):
         whole, js = raw("status", {"full": True}, rid=30 + i)
         r = res(js)
-        check("status full #%d: link present (old reply)" % (i + 1), "link" in r, "(%d B)" % len(whole))
+        check("status full #%d: modules present, one segment (DEV-295)" % (i + 1),
+              "modules" in r and len(whole) <= 1460, "(%d B, link %s)" % (len(whole), "link" in r))
     link = res(raw("mem", rid=40)[1]).get("link") or {}
     check("mem.link has cut_replies, send_errors, last_send_err",
           all(k in link for k in ("cut_replies", "send_errors", "last_send_err")),

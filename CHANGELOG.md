@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.78 - 2026-12-14
+
+- DEV-295 - `status {"full": true}` now fits one TCP segment too (STATUS_BUDGET, 1100 bytes of JSON): events are dropped
+  first (page them with `since`; `events_total` says how many), then `link` (also in `mem`) and `last_bad_request` if it is
+  still too big. Module rows (third-party boards included) and `power` always stay. A 2009-byte full reply stalled the brain's
+  network whenever a second client was connected (rig3, 14 Dec: 4 of 4 runs 15-37 % ping loss, also with one kept-alive
+  connection per client); single-segment replies were clean. On rig3 the full reply is now 890 bytes. The app asks for
+  `full` only once (Modules and boards screen, end of the setup module check) and reads only `modules` from it. Residual: a
+  brain with very many third-party boards can still need two segments (rows are never dropped). Host test
+  `tools/test_thirdparty_ops.py` (4 new checks). Breaking: no (same fields; events / diagnostics were already optional).
+
 ## code.py 0.77 - 2026-12-13
 
 - DEV-377 - a module firmware index without `size` or `crc32` is now skipped (log line, like one without version / url).

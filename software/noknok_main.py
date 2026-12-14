@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
-# Version: 0.75 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
+# Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.78 (Sue, Explorer): DEV-295 - `status {"full": true}` fits one TCP segment too (STATUS_BUDGET): events are
+#   dropped first (pageable with `since`), then `link` (also in `mem`) and `last_bad_request` if still too big; rows and
+#   `power` always stay. A 2009-byte full reply stalled the brain's network whenever a second client was connected
+#   (Sam, rig3 14 Dec: 4/4 runs 15-37 % ping loss, also kept-alive); single-segment replies were clean (14/14).
 # v0.77 (Sue, Explorer): DEV-377 (docs-vs-code review) - a module firmware index without size or crc32 is skipped
 #   (was: logged, then installed unchecked although the README promises the check). Test tools/test_index_integrity.py.
 # v0.76 (Sue, Explorer): DEV-344 - more heap for the product. Right before product.py starts, the libraries only
@@ -652,7 +656,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.77"
+CODE_VERSION = "0.78"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1637,8 +1641,9 @@ def _h_status(args, msg):
     rows (their count is `thirdparty_total`), no `link` / `last_bad_request` (diagnostics: `full`,
     `link` also in `mem`), fewer events if needed (often none with a PicoHub and many modules:
     `events_total` > 0 with an empty list means "page with since"). With `since` the compact
-    reply is an event page: no `modules` / `power`, so up to STATUS_EVENTS events fit. args.full = true gives the
-    pre-0.53 reply with every row, up to rpc.MAX_REPLY."""
+    reply is an event page: no `modules` / `power`, so up to STATUS_EVENTS events fit. args.full = true gives every
+    row (third-party boards too) plus `link` / `last_bad_request`; since 0.78 (DEV-295) it also fits STATUS_BUDGET:
+    events go first, then `link` and `last_bad_request` if still too big. Rows and `power` are never dropped."""
     import gc
     ev = events()
     if args.get("since") is None:
@@ -1690,7 +1695,17 @@ def _h_status(args, msg):
     if full:
         out["link"] = rpc.link_stats()          # diagnostics: only in the full reply (DEV-286)
         out["last_bad_request"] = rpc._last_bad
-        _fit_status(out, args.get("since") is None, rpc.MAX_REPLY - 100)   # envelope: id, ok
+        # DEV-295: the full reply must fit ONE TCP segment too. At 2009 bytes it stalled the brain's
+        # network whenever a second client was connected (rig3, 14 Dec: 4/4 runs, 15-37 % ping loss),
+        # also over one kept-alive connection. Same budget as the default reply; what goes first:
+        # events (pageable with `since`), then the diagnostics `link` (also in `mem`) and
+        # `last_bad_request`. Rows and `power` always stay, so a brain with many third-party boards
+        # can still send more than one segment (the app asks for `full` once, never in a loop).
+        _fit_status(out, args.get("since") is None, STATUS_BUDGET)
+        for k in ("link", "last_bad_request"):
+            if len(json.dumps(out)) <= STATUS_BUDGET:
+                break
+            del out[k]
     elif args.get("since") is not None:
         # DEV-286: an event page (history screen) carries no modules / power, so its events fit;
         # power + 7 module rows alone fill most of the budget and the page would stay empty.

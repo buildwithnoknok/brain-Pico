@@ -172,20 +172,34 @@ unk = [r for r in rows if r["type"] == "unknown"]
 check("unknown at 0x30 with candidates [soldered_pir]",
       unk and unk[0]["candidates"] == ["soldered_pir"] and unk[0]["confidence"] is None, rows)
 
-# status size cap: many long events + rows -> events dropped, rows kept, under MAX_REPLY
+# status size cap (DEV-295: the full reply fits one TCP segment too, STATUS_BUDGET): many long
+# events + rows -> events dropped first, then link / last_bad_request; rows always kept
 saved_events = ns["events"]
 ns["events"] = lambda: ["[EVT] %03d %s" % (i, "x" * 280) for i in range(30)]
 st = ns["_h_status"]({"full": True}, {})
 n = len(json.dumps(st))
-check("big events + rows: reply under rpc.MAX_REPLY (%d bytes)" % n, n <= rpc.MAX_REPLY - 100)
-check("... rows kept, events dropped, newest kept",
-      len(st["modules"]) == 3 and 0 < len(st["events"]) < 10
-      and st["events"][-1].startswith("[EVT] 029")
+check("big events + rows: full reply <= STATUS_BUDGET (%d bytes)" % n, n <= ns["STATUS_BUDGET"])
+check("... rows kept, newest events kept, events_since consistent",
+      len(st["modules"]) == 3 and len(st["events"]) < 10
+      and (not st["events"] or st["events"][-1].startswith("[EVT] 029"))
       and st["events_since"] == 30 - len(st["events"]), (len(st["events"]), st["events_since"]))
 st = ns["_h_status"]({"since": 5, "full": True}, {})
-check("with since: page starts at since, shorter at its end",
-      st["events_since"] == 5 and st["events"][0].startswith("[EVT] 005")
-      and len(json.dumps(st)) <= rpc.MAX_REPLY - 100, (st["events_since"], len(st["events"])))
+check("with since: page starts at since, under budget",
+      st["events_since"] == 5 and (not st["events"] or st["events"][0].startswith("[EVT] 005"))
+      and len(json.dumps(st)) <= ns["STATUS_BUDGET"], (st["events_since"], len(st["events"])))
+ns["events"] = lambda: ["[EVT] %03d short" % i for i in range(3)]
+st = ns["_h_status"]({"full": True}, {})
+check("short events: full keeps link + last_bad_request + all 3 events (%d bytes)" % len(json.dumps(st)),
+      "link" in st and "last_bad_request" in st and len(st["events"]) == 3
+      and len(json.dumps(st)) <= ns["STATUS_BUDGET"], list(st))
+ns["thirdparty_big"] = [dict(r) for r in c.thirdparty_rows]
+c.thirdparty_rows = c.thirdparty_rows + [dict(r, uid="tp-pad-%02d" % i, address=0x40 + i)
+                                         for r in c.thirdparty_rows for i in range(6)]
+st = ns["_h_status"]({"full": True}, {})
+check("rows alone over budget: every row kept, link / last_bad_request / events dropped",
+      len(st["modules"]) == 1 + len(c.thirdparty_rows) and "link" not in st
+      and "last_bad_request" not in st and st["events"] == [], (len(st["modules"]), list(st)))
+c.thirdparty_rows = ns.pop("thirdparty_big")
 ns["events"] = saved_events
 
 print("\nDEV-286: compact status (default, one TCP segment)")
