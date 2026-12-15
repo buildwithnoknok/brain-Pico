@@ -65,6 +65,8 @@ if port:
 PY
 cat console.txt | head -12
 timeout 120 python3 "$PICO" run probe.py > after.txt 2>&1
+# DEV-357: the probe stops the program in the REPL; restart it so the brain serves /rpc again
+timeout 30 python3 "$PICO" reset > /dev/null 2>&1
 
 V=PASS
 if [ $WIPE = 1 ]; then

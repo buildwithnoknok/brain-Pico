@@ -16,6 +16,15 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   it also serves 10.3.1): adafruit_requests 4.1.17 -> 4.1.18, adafruit_httpserver 4.8.2 -> 4.8.4 (`__init__`, `server`),
   adafruit_ntp 3.3.7 -> 3.4.1 (same `NTP(pool, tz_offset, cache_seconds, socket_timeout)` API; now resolves several
   servers). Other files byte-identical. Breaking: no.
+- DEV-357 - `tools/cpbuild/build.sh` uses Adafruit's CI compiler per tag (Arm GNU 15.3.Rel1 for 11.x, 15.2.Rel1 for 10.x).
+  CI run of 11.0.0: two builds byte-identical (reproducible); against the official image same size, 32 ranges differ
+  (print/REPL helpers; not chased yet). The brain keeps shipping Adafruit's official UF2. Breaking: no.
+- DEV-357 - `tools/image/bench_flash_image.sh` restarts the program after its "after" probe (`pico.py reset`); before, the
+  brain was left in the REPL with no /rpc after a bench flash. Breaking: no.
+- DEV-357 - bench (Pi4RFID, Smart Lamp Maxi, 7 modules incl. LEDs 16x on USB host), code 0.78, 3 power cuts each:
+  10.3.1 and 11.0.0 both PASS 3/3, /rpc up about 23 s after power, all modules, 0 strikes. Free RAM with the product
+  running: 10.3.1 about 70 KB, **11.0.0 about 247 KB** (CircuitPython 11 imports .mpy from flash in place). Pre-release
+  images: GitHub release `brain-0.78-cp11.0.0` (not Latest).
 
 ## code.py 0.78 - 2026-12-14
 
