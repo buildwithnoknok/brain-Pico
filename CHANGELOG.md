@@ -4,6 +4,19 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools/image + software/lib (CircuitPython 11 candidate) - 2026-12-15
+
+- DEV-357 - `build_brain_uf2.py --cp 11.0.0` builds the one-file brain image on CircuitPython 11.0.0 (pins: UF2 sha256 +
+  Adafruit md5, mpy-cross 11.0.0). The DEFAULT stays 10.3.1 until the launch pin is decided (DEV-357 decision); the
+  flash layout of the Pico 2 W is unchanged in 11.0.0 (firmware 1536 KB, nvm Store at 0x10180000, CIRCUITPY at
+  0x10181000), so a 10.3.1 brain keeps its Store across the upgrade. `tools/test_brain_uf2.py` takes `CP_VERSION=11.0.0`.
+  **.mpy format unchanged:** mpy-cross 11.0.0 emits mpy v6.3 like 10.3.1, and its output for the brain libraries is
+  byte-identical to 10.3.1's, so catalog products shipped as .mpy (ADR-015) and the brain .mpy load on both. Breaking: no.
+- DEV-357 - `software/lib/` refreshed from the Adafruit bundle 11.x 20261215 (same mpy v6.3 header as the 10.x bundle, so
+  it also serves 10.3.1): adafruit_requests 4.1.17 -> 4.1.18, adafruit_httpserver 4.8.2 -> 4.8.4 (`__init__`, `server`),
+  adafruit_ntp 3.3.7 -> 3.4.1 (same `NTP(pool, tz_offset, cache_seconds, socket_timeout)` API; now resolves several
+  servers). Other files byte-identical. Breaking: no.
+
 ## code.py 0.78 - 2026-12-14
 
 - DEV-295 - `status {"full": true}` now fits one TCP segment too (STATUS_BUDGET, 1100 bytes of JSON): events are dropped

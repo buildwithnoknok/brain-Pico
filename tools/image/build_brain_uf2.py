@@ -21,7 +21,7 @@
 # The manifest next to the UF2 lists every input and output checksum.
 #
 # Usage (repo root):
-#   python -I tools/image/build_brain_uf2.py --cp-uf2 <adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2>
+#   python -I tools/image/build_brain_uf2.py [--cp 11.0.0] --cp-uf2 <adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2>
 #          --mpy-cross <mpy-cross-10.3.1(.exe)> [--out DIR] [--settings FILE] [--wipe-store]
 #          [--allow-dirty]
 # Output: DIR/noknok-brain-<code.py version>-cp<cp version>[-wipe].uf2 + .json manifest + .sha256
@@ -43,18 +43,37 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 SW = os.path.join(REPO, "software")
 
 # ── Pinned inputs ──────────────────────────────────────────────────────────────
-# The ONLY CircuitPython this image is built and tested for. md5 = Adafruit's S3 ETag
-# (checked 25 Oct 2026); a CircuitPython upgrade = new pin + new mpy-cross + new lib/.
-CP_VERSION = "10.3.1"
+# The ONLY CircuitPython versions this image is built and tested for. md5 = Adafruit's S3 ETag.
+# A CircuitPython upgrade = new pin + new mpy-cross + software/lib/ from the matching bundle.
+# DEV-357: 11.0.0 added (pre-release candidate); the DEFAULT stays the pinned release version
+# until Christopher decides the launch pin. Select with --cp. Both are mpy v6.3, so one
+# software/lib/ (from the 11.x bundle, format-identical to 10.x) serves both.
+CP_PINS = {
+    "10.3.1": ("61d322a6740cf52ae7bdcfbc2361e412cdd267f27f55aaa15fcf6e4cb2d1aed1",
+               "7b975ef129b68d33888a8b887e36b75e"),          # checked 25 Oct 2026
+    "11.0.0": ("75acd64d8d7c2077d4b0630e9f4807da9a7a8bdbb60dcc0c0e5b639c63436665",
+               "d7cee50f114f9bdc4f5eb69a60fbf4a9"),          # checked 15 Dec 2026 (DEV-357)
+}
+CP_DEFAULT = "10.3.1"
 CP_BOARD = "raspberry_pi_pico2_w"
-CP_UF2_SHA256 = "61d322a6740cf52ae7bdcfbc2361e412cdd267f27f55aaa15fcf6e4cb2d1aed1"
-CP_UF2_MD5 = "7b975ef129b68d33888a8b887e36b75e"
-CP_UF2_URL = ("https://adafruit-circuit-python.s3.amazonaws.com/bin/raspberry_pi_pico2_w/en_US/"
-              "adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2")
-MPY_CROSS_VERSION = "CircuitPython 10.3.1"           # start of `mpy-cross --version`
 
-# ── Flash layout of CircuitPython 10.3.1 on the Pico 2 W ────────────────────────
-# ports/raspberrypi/mpconfigport.h + boards/raspberry_pi_pico2_w/mpconfigboard.mk @10.3.1:
+
+def select_cp(version):
+    """Set the module-wide pins for one CircuitPython version (default CP_DEFAULT)."""
+    global CP_VERSION, CP_UF2_SHA256, CP_UF2_MD5, CP_UF2_URL, MPY_CROSS_VERSION
+    if version not in CP_PINS:
+        raise SystemExit("CircuitPython %s is not pinned (known: %s)" % (version, ", ".join(CP_PINS)))
+    CP_VERSION = version
+    CP_UF2_SHA256, CP_UF2_MD5 = CP_PINS[version]
+    CP_UF2_URL = ("https://adafruit-circuit-python.s3.amazonaws.com/bin/%s/en_US/"
+                  "adafruit-circuitpython-%s-en_US-%s.uf2" % (CP_BOARD, CP_BOARD, version))
+    MPY_CROSS_VERSION = "CircuitPython %s " % version     # start of `mpy-cross --version`
+
+
+select_cp(CP_DEFAULT)
+
+# ── Flash layout of CircuitPython 10.3.1 and 11.0.0 on the Pico 2 W (identical) ──
+# ports/raspberrypi/mpconfigport.h + boards/raspberry_pi_pico2_w/mpconfigboard.mk @10.3.1, @11.0.0:
 # CIRCUITPY_FIRMWARE_SIZE = 1536 KB, CIRCUITPY_INTERNAL_NVM_SIZE = 4 KB,
 # CIRCUITPY_CIRCUITPY_DRIVE_START_ADDR = firmware + nvm; flash W25Q32 = 4 MB.
 XIP_BASE = 0x10000000
@@ -402,6 +421,8 @@ def build(cp_uf2, mpy_cross, out_dir, settings_path=None, wipe_store=False, allo
 
 def main():
     ap = argparse.ArgumentParser(description="Build the one-file brain image noknok-brain-<version>.uf2 (DEV-38).")
+    ap.add_argument("--cp", default=CP_DEFAULT, choices=sorted(CP_PINS),
+                    help="CircuitPython version to build for (default %s)" % CP_DEFAULT)
     ap.add_argument("--cp-uf2", required=True, help="the pinned CircuitPython UF2 for the Pico 2 W")
     ap.add_argument("--mpy-cross", required=True, help="mpy-cross matching that CircuitPython")
     ap.add_argument("--out", default=os.path.join(REPO, "build"), help="output dir (default: build/)")
@@ -410,6 +431,7 @@ def main():
                     help="also erase the nvm sector (Store): true factory state; default keeps it")
     ap.add_argument("--allow-dirty", action="store_true", help="test build from uncommitted files")
     a = ap.parse_args()
+    select_cp(a.cp)
     path, m, _ = build(a.cp_uf2, a.mpy_cross, a.out, a.settings, a.wipe_store, a.allow_dirty)
     print("wrote %s  (%d KB, %d blocks)" % (path, m["size"] // 1024, m["uf2_blocks"]))
     print("sha256 %s" % m["sha256"])

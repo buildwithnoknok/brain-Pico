@@ -12,6 +12,7 @@ built without fetching a bundle. Copy the whole folder to `/lib` on the Pico.
 | `adafruit_ntp.mpy` | optional wall-clock sync for log timestamps |
 | `adafruit_ble/` (10.1.5) | BLE setup carrier (`noknok_ble.py`), only used on boards with native BLE (ESP32-S3); unused on the Pico |
 
-Built for CircuitPython 10.x (`.mpy` format is major-version specific — refresh
-these from the matching bundle when CircuitPython is upgraded). Rescued from the
-bench brain on 15 Sep 2026, CRC-verified against the on-device copies.
+From the Adafruit bundle **11.x, 20261215** (DEV-357). CircuitPython 10.3.1 and 11.0.0 both
+use mpy v6.3 and the 10.x and 11.x bundle files carry the same header, so this one folder serves
+both. Refresh from the matching bundle whenever the mpy version changes (check the first bytes:
+`4d 06` = v6). Originally rescued from the bench brain on 15 Sep 2026.

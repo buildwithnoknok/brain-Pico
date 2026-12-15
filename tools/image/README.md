@@ -22,7 +22,9 @@ Output in `build/` (git-ignored): the `.uf2`, a `.json` manifest (every input an
 checksum, every file with its sha256, the flash layout) and a `.uf2.sha256`.
 
 - **Pinned inputs.** CircuitPython 10.3.1 for `raspberry_pi_pico2_w` (sha256 pinned in the
-  script; md5 = Adafruit's S3 ETag) and mpy-cross 10.3.1 (version checked). A CircuitPython
+  script; md5 = Adafruit's S3 ETag) and mpy-cross 10.3.1 (version checked). `--cp 11.0.0`
+  (DEV-357) builds the CircuitPython 11.0.0 candidate with its own pins and mpy-cross 11.0.0;
+  same flash layout, same mpy v6.3, same `software/lib/`. A CircuitPython
   upgrade = new pin + matching mpy-cross + `software/lib/` from the matching bundle, in one commit.
 - **Reproducible.** Same brain-Pico commit + same inputs = byte-identical UF2: FAT timestamps
   are the commit time, files are sorted, the `.mpy` carry no host path (`-s noknok.py`; the
