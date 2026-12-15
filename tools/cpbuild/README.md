@@ -6,7 +6,7 @@ image before any patch exists; the brain still ships the official image.
 
 | File | What it does |
 |---|---|
-| `build.sh [TAG] [WORKDIR]` | Arm GNU 15.2.Rel1 (Adafruit's 10.x CI compiler), clone of the tag with full history, `SOURCE_DATE_EPOCH` = the tag's commit time, port submodules, patch series, `make BOARD=raspberry_pi_pico2_w TRANSLATION=en_US`. Output `WORKDIR/out/`: `firmware.uf2`, `firmware.elf`, `firmware.elf.map`, `SHA256SUMS`, `patches.txt` |
+| `build.sh [TAG] [WORKDIR]` | Adafruit's CI compiler for the tag (Arm GNU 15.2.Rel1 for 10.x, 15.3.Rel1 for 11.x, DEV-357), clone of the tag with full history, `SOURCE_DATE_EPOCH` = the tag's commit time, port submodules, patch series, `make BOARD=raspberry_pi_pico2_w TRANSLATION=en_US`. Output `WORKDIR/out/`: `firmware.uf2`, `firmware.elf`, `firmware.elf.map`, `SHA256SUMS`, `patches.txt` |
 | `compare_uf2.py OURS OFFICIAL [--elf ELF]` | Byte compare of two `.uf2` images; prints every differing address range and the symbols in it. `RESULT IDENTICAL` / `RESULT DIFFERENT ranges=... symbols=...` |
 | `patches/` | The patch series (see its README) |
 | `../../.github/workflows/cp-build.yml` | CI: builds twice (reproducibility), compares run a with run b and with the official image, uploads the images, the elf and the report as artifacts |

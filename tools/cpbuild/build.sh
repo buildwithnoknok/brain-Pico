@@ -11,18 +11,24 @@
 #
 # Reproducibility: SOURCE_DATE_EPOCH = the tag's commit time (CircuitPython's version header and the gzip'd
 # web-workflow files read it), full tag history (git describe gives the same string as upstream's CI),
-# Arm GNU 15.2.Rel1 = the compiler of Adafruit's 10.x CI.
+# the compiler of Adafruit's CI for that tag: Arm GNU 15.2.Rel1 for 10.x, 15.3.Rel1 for 11.x (DEV-357; upstream
+# .github/actions/deps/external/action.yml at the tag).
 set -euo pipefail
 TAG=${1:-10.3.1}
 W=$(realpath -m "${2:-cpbuild-work}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=raspberry_pi_pico2_w
-GCC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+case "$TAG" in
+  10.*) GCC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz ;;
+  *)    GCC_URL='https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel1/arm-gnu-toolchain-15.3.rel1-x86_64-arm-none-eabi.tar.xz' ;;
+esac
 mkdir -p "$W/out" && cd "$W"
 
-if [ ! -x gcc/bin/arm-none-eabi-gcc ]; then
+if [ ! -x gcc/bin/arm-none-eabi-gcc ] || ! grep -qF "$GCC_URL" gcc/.url 2>/dev/null; then
+  rm -rf gcc
   curl -fsSL -o gcc.tar.xz "$GCC_URL"
   mkdir -p gcc && tar xf gcc.tar.xz -C gcc --strip-components=1 && rm gcc.tar.xz
+  echo "$GCC_URL" > gcc/.url
 fi
 export PATH=$W/gcc/bin:$PATH
 arm-none-eabi-gcc --version | head -1
