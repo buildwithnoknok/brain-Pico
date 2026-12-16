@@ -19,13 +19,15 @@ import json
 import os
 import noknok as nk
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 def largest_free_block(limit=65536):
     """Size of the largest bytearray the heap can hand out right now (binary search,
     every probe freed again). Diagnostics only (DEV-205: a 16 KB `resp.content`
-    failed on a fragmented heap although gc.mem_free() was far larger)."""
+    failed on a fragmented heap although gc.mem_free() was far larger). Bench tools only:
+    never call it while a network connection is open (DEV-382, CircuitPython 11 grows
+    the heap for the probes and the WiFi/TLS stack stalls)."""
     import gc
     gc.collect()
     lo, hi = 0, min(limit, gc.mem_free())
@@ -66,8 +68,14 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
     the byte count; raises with a clear reason."""
     import gc
     gc.collect()
+    # DEV-382: log mem_free only, NEVER largest_free_block() here. On CircuitPython 11 its
+    # probe allocations (up to 64 KB) grow the Python heap with new areas from the memory the
+    # WiFi/TLS stack also uses; in the TLS run (64 KB block held) the open HTTPS connection
+    # then stalled ~150 s and failed with OSError 113, and every later fetch of that run too
+    # (bench Pi4RFID, 5/5 due boots). Without the probe: 17 KB in ~4 s. 10.3.1 never grew
+    # the heap (the probe found only 7 KB), which is why it hid there.
     try:                                     # diagnostics only, never fails a fetch
-        nk._print("[fw] fetch: mem_free %d, largest free block %d" % (gc.mem_free(), largest_free_block()))
+        nk._print("[fw] fetch: mem_free %d" % gc.mem_free())
     except Exception:
         pass
     tmp = bin_path + ".tmp"

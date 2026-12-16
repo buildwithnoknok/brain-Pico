@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_fetch 1.2.0 - 2026-12-16
+
+- DEV-382 - the module firmware download no longer probes the heap before it starts. `fetch_to_cache` logged
+  "largest free block" by allocating bytearrays up to 64 KB (binary search). On CircuitPython 11.0.0 those probes grow
+  the Python heap with new areas taken from the memory the WiFi/TLS stack also uses; in the TLS run (64 KB block held,
+  DEV-335) the open HTTPS connection then stalled about 150 s and failed with `OSError(113)` (EHOSTUNREACH), and every
+  later fetch of that run failed after ~18 s, so the cache was never refreshed (5/5 due boots, Bob, DEV-357). 10.3.1 hid
+  it: its heap does not grow there (the probe found only ~7 KB). Now only `mem_free` is logged; `largest_free_block()`
+  stays for bench tools, never with a connection open. Bench Pi4RFID, code 0.78 + this module: CP 11.0.0 due boots
+  see the DEV-382 HANDOFF. `tools/bench/bench_dev205_ota.py` accepts the shorter log line. Breaking: no.
+
 ## tools/image + software/lib (CircuitPython 11 candidate) - 2026-12-15
 
 - DEV-357 - `build_brain_uf2.py --cp 11.0.0` builds the one-file brain image on CircuitPython 11.0.0 (pins: UF2 sha256 +

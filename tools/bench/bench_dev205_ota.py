@@ -116,10 +116,10 @@ for n in range(1, RUNS + 1):
         time.sleep(5)
     st = st or {}
     mods = {m.get("type"): m.get("fw") for m in st.get("modules", [])}
-    mem = re.search(r"fetch: mem_free (\d+), largest free block (\d+)", log)
+    mem = re.search(r"fetch: mem_free (\d+)(?:, largest free block (\d+))?", log)  # DEV-382: no block since noknok_fetch 1.2.0
     res = {"run": n, "downgrade": down,
            "mem_free": int(mem.group(1)) if mem else None,
-           "largest_block": int(mem.group(2)) if mem else None,
+           "largest_block": int(mem.group(2)) if mem and mem.group(2) else None,
            "cached": "[fw] cached picohub" in log,
            "flashed_100": "16768/16768 (100%)" in log or re.search(r"flashing (\d+)/\1 \(100%\)", log) is not None,
            "memoryerror": "MemoryError" in log or "memory allocation failed" in log,
