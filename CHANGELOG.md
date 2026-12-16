@@ -4,6 +4,11 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools/image/check_release.py - 2026-12-16
+
+- DEV-357 - accepts a tag that names the CircuitPython version (`brain-0.78-cp11.0.0`); before, it failed on such a
+  pre-release with "versioned recovery .uf2 attached". Breaking: no.
+
 ## noknok_usb 1.10 - 2026-12-16
 
 - DEV-385 - CircuitPython 11.0.0 no longer drops the LEDs 16x after the product starts. CP 11 gives every

@@ -65,7 +65,7 @@ def main():
     tag = rel["tag_name"]
     assets = {x["name"]: x["browser_download_url"] for x in rel["assets"]}
     print("release %s (%s), %d files" % (tag, rel.get("name"), len(assets)))
-    version = tag[len("brain-"):]
+    version = tag[len("brain-"):].split("-cp")[0]      # brain-0.78-cp11.0.0 -> 0.78
     base = [n[:-4] for n in assets if n.startswith("noknok-brain-%s-cp" % version) and n.endswith(".uf2")
             and not n.endswith("-wipe.uf2")]
     check("versioned recovery .uf2 attached", len(base) == 1, sorted(assets))
