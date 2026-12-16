@@ -15,7 +15,10 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   showed there. Now one Device object per module (USB serial) owns the endpoints: `discover()` reuses the Device a
   module was already bound to while it answers, a replaced Device is `deinit()`ed BEFORE the new one does any transfer,
   and a probed Device that is not kept is `deinit()`ed at once (also in `find()`, the reconnect and the OTA flasher's
-  `_find`). CP 10.3.1 has the same `deinit()` (only no finaliser), so the same code runs on both. `tools/test_dev385_usb_owner.py` models the CP 11 behaviour (fails on
+  `_find`). CP 10.3.1 has the same `deinit()` (only no finaliser), so the same code runs on both. A second effect showed on the bench: closing and reopening an
+  endpoint restarts the host's USB data toggle but not the module's, so the first command and first reply are silently
+  dropped. Every new Device is therefore synced before use: the type probe retries on the same object (3 tries needed,
+  4 done), and the module updater syncs the same way (bootloader: STATUS) before `0xB0` / ERASE. `tools/test_dev385_usb_owner.py` models the CP 11 behaviour (fails on
   1.9, passes on 1.10). Bench: see the DEV-385 HANDOFF. Breaking: no.
 
 ## tools/restore (restore_brain.sh, net_check.py) - 2026-12-16

@@ -618,16 +618,38 @@ def _probe_type(dev, timeout=300):
     Ask a noknok USB app its module type: send 0xF0, expect [0x4E, 0x4E, type].
     Returns the type byte, or None if the device didn't answer (yet) or answered
     something that isn't a noknok identity reply.
+
+    Asked up to _SYNC_TRIES times on the SAME Device object (DEV-385): when
+    endpoints are closed and opened again (a deinit(), or a soft reload of the
+    brain) the host restarts the USB data toggle and the module does not, so the
+    first OUT packet and then the first reply are silently dropped. The third
+    try gets through. Never deinit() between these tries: that starts it again.
     """
-    try:
-        dev.write(NoknokLEDs._EP_OUT, b"\xF0", timeout=1000)
-        buf = bytearray(3)
-        n = dev.read(NoknokLEDs._EP_IN, buf, timeout=timeout)
-    except Exception:
-        return None
-    if n == 3 and buf[0] == 0x4E and buf[1] == 0x4E:
-        return buf[2]
+    buf = bytearray(3)
+    for _ in range(_SYNC_TRIES):
+        try:
+            dev.write(NoknokLEDs._EP_OUT, b"\xF0", timeout=1000)
+            n = dev.read(NoknokLEDs._EP_IN, buf, timeout=timeout)
+        except Exception:
+            continue
+        if n == 3 and buf[0] == 0x4E and buf[1] == 0x4E:
+            return buf[2]
     return None
+
+
+def _sync_bootloader(dev):
+    """DEV-385: the same data-toggle sync for a module in its bootloader, before
+    a command that must not get lost (ERASE, WRITE, ...). STATUS (0x03) changes
+    nothing and every bootloader answers it with [state, err]."""
+    buf = bytearray(2)
+    for _ in range(_SYNC_TRIES):
+        try:
+            dev.write(NoknokLEDs._EP_OUT, b"\x03", timeout=1000)
+            if dev.read(NoknokLEDs._EP_IN, buf, timeout=300) == 2:
+                return True
+        except Exception:
+            pass
+    return False
 
 
 # Module type byte (0xF0 reply) -> (driver class, type_name). Add future USB
@@ -639,6 +661,7 @@ _USB_TYPES = {
 
 APP_PID = 0x4E4E   # every noknok USB application (the bootloader is 0x4E42)
 BL_PID  = 0x4E42   # the noknok USB bootloader (same chip-UID serial as the app)
+_SYNC_TRIES = 4    # DEV-385: see _probe_type (3 are needed after a reopen, 1 spare)
 
 _host_port = None
 
@@ -939,6 +962,11 @@ class UsbModuleFlasher:
                 d.set_configuration()
             except Exception:
                 pass        # usually already configured by the host stack
+            # DEV-385: the caller's first command (0xB0, ERASE) must arrive.
+            if pid == self.PID_BOOTLOADER:
+                _sync_bootloader(d)
+            else:
+                _probe_type(d)
             return d
         return None
 

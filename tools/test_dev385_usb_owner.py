@@ -8,6 +8,9 @@
 # under a newer Device object for the same module ("no endpoint 0x02").
 # noknok_usb 1.10 must keep one owner per module and deinit old ones before a
 # new one opens anything, so a GC of dropped objects never kills the live one.
+# It also models the data toggle: closing and reopening an endpoint restarts the
+# host's toggle but not the module's, so the first OUT and the first reply are
+# silently dropped. Every reopen path has to live with that (probe retries).
 #
 # Run from the repo root:   python -I tools/test_dev385_usb_owner.py
 
@@ -30,6 +33,8 @@ class USBError(Exception): pass
 
 OPEN = set()        # TinyUSB's endpoint table: (addr, ep)
 ADDR = 1
+HOST = {}           # the host's data toggle per open endpoint: (addr, ep) -> 0/1
+MOD  = {}           # the module's own toggle per endpoint; survives a reopen
 
 class Device:
     idVendor = 0x1209; idProduct = 0x4E4E; serial_number = "CDABD8F333"
@@ -39,14 +44,22 @@ class Device:
     def _ep(self, ep):
         if self.dead: raise ValueError("deinited")
         if ep not in self.mine:
-            self.mine.add(ep); OPEN.add((self.addr, ep))
+            self.mine.add(ep); OPEN.add((self.addr, ep)); HOST[(self.addr, ep)] = 0
         if (self.addr, ep) not in OPEN:
             raise USBError("no endpoint 0x%02x" % ep)
     def write(self, ep, data, timeout=0):
-        self._ep(ep); self._last = bytes(data)
+        self._ep(ep); k = (self.addr, ep)
+        if HOST[k] == MOD.get(ep, 0):
+            MOD[ep] = MOD.get(ep, 0) ^ 1
+            self._reply = {0xF0: b"NN\x06", 0xB1: b"\x01\x02\x02\x02"}.get(bytes(data)[0])
+        HOST[k] ^= 1                    # ACKed either way
     def read(self, ep, buf, timeout=0):
-        self._ep(ep)
-        r = {0xF0: b"NN\x06", 0xB1: b"\x01\x02\x02\x02"}.get(self._last[0], b"")
+        self._ep(ep); k = (self.addr, ep)
+        r, self._reply = getattr(self, "_reply", None), None
+        if r is None: raise USBError("timeout")
+        sent = MOD.get(ep, 0); MOD[ep] = sent ^ 1
+        if HOST[k] != sent: raise USBError("timeout")   # wrong toggle: dropped
+        HOST[k] ^= 1
         buf[:len(r)] = r; return len(r)
     def deinit(self):
         if not self.dead:
@@ -84,6 +97,15 @@ check("still OK on the next GC", (gc.collect() or True) and m2._send(b"\x00") is
 print("3. a probed Device that is not kept is deinit()ed at once")
 d = Device(); nu._claim("x", d); nu._release("x", d)
 check("released Device closed and forgotten", d.dead and nu._owner("x") is None)
+
+print("4. a soft reload (every endpoint closed, module keeps its toggle)")
+for extra in (0, 1):                # leave the module's OUT toggle even, then odd
+    m = nu.discover(settle_sec=0, max_sec=1)[0][2]
+    for _ in range(extra): m._send(b"\x00")
+    for dev in list(nu._owners.values()): dev.deinit()
+    nu._owners.clear()
+    found = nu.discover(settle_sec=0, max_sec=1)
+    check("module found again (%d extra command)" % extra, len(found) == 1)
 
 print("\n%s (%d failure(s))" % ("ALL PASS" if not fails else "FAILED", fails))
 sys.exit(1 if fails else 0)
