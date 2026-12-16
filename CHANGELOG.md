@@ -4,6 +4,24 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools/restore (restore_brain.sh, net_check.py) - 2026-12-16
+
+- DEV-349 - `restore_brain.sh` proves BEFORE the erase that it can mount the brain's fresh drive afterwards: udisks only
+  when polkit's `pkcheck` allows this process, root only when `sudo` is passwordless (also a sudoers rule that allows
+  just mount/umount, checked with `sudo -n -l`), `PICO_SUDO_PASS` is set and accepted, or the password is typed right
+  then in a terminal. Otherwise it stops with "Cannot mount the brain's drive on this host - nothing erased". The plan
+  prints `mount with:`. On 7 Dec 2026 it erased first, then failed to mount and left the brain empty (Bob, DEV-318).
+  Bench Pi4RFID, brain 951b: on the real host (sudo needs a password, udisks refused over ssh) it refused before the
+  erase and the brain kept all files; `tools/restore/test_no_mount.sh` (fake sudo + pkcheck, QA T-BRAIN-125) PASS.
+  Breaking: no.
+- DEV-349 - new last step `net_check.py` (skip: `--no-netcheck`): when the restored brain has WiFi set up, it listens
+  to the console (sends nothing) until the product starts, pings the brain and asks `/rpc hello`. A brain that answers
+  before its product starts and goes silent after it (the DEV-335 "deaf" symptom, seen after a restore on 7 Dec 2026
+  with Smart Lamp Maxi as a 37 KB source product) is now `RESTORE FAILED` instead of `RESTORE OK`. Not reproduced on
+  current main: Pi4RFID, brain-0.73 / CP 10.3.1 running Smart Lamp Maxi 1.1.x (precompiled, slot p1), backed up and
+  restored to main (code.py 0.78) with `--data`: NETCHECK OK (22/22 pings after the product start), RESTORE OK; then
+  `bench_dev335_power_cycles.sh 5`: 5/5 PASS (146/150 pings each, crash 0) (QA T-BRAIN-126). Breaking: no.
+
 ## noknok_fetch 1.2.0 - 2026-12-16
 
 - DEV-382 - the module firmware download no longer probes the heap before it starts. `fetch_to_cache` logged

@@ -30,7 +30,16 @@ named board is not a Pico (RP2) or when another board shows a CIRCUITPY drive on
 there would be two, and the copy could land on the wrong one, as it did on 4 Dec 2026). The drive is found
 through the brain's own USB connection (`tools/usbdrive.py`), never by its label alone.
 
-It ends with `RESTORE OK` (and exit code 0) or `RESTORE FAILED`.
+DEV-349 safety: before anything is erased it also proves that it can **mount the brain's fresh drive** afterwards
+(udisks allowed by polkit's `pkcheck`, or root: passwordless `sudo`, a checked `PICO_SUDO_PASS`, or the password typed
+right then in a terminal). The plan line `mount with:` says which. If none works it stops with "nothing erased"
+(on 7 Dec 2026 it erased first, then failed to mount, and left the brain empty).
+
+It ends with `RESTORE OK` (and exit code 0) or `RESTORE FAILED`. When the restored brain has WiFi set up
+(`data/wifi.json` in the `--data` backup), the last step is a **network check** (`net_check.py`, DEV-349): it only
+listens to the console until the product starts, pings the brain and asks `/rpc hello`. A brain that answers before its
+product starts and goes silent after it ("deaf", the DEV-335 symptom) is `RESTORE FAILED`. If this host is not on the
+brain's network at all the check says `NETCHECK SKIPPED`; `--no-netcheck` leaves it out.
 
 **What ends up on the brain** (printed before anything is erased; the script stops if it cannot do it properly):
 
@@ -57,6 +66,8 @@ It ends with `RESTORE OK` (and exit code 0) or `RESTORE FAILED`.
 | `hard_reset.py` | Pico | A real reset, so `boot.py` runs again (a soft reload does not). |
 | `clear_strikes.py` | Pico | Sets the three-strikes crash counter (nvm byte 0) back to 0. |
 | `lib_reset.py` + `lib_push.sh [DIR]` + `lib_import_check.py` | Pico / host | Only `/lib` is broken (e.g. `ImportError: adafruit_httpserver` after power-pull tests): park it as `/lib_bad`, put the pinned `software/lib` `.mpy` back, prove the imports. No reformat, nothing else touched. |
+| `net_check.py --port P` | host | DEV-349: after the final reset, listens (sends nothing) until the product starts, pings the brain and asks `/rpc hello`. `NETCHECK OK` / `FAILED` (deaf after the product start) / `SKIPPED` (no product started, or the host cannot reach the brain's network). |
+| `test_no_mount.sh --serial S [options]` | host | DEV-349 bench test (QA T-BRAIN-124): fake `sudo` + `pkcheck` that refuse, then `restore_brain.sh --yes --no-backup`; PASS = it stopped with "nothing erased" before the reformat and the brain still has `code.py`. |
 | `verify_brain.py` | Pico | "Does this brain work?": lists `/lib` (size, CRC), imports the modules `code.py` needs, compiles the installed product (catches `MemoryError`), enumerates the I2C modules on the *configured* pins and compares them with the modules the brain remembers (none answering = wrong pins or dead bus = FAILED), checks the strike counter is 0. Prints `VERIFY OK` / `VERIFY FAILED`. |
 
 The Pico-side scripts run through `tools/pico.py run <file>`.
@@ -73,6 +84,12 @@ holds the filesystem the Pico cannot write to it over the REPL, so `restore_brai
 
 * **"cannot talk to a Pico"** — more than one Pico attached, or the board is not running CircuitPython. A Pico in
   BOOTSEL mode needs CircuitPython flashed first (drag the UF2 onto `RPI-RP2`); then run this.
+* **"Cannot mount the brain's drive on this host - nothing erased"** — run it in a terminal (sudo asks for the
+  password), or set `PICO_SUDO_PASS` for an unattended run. The brain was not touched.
+* **"could not mount ... the brain is ERASED"** — the mount was proven but still failed. Fix it and rerun with
+  `--no-backup`; if the brain's console stays silent (as on 7 Dec 2026), unplug and replug it first.
+* **`NETCHECK FAILED`** — the brain is restored but its product makes it unreachable on the network. Not a restore
+  problem as such (DEV-335 / DEV-349): report it with the console log; a product switch from the app has cleared it before.
 * **The drive never shows up after the reformat** — unplug and replug the Pico, then rerun with `--no-backup`.
 * **"drive still visible"** at the end — `settings.toml` has `NOKNOK_USB_DRIVE = 0` but `boot.py` did not run; hard
   reset again and read `boot_out.txt` (a maker brain with `NOKNOK_USB_DRIVE = 1` keeps its drive on purpose).
