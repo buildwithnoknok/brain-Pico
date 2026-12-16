@@ -107,3 +107,12 @@ Every script prints one `RESULT` line and exits 0 PASS / 1 FAIL / 2 rig problem 
 The app's hotspot path on the S3 runs through the app-flow runner with a rig profile whose `serial` is the
 console port path (`pico.py` accepts a `/dev/...` path as `PICO_SERIAL`).
 | USB hot-plug, no hands (DEV-319) | `PICO_PORT=<console> python3 pico.py run s3_usb_hotplug_sim.py 300` (runs on the brain) | N cycles: gone <1 s, back <= 1 s after CMD_BOOT, stats; device-side detach, VBUS stays on |
+
+## CircuitPython size per module (DEV-222, D-045)
+
+`cp_trim_builds.sh` (agent-hq, next to `cp_mapsize.py` in `~/dev222/size`) builds the Zero image once per module
+group or setting trim from unchanged upstream source (make flags; sdkconfig trims through a temporary board-folder
+copy) and writes `results.txt` (image bytes per variant). `cp_mapsize.py firmware.elf.map` splits one image by
+module/IDF library. 11.0.0 results (16 Dec 2026): stock 1968 KB, all unused groups off 1357 KB; the table is in
+decision D-045 / Jira DEV-222. Couplings: web workflow needs displayio, espcamera needs displayio, usb_host needs the
+USB keyboard workflow, NimBLE central/observer off does not link.
