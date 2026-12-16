@@ -25,7 +25,8 @@
 import time
 import struct
 
-__version__ = "1.9"   # 1.9 = DEV-303: a stale device entry (listed, unreadable) power-cycles the USB port
+__version__ = "1.10"  # 1.10 = DEV-385: one owned usb.core.Device per module; old ones deinit()ed on purpose
+# 1.9 = DEV-303: a stale device entry (listed, unreadable) power-cycles the USB port
 # 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
 # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
 # 1.6 = DEV-319: hot-plug (gone after 3 errors, re-find by serial,
@@ -55,6 +56,42 @@ except ImportError:
     _USB_OK = False
 
 NOKNOK_VID = 0x1209
+
+# DEV-385: CircuitPython 11 gives every usb.core.Device a finaliser. When the GC
+# frees a Device object that did transfers, it closes ITS endpoints in TinyUSB -
+# and TinyUSB keeps one endpoint entry per (device address, endpoint), shared by
+# every Device object for that device. So a dropped, older Device object for the
+# same module (a second discover(), a reconnect, an OTA) closed the endpoints the
+# live object was using: "no endpoint 0x02", then "gone after 3 failed transfers",
+# at a random later GC. CP 10.3.1 had no finaliser, so it never showed there.
+# Rule: per module (USB serial) ONE Device object owns the endpoints. Before a new
+# one does any transfer, the previous owner is deinit()ed right away (its close
+# then happens before the new object opens anything), and a probed Device that
+# is not kept is deinit()ed too. Owners are held here, so the GC never frees one.
+_owners = {}            # key (serial lower-case, or "pid:XXXX") -> usb.core.Device
+
+def _deinit(dev):
+    """Close a Device object's endpoints NOW (CP 10.3.1 and 11 both have deinit())."""
+    try:
+        dev.deinit()
+    except Exception:
+        pass
+
+def _claim(key, dev):
+    """Make `dev` the one owner for `key`. Call BEFORE dev's first transfer."""
+    old = _owners.get(key)
+    if old is not None and old is not dev:
+        _deinit(old)
+    _owners[key] = dev
+
+def _owner(key):
+    return _owners.get(key)
+
+def _release(key, dev):
+    """`dev` was probed for `key` but is not kept: close its endpoints now."""
+    if _owners.get(key) is dev:
+        del _owners[key]
+    _deinit(dev)
 
 # PIO-USB host pins come ONLY from settings.toml (NOKNOK_USB_DP / NOKNOK_USB_DM;
 # D+ must be the lower GPIO number of a consecutive pair). No default in code
@@ -154,11 +191,20 @@ class NoknokLEDs:
             except Exception:
                 continue
             try:
+                key = dev.serial_number.lower()
+            except Exception:
+                key = "pid:%04x" % pid
+            _claim(key, dev)                    # DEV-385
+            try:
                 dev.set_configuration()
             except Exception:
                 pass  # often already configured by the host stack
             if _probe_type(dev) == cls.MODULE_TYPE:
-                return cls(dev)
+                m = cls(dev)
+                if not key.startswith("pid:"):
+                    m._uid_hex = key
+                return m
+            _release(key, dev)
         return None
 
     # -- LED control -----------------------------------------------------------
@@ -391,11 +437,14 @@ class NoknokLEDs:
                     continue
                 if not s or s.lower() != self._uid_hex:
                     continue
+            key = self._uid_hex or ("pid:%04x" % APP_PID)
+            _claim(key, d)          # DEV-385: the old Device closes its endpoints first
             try:
                 d.set_configuration()
             except Exception:
                 pass
             if _probe_type(d) != self.MODULE_TYPE:
+                _release(key, d)
                 continue
             self._dev = d
             self._present = True
@@ -724,13 +773,24 @@ def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6):
             key = serial.lower()
             if key in found or key in skipped:
                 continue
-            try:
-                d.set_configuration()
-            except Exception:
-                pass
-            # The type byte picks the driver (the PID can't - it's shared).
-            mtype = _probe_type(d)
+            # DEV-385: a module an earlier discover() already bound keeps its
+            # Device object (the old driver objects stay valid and nothing new
+            # opens endpoints). Only when that one no longer answers is it
+            # replaced - and deinit()ed before the new one does any transfer.
+            old = _owner(key)
+            mtype = _probe_type(old) if old is not None else None
+            if mtype is not None:
+                d = old
+            else:
+                _claim(key, d)
+                try:
+                    d.set_configuration()
+                except Exception:
+                    pass
+                # The type byte picks the driver (the PID can't - it's shared).
+                mtype = _probe_type(d)
             if mtype is None:
+                _release(key, d)
                 continue                # no answer yet - retried on the next pass
             entry = _USB_TYPES.get(mtype)
             if entry is None:
@@ -868,6 +928,13 @@ class UsbModuleFlasher:
                         continue
             except Exception:
                 continue
+            # DEV-385: app and bootloader report the same serial, so one key per
+            # module: whichever is used now owns the endpoints, the other closes.
+            try:
+                key = d.serial_number.lower()
+            except Exception:
+                key = "pid:%04x" % pid
+            _claim(key, d)
             try:
                 d.set_configuration()
             except Exception:

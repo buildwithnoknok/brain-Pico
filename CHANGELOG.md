@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_usb 1.10 - 2026-12-16
+
+- DEV-385 - CircuitPython 11.0.0 no longer drops the LEDs 16x after the product starts. CP 11 gives every
+  `usb.core.Device` a finaliser: when the GC frees a Device object that did transfers, it closes that object's
+  endpoints in TinyUSB, and TinyUSB has ONE endpoint entry per (device address, endpoint), shared by every Device object
+  for the same module. The product's second `enumerate_usb()` (and every reconnect) made a new Device object for the
+  16x and dropped the old one; at the next GC the old one closed EP 0x02 under the live one: `no endpoint 0x02`, then
+  `gone after 3 failed transfers (USBError())`, again after each reconnect. CP 10.3.1 has no finaliser, so it never
+  showed there. Now one Device object per module (USB serial) owns the endpoints: `discover()` reuses the Device a
+  module was already bound to while it answers, a replaced Device is `deinit()`ed BEFORE the new one does any transfer,
+  and a probed Device that is not kept is `deinit()`ed at once (also in `find()`, the reconnect and the OTA flasher's
+  `_find`). CP 10.3.1 has the same `deinit()` (only no finaliser), so the same code runs on both. `tools/test_dev385_usb_owner.py` models the CP 11 behaviour (fails on
+  1.9, passes on 1.10). Bench: see the DEV-385 HANDOFF. Breaking: no.
+
 ## tools/restore (restore_brain.sh, net_check.py) - 2026-12-16
 
 - DEV-349 - `restore_brain.sh` proves BEFORE the erase that it can mount the brain's fresh drive afterwards: udisks only
@@ -21,7 +35,6 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   current main: Pi4RFID, brain-0.73 / CP 10.3.1 running Smart Lamp Maxi 1.1.x (precompiled, slot p1), backed up and
   restored to main (code.py 0.78) with `--data`: NETCHECK OK (22/22 pings after the product start), RESTORE OK; then
   `bench_dev335_power_cycles.sh 5`: 5/5 PASS (146/150 pings each, crash 0) (QA T-BRAIN-126). Breaking: no.
-
 ## noknok_fetch 1.2.0 - 2026-12-16
 
 - DEV-382 - the module firmware download no longer probes the heap before it starts. `fetch_to_cache` logged
