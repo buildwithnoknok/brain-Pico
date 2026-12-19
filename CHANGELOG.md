@@ -4,6 +4,16 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## tools/image + docs (CircuitPython 11.0.0 pinned) - 2026-12-19
+
+- DEV-357 - CircuitPython **11.0.0 is now the pinned brain version** (decision D-044, 16 Dec 2026):
+  `tools/image/build_brain_uf2.py` `CP_DEFAULT` 10.3.1 -> 11.0.0, so a plain build makes the CP 11 image;
+  `--cp 10.3.1` still builds the previous pin. `tools/test_brain_uf2.py` looks for the UF2 and mpy-cross of the
+  default version; `tools/build_mpy.ps1` defaults to mpy-cross 11.0.0 and falls back to 10.3.1 when 11.0.0 is not
+  installed (same mpy v6.3 bytes). README and `tools/image/README.md` name 11.0.0. Brain code unchanged (code.py 0.78,
+  noknok 1.44). `tools/cpbuild` keeps its 10.3.1 default (byte-identity with the official image is proven only there).
+  Breaking: no (same flash layout, the Store survives the upgrade; 10.3.1 brains keep working).
+
 ## tools/image/check_release.py - 2026-12-16
 
 - DEV-357 - accepts a tag that names the CircuitPython version (`brain-0.78-cp11.0.0`); before, it failed on such a

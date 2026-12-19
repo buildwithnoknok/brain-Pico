@@ -17,10 +17,10 @@
 # (fsck.fat -n, mount -o loop,ro) - see tools/image/README.md.
 #
 # Needs the pinned inputs (else SKIPPED, exit 0):
-#   CP_UF2=<adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2>
-#   MPY_CROSS=<mpy-cross 10.3.1>
-#   CP_VERSION=11.0.0   (optional, DEV-357: test the CircuitPython 11 build with its UF2 + mpy-cross)
-# Defaults: ~/Downloads/<that UF2>, ~/noknok/tools/mpy-cross/mpy-cross-10.3.1(.exe)
+#   CP_UF2=<adafruit-circuitpython-raspberry_pi_pico2_w-en_US-<version>.uf2>
+#   MPY_CROSS=<mpy-cross <version>>
+#   CP_VERSION=10.3.1   (optional; default = build_brain_uf2.CP_DEFAULT, 11.0.0 since DEV-357)
+# Defaults: ~/Downloads/<that UF2>, ~/noknok/tools/mpy-cross/mpy-cross-<version>(.exe)
 # Run from the repo root:   python -I tools/test_brain_uf2.py
 
 import os
@@ -32,14 +32,14 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "image"))
 import build_brain_uf2 as B   # noqa: E402
-B.select_cp(os.environ.get("CP_VERSION", B.CP_DEFAULT))   # DEV-357: CP_VERSION=11.0.0 tests the CP 11 build
+B.select_cp(os.environ.get("CP_VERSION", B.CP_DEFAULT))   # DEV-357: CP_VERSION=10.3.1 tests the old pin
 
 home = os.path.expanduser("~")
 CP = os.environ.get("CP_UF2") or os.path.join(
-    home, "Downloads", "adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2")
+    home, "Downloads", "adafruit-circuitpython-raspberry_pi_pico2_w-en_US-%s.uf2" % B.CP_VERSION)
 MX = os.environ.get("MPY_CROSS") or next(
     (p for p in (os.path.join(home, "noknok", "tools", "mpy-cross", n)
-                 for n in ("mpy-cross-10.3.1.exe", "mpy-cross-10.3.1", "mpy-cross")) if os.path.exists(p)), "")
+                 for n in ("mpy-cross-%s.exe" % B.CP_VERSION, "mpy-cross-%s" % B.CP_VERSION, "mpy-cross")) if os.path.exists(p)), "")
 if not (os.path.exists(CP) and MX):
     print("SKIPPED: pinned CircuitPython UF2 or mpy-cross not found (CP_UF2 / MPY_CROSS)")
     sys.exit(0)

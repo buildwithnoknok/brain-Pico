@@ -774,11 +774,14 @@ compiled — `noknok.py` 184 KB → `noknok.mpy` 45 KB — so it loads with a fr
   that compile left the brain joined to WiFi but deaf (no ARP / ping / HTTP). The program lives
   in `software/noknok_main.py` and ships as `noknok_main.mpy`. Never add code to `code.py`;
   `CODE_VERSION` (what `hello` reports as `code`) is in `noknok_main.py`.
-- **`mpy-cross` must match the Pico's CircuitPython version** (10.3.1 → mpy v6.3). Official
+- **The brain runs CircuitPython 11.0.0** (pinned launch version, DEV-357; images built with
+  `tools/image/build_brain_uf2.py`, whose `CP_DEFAULT` is the pin). Brains still on 10.3.1 keep
+  working: same flash layout, the Store survives the upgrade.
+- **`mpy-cross` must match the Pico's CircuitPython version** (11.0.0 → mpy v6.3). Official
   builds: `adafruit-circuit-python.s3.amazonaws.com` → `bin/mpy-cross/`. Upgrading
-  CircuitPython means rebuilding when the mpy version changes. CircuitPython 11.0.0 is still
-  mpy v6.3 and its mpy-cross output for the brain libraries is byte-identical to 10.3.1's
-  (DEV-357), so the same `.mpy` files load on both.
+  CircuitPython means rebuilding when the mpy version changes. 11.0.0 and 10.3.1 are both
+  mpy v6.3 and their mpy-cross output for the brain libraries is byte-identical (DEV-357),
+  so the same `.mpy` files load on both.
 - **On the Pico, a `.py` wins over a `.mpy` of the same name** — never leave both.
 - The repo holds only the sources; `.mpy` files are build output. The factory image (DEV-38)
   carries the `.mpy` set.

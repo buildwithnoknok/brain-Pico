@@ -8,7 +8,9 @@
 # First piece of DEV-38 (one-file UF2 with precompiled/frozen modules).
 #
 # Rules:
-#   - mpy-cross MUST match the CircuitPython version on the Pico (10.3.1 = mpy v6.3).
+#   - mpy-cross MUST match the CircuitPython version on the Pico (11.0.0 = mpy v6.3, pinned
+#     since DEV-357). 10.3.1 is also mpy v6.3 with byte-identical output, so it is the fallback
+#     when mpy-cross-11.0.0.exe is not installed yet.
 #     Official builds: https://adafruit-circuit-python.s3.amazonaws.com/index.html?prefix=bin/mpy-cross/
 #   - code.py and boot.py stay .py (CircuitPython only runs those by name). code.py is a
 #     stub; the program is noknok_main.py, built here like a library (DEV-283).
@@ -20,7 +22,7 @@
 #   .\build_mpy.ps1 -MpyCross C:\path\mpy-cross.exe -OutDir C:\somewhere
 
 param(
-    [string]$MpyCross = "C:\Users\chris\noknok\tools\mpy-cross\mpy-cross-10.3.1.exe",
+    [string]$MpyCross = "C:\Users\chris\noknok\tools\mpy-cross\mpy-cross-11.0.0.exe",
     [string]$OutDir   = "C:\Users\chris\noknok\pico-deploy\mpy"
 )
 
@@ -34,6 +36,11 @@ $libs = @("noknok.py", "noknok_board.py", "noknok_rpc.py", "noknok_usb.py", "mod
           # DEV-248: third-party boards library (core + drivers), imported by products that use it
           "noknok_thirdparty.py", "noknok_tp_rpc.py", "noknok_tp_info.py", "noknok_tp_veml7700.py", "noknok_tp_tmp102.py", "noknok_tp_lsm6dsox.py", "noknok_tp_ads1115.py", "noknok_tp_msa311.py", "noknok_tp_ssd1306.py", "noknok_tp_soldered_pir.py")
 
+if (-not (Test-Path $MpyCross) -and -not $PSBoundParameters.ContainsKey("MpyCross")) {
+    # Fallback (DEV-357): 10.3.1 emits the same mpy v6.3 bytes as 11.0.0 for these files.
+    $old = Join-Path (Split-Path $MpyCross) "mpy-cross-10.3.1.exe"
+    if (Test-Path $old) { Write-Warning "mpy-cross-11.0.0.exe not installed, using $old (same mpy v6.3 output)"; $MpyCross = $old }
+}
 if (-not (Test-Path $MpyCross)) { throw "mpy-cross not found: $MpyCross" }
 Write-Output ("Compiler: " + (& $MpyCross --version))
 New-Item -ItemType Directory -Force $OutDir | Out-Null

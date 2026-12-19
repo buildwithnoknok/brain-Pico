@@ -14,16 +14,16 @@ setup data, a maker's own `settings.toml`).
 
 ```
 python -I tools/image/build_brain_uf2.py \
-    --cp-uf2 adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2 \
-    --mpy-cross mpy-cross-10.3.1.exe          # Linux: the Linux mpy-cross 10.3.1
+    --cp-uf2 adafruit-circuitpython-raspberry_pi_pico2_w-en_US-11.0.0.uf2 \
+    --mpy-cross mpy-cross-11.0.0.exe          # Linux: the Linux mpy-cross 11.0.0
 ```
 
 Output in `build/` (git-ignored): the `.uf2`, a `.json` manifest (every input and output
 checksum, every file with its sha256, the flash layout) and a `.uf2.sha256`.
 
-- **Pinned inputs.** CircuitPython 10.3.1 for `raspberry_pi_pico2_w` (sha256 pinned in the
-  script; md5 = Adafruit's S3 ETag) and mpy-cross 10.3.1 (version checked). `--cp 11.0.0`
-  (DEV-357) builds the CircuitPython 11.0.0 candidate with its own pins and mpy-cross 11.0.0;
+- **Pinned inputs.** CircuitPython 11.0.0 for `raspberry_pi_pico2_w` (the launch pin, DEV-357 /
+  D-044; sha256 pinned in the script; md5 = Adafruit's S3 ETag) and mpy-cross 11.0.0 (version
+  checked). `--cp 10.3.1` still builds the previous pin with its own sha256 and mpy-cross 10.3.1;
   same flash layout, same mpy v6.3, same `software/lib/`. A CircuitPython
   upgrade = new pin + matching mpy-cross + `software/lib/` from the matching bundle, in one commit.
 - **Reproducible.** Same brain-Pico commit + same inputs = byte-identical UF2: FAT timestamps
@@ -35,7 +35,7 @@ checksum, every file with its sha256, the flash layout) and a `.uf2.sha256`.
   (PicoHub MOD-0011 pins, `NOKNOK_USB_DRIVE = 0`).
 - `--wipe-store` also erases the nvm sector (see below) -> `...-wipe.uf2`.
 
-## What is where (CircuitPython 10.3.1, Pico 2 W)
+## What is where (CircuitPython 11.0.0 and 10.3.1, Pico 2 W)
 
 | Flash (XIP) | What | Written by the image |
 |---|---|---|
@@ -45,7 +45,7 @@ checksum, every file with its sha256, the flash layout) and a `.uf2.sha256`.
 
 Sources: `ports/raspberrypi/mpconfigport.h` (`CIRCUITPY_INTERNAL_NVM_SIZE`, drive start =
 firmware + nvm) and `boards/raspberry_pi_pico2_w/mpconfigboard.mk` (`CIRCUITPY_FIRMWARE_SIZE`
-= 1536 KB) at tag 10.3.1. Another board or CircuitPython version = re-check these numbers.
+= 1536 KB) at tags 10.3.1 and 11.0.0 (identical). Another board or CircuitPython version = re-check these numbers.
 
 **Store kept (default) = consumer recovery.** The brain's WiFi copy survives in the Store:
 `code.py` rebuilds `/data/wifi.json` from it, joins the home WiFi, downloads its product
@@ -76,7 +76,7 @@ going to another person, or when the Store itself is suspect).
 
 **Needs:** a **spare Pico 2 W** (NOT a bench brain: the image replaces its filesystem, so its
 setup and product are gone) on a PicoHub or bare, a PC or Pi with a USB port, the
-`noknok-brain-<version>-cp10.3.1.uf2` built from the commit under test (or downloaded from the release) (and the `-wipe` one), its
+`noknok-brain-<version>-cp11.0.0.uf2` built from the commit under test (or downloaded from the release) (and the `-wipe` one), its
 manifest. BOOTSEL = hold the white button while plugging in; the `RP2350` drive appears.
 Supply >= 5.0 V (DEV-107).
 
@@ -87,7 +87,7 @@ Supply >= 5.0 V (DEV-107).
 | 3 | `python3 tools/pico.py run tools/restore/verify_brain.py` | PASS (the DEV-84 acceptance check) |
 | 4 | File set = factory unit: list the CIRCUITPY files over the REPL (or `pico.py ls`) | exactly the manifest's `files` + CircuitPython's own `boot_out.txt` (and `/data` after setup); no `.py` next to the four `.mpy` |
 | 5 | Break it: remove `code.py` (or run `tools/restore/erase_fs.py`), replug | brain "empty" (drive visible, fail-open) |
-| 6 | BOOTSEL + drag the **default** (`...-cp10.3.1.uf2`, Store kept) | restored in one step; because the Store kept the WiFi copy: `wifi.json missing — restored from the Store copy`, joins, downloads the product, runs it, without the app |
+| 6 | BOOTSEL + drag the **default** (`...-cp11.0.0.uf2`, Store kept) | restored in one step; because the Store kept the WiFi copy: `wifi.json missing — restored from the Store copy`, joins, downloads the product, runs it, without the app |
 | 7 | Repeat 5 + drag the `-wipe` file | restored to factory state: `noknok-setup-xxxx` hotspot again |
 | 8 | Drag the image onto a brain that runs an OLDER release | boots the new code; setup data in `/data` is gone (expected: whole filesystem replaced), Store kept |
 
@@ -147,7 +147,7 @@ of the released commit. Bob checks the published files as part of the story's te
    when an older release is on the Pico). Restore the bench brain's files and Store afterwards.
 6. Make the fixed-name copies and publish (PowerShell, from `build/`):
    ```
-   $v = "0.56"; $cp = "10.3.1"; $b = "noknok-brain-$v-cp$cp"
+   $v = "0.78"; $cp = "11.0.0"; $b = "noknok-brain-$v-cp$cp"
    Copy-Item "$b.uf2" noknok-brain-recovery.uf2; Copy-Item "$b-wipe.uf2" noknok-brain-wipe.uf2
    foreach ($n in "noknok-brain-recovery", "noknok-brain-wipe") {
      "$((Get-FileHash "$n.uf2" -Algorithm SHA256).Hash.ToLower())  $n.uf2" | Set-Content -NoNewline "$n.uf2.sha256" }

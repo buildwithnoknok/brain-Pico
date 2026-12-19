@@ -21,8 +21,8 @@
 # The manifest next to the UF2 lists every input and output checksum.
 #
 # Usage (repo root):
-#   python -I tools/image/build_brain_uf2.py [--cp 11.0.0] --cp-uf2 <adafruit-circuitpython-raspberry_pi_pico2_w-en_US-10.3.1.uf2>
-#          --mpy-cross <mpy-cross-10.3.1(.exe)> [--out DIR] [--settings FILE] [--wipe-store]
+#   python -I tools/image/build_brain_uf2.py [--cp 10.3.1] --cp-uf2 <adafruit-circuitpython-raspberry_pi_pico2_w-en_US-11.0.0.uf2>
+#          --mpy-cross <mpy-cross-11.0.0(.exe)> [--out DIR] [--settings FILE] [--wipe-store]
 #          [--allow-dirty]
 # Output: DIR/noknok-brain-<code.py version>-cp<cp version>[-wipe].uf2 + .json manifest + .sha256
 #
@@ -45,16 +45,16 @@ SW = os.path.join(REPO, "software")
 # ── Pinned inputs ──────────────────────────────────────────────────────────────
 # The ONLY CircuitPython versions this image is built and tested for. md5 = Adafruit's S3 ETag.
 # A CircuitPython upgrade = new pin + new mpy-cross + software/lib/ from the matching bundle.
-# DEV-357: 11.0.0 added (pre-release candidate); the DEFAULT stays the pinned release version
-# until Christopher decides the launch pin. Select with --cp. Both are mpy v6.3, so one
-# software/lib/ (from the 11.x bundle, format-identical to 10.x) serves both.
+# DEV-357 / decision D-044 (16 Dec 2026): CircuitPython 11.0.0 is the pinned launch version and the
+# DEFAULT. 10.3.1 stays selectable with --cp 10.3.1 (rebuilding older images, control runs). Both are
+# mpy v6.3, so one software/lib/ (from the 11.x bundle, format-identical to 10.x) serves both.
 CP_PINS = {
     "10.3.1": ("61d322a6740cf52ae7bdcfbc2361e412cdd267f27f55aaa15fcf6e4cb2d1aed1",
                "7b975ef129b68d33888a8b887e36b75e"),          # checked 25 Oct 2026
     "11.0.0": ("75acd64d8d7c2077d4b0630e9f4807da9a7a8bdbb60dcc0c0e5b639c63436665",
                "d7cee50f114f9bdc4f5eb69a60fbf4a9"),          # checked 15 Dec 2026 (DEV-357)
 }
-CP_DEFAULT = "10.3.1"
+CP_DEFAULT = "11.0.0"
 CP_BOARD = "raspberry_pi_pico2_w"
 
 
