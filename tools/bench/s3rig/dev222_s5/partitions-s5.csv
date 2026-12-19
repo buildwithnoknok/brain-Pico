@@ -1,0 +1,6 @@
+# DEV-222 S5: two brain slots on 4 MB (D-045 slot math), shared FAT after them
+nvs,      data, nvs,   0x9000,   20K
+otadata,  data, ota,   0xe000,   8K
+ota_0,    app,  ota_0, 0x10000,  1856K
+ota_1,    app,  ota_1, 0x1e0000, 1856K
+user_fs,  data, fat,   0x3b0000, 320K

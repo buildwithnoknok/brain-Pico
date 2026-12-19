@@ -116,3 +116,29 @@ copy) and writes `results.txt` (image bytes per variant). `cp_mapsize.py firmwar
 module/IDF library. 11.0.0 results (16 Dec 2026): stock 1968 KB, all unused groups off 1357 KB; the table is in
 decision D-045 / Jira DEV-222. Couplings: web workflow needs displayio, espcamera needs displayio, usb_host needs the
 USB keyboard workflow, NimBLE central/observer off does not link.
+
+## Two slots + automatic fallback on the 4 MB S3-Zero (DEV-222 S5, ADR-009)
+
+Throwaway spike tooling in `dev222_s5/` (not product code; the real patch is DEV-224). Results: Jira DEV-222.
+
+- **Build** (`pi4_build_s5.sh`, any host with the CP 11.0.0 espressif tree): the D-045 launch set (same flags as the
+  1410 KB build) + `CIRCUITPY_DUALBANK=1` (make line; mpconfigport.mk forces 0 for 4 MB) + our table
+  `partitions-s5.csv` (nvs 20K, otadata 8K, ota_0 1856K, ota_1 1856K, user_fs 320K) +
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` + `s5_patch.py`, which adds `dualbank.confirm()`
+  (esp_ota_mark_app_valid_cancel_rollback), `dualbank.info()` (running/boot/last-invalid slot, version, OTA state)
+  and `dualbank._cuttest(ms, mode)` (RTC-watchdog hardware reset `ms` after starting one switch / a toggle loop;
+  mode bit 2 = SYSTEM reset + ROM force-download so otadata can be dumped as the cut left it). The script restores
+  the upstream source afterwards. App image 1385440 bytes (1353 KB) incl. dualbank.
+- **Host side** (`zs.py`, `s5run.py`, Windows, Zero on a CH340 UART adapter, COM port in `zs.py`, 115200 only):
+  no auto-reset wiring needed: `zs.py dl` enters ROM download mode from CircuitPython
+  (`microcontroller.on_next_reset(RunMode.BOOTLOADER)`), esptool then runs with `--before no-reset --after watchdog-reset`.
+  `mkvariant.py` makes copies of one build that differ only in the app version (CP refuses an image with the running
+  or the last-failed version), checksum + SHA-256 recomputed; `corrupt` flips one byte without fixing them.
+  `chain1.sh` = update tests, `cutsweep.py 0|1` = cut sweeps, `finesweep.py FROM TO STEP` = cut sweep with otadata
+  forensics (primes both otadata sectors before every cut).
+- **Trap (cost a stuck board, recovered):** an RTC-watchdog SYSTEM reset leaves the RTC watchdog armed and the
+  force-download bit set, so the ROM loops in download mode every ~80 ms and esptool cannot sync. `unstick.py` blasts
+  SYNC + WRITE_REG (RWDT unlock/off) until one burst lands; then `esptool write-mem 0x6000812C 0` (RTC_CNTL_OPTION1)
+  with `--after watchdog-reset`.
+- Streaming a 1.35 MB image through the raw REPL takes ~400 s at 115200 (base64, 4 KB chunks); the product streams
+  over WiFi instead.
