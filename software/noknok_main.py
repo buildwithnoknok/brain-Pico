@@ -656,7 +656,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.79"
+CODE_VERSION = "0.80"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3825,6 +3825,7 @@ def _after_join():
     try:                                 # DEV-388: the daily check runs on the next boot
         if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
             nk.store().set(OTA_DUE_KEY, 1)
+            nk.store().delete(FLOOR_TRY_KEY)   # DEV-404: a new daily cycle may try again
             log("[fw] update check due - the next boot takes the full path (DEV-388)")
     except Exception as e:
         log(f"[fw] ota_due not set ({e!r})")
@@ -4033,6 +4034,7 @@ BOOT_CRASH_RETRY_S = 60     # past CRASH_MAX: slow soft reloads, no nvm writes (
 # the check is due), a TLS run, a parked brain (3 strikes). settings.toml
 # NOKNOK_FAST_BOOT = 0 switches the fast path off.
 OTA_DUE_KEY = "ota_due"
+FLOOR_TRY_KEY = "floor_try"   # DEV-404: a floor miss already forced the full path this daily cycle
 
 def _fast_boot_wanted():
     """H0: True when nothing is due (see above). Reads no marker destructively."""
@@ -4105,14 +4107,27 @@ def _fast_boot(creds, fresh):
     c = get_conductor(rescue_get_image=_cached_image)   # H2 (+ parked rescue from cache)
     if fresh and c is not None:
         _boot_hold_reset_check(c)        # power-on gesture on the same search result
+    st = nk.store()
     if _h3_check(c, creds):
-        try:                             # make the check due now, not in up to 24 h
-            microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
-        except Exception:
-            pass
-        nk.store().set(OTA_DUE_KEY, 1)
-        _release_conductor()
-        supervisor.reload()              # the full path updates the module (bridge until P7)
+        if st.get(FLOOR_TRY_KEY):
+            # DEV-404: the full path already tried this update in this daily cycle and
+            # the module is still below the floor (no newer image, legacy bootloader,
+            # failed flash). Start the product with the alert, as 0.78 did; the next try
+            # comes with the next daily check (_after_join clears the flag).
+            log("[fw] still below the product's floor after this cycle's update try - "
+                "product starts, retried with the next daily check")
+            _field_alerts.append("module firmware below the product's floor")
+        else:
+            st.set(FLOOR_TRY_KEY, 1)     # one forced full path per daily cycle
+            try:                         # make the check due now, not in up to 24 h
+                microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
+            except Exception:
+                pass
+            st.set(OTA_DUE_KEY, 1)
+            _release_conductor()
+            supervisor.reload()          # the full path updates the module (bridge until P7)
+    elif st.get(FLOOR_TRY_KEY):
+        st.delete(FLOOR_TRY_KEY)         # floor met again: the next miss may force a try
     alert_customer(release=False)
     _hard_reset_if_needed()              # DEV-133/134: a USB step asked for a fresh host
     if c is not None:
@@ -4319,6 +4334,10 @@ def _main():
             # Offline: the product runs anyway. No OTA, no NTP; a module parked
             # after a power cut is still rescued, from the on-device cache.
             log("[boot] offline — running the product without updates")
+            if nk.store().get(OTA_DUE_KEY):
+                # DEV-405: the check cannot run offline; drop it so the next boots take the
+                # fast path. It is set again after the next join when the check is due.
+                nk.store().delete(OTA_DUE_KEY)
             _reload_for_clean_heap()     # DEV-335: a TLS run never runs the product
             rescue_offline()
             alert_customer()
