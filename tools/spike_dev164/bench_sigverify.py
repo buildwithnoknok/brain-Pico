@@ -31,18 +31,28 @@ SIG = H("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
 MSG = H("af82")
 
 times = []
-low = free_import
+print("free heap at start:", free_import)
 for i in range(5):
     gc.collect()
     t = time.monotonic_ns()
-    gc.disable()
     ok = nv.verify(PUB, SIG, MSG)
-    used = free_import - gc.mem_free()
-    gc.enable()
     times.append((time.monotonic_ns() - t) // 1000000)
-    low = min(low, gc.mem_free())
     if not ok:
         print("FAIL: RFC vector did not verify")
+# Do NOT disable gc around verify: big-int churn fills the heap (MemoryError
+# on the Pico 2 W, 20 Dec 2026). Sample heap held with a low gc threshold.
+gc.collect()
+try:
+    gc.threshold(4096)
+except Exception:
+    pass
+f_before = gc.mem_free()
+nv.verify(PUB, SIG, MSG)
+try:
+    gc.threshold(-1)
+except Exception:
+    pass
+used = f_before - gc.mem_free()
 bad = bytearray(SIG); bad[3] ^= 1
 refused = not nv.verify(PUB, bytes(bad), MSG)
 
@@ -57,7 +67,7 @@ print("DEV-164 sigverify bench")
 print("  SHA-512        :", sha)
 print("  import         : %d ms, %d bytes of heap" % (t_import, free0 - free_import))
 print("  verify (ms)    :", times, "-> median", sorted(times)[2])
-print("  heap allocated during one verify (gc off): %d bytes" % used)
+print("  heap held after one verify (gc threshold 4 KB): %d bytes" % used)
 print("  bad signature refused:", refused)
 print("  sha256 of 16 KB: %d ms" % t_sha256)
 print("  free heap now  : %d" % gc.mem_free())

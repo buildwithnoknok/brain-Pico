@@ -25,3 +25,7 @@ On the brain: copy `nk_sigverify.py` (or the `.mpy` made with the pinned mpy-cro
 and `bench_sigverify.py` to CIRCUITPY, then `import bench_sigverify` in the REPL.
 
 Private keys never go into this repo, CI, an agent session or chat.
+
+## Measured
+
+- Pico 2 W, CircuitPython 11.0.0 (20 Dec 2026): **626 ms per verify**, pure-Python SHA-512 (no native sha512), ~17 KB heap during a verify. ESP32-S3: not measured yet.
