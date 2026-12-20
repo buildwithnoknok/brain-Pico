@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# boot_time.py - DEV-391 / T-BRAIN-129: time from power-on to "product running", N runs, median.
+#   sudo python3 boot_time.py --plug <ip> --plug-id <shellyplugmg3-...>
+#        real cold boots on a Pi 4 rig: the Pi's USB power (uhubctl -l 2) AND the carrier's Shelly plug off, then on
+#   python3 boot_time.py --manual [--port COM30]
+#        a person pulls the plug of the USB-serial adapter that powers the board; t0 = the port reappears
+#   python3 boot_time.py --soft [--port COM30]
+#        software hard reset only (modules stay powered): repeatable comparison figure, not a cold boot
+# Marker = a line the product prints when it is running (--marker). Times are host clock, so they include
+# the USB serial delay (well under 0.1 s). Supplies are switched back on at the end, also after an error.
+import argparse, glob, json, os, statistics, subprocess, sys, time, urllib.request
+import serial
+from serial.tools import list_ports
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--runs", type=int, default=10)
+ap.add_argument("--off", type=float, default=10)
+ap.add_argument("--soft", action="store_true")
+ap.add_argument("--manual", action="store_true")
+ap.add_argument("--port", help="serial port (default: the Pico by-id path)")
+ap.add_argument("--outdir", help="where the run logs go (default: next to this script)")
+ap.add_argument("--plug", default="")
+ap.add_argument("--plug-id", default="")
+ap.add_argument("--marker", default="[maxi] up")
+a = ap.parse_args()
+HERE = a.outdir or os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, ("soft_" if a.soft else "cold_") + time.strftime("%H%M%S"))
+os.makedirs(OUT)
+if os.name == "posix":
+    os.chmod(OUT, 0o777)
+PAT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
+
+
+def port():
+    """The console port, or None while it is not there."""
+    if a.port:
+        if a.port.upper().startswith("COM"):
+            return a.port if a.port.upper() in [p.device.upper() for p in list_ports.comports()] else None
+        return a.port if os.path.exists(a.port) else None
+    hits = glob.glob(PAT)
+    return hits[0] if hits else None
+
+
+def open_console(timeout):
+    """DTR/RTS released on an adapter (they can hold an ESP32 in reset); a Pico's CDC needs DTR."""
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout = port(), 115200, timeout
+    if a.port:
+        s.dtr = False
+        s.rts = False
+    s.open()
+    return s
+
+
+def manual_off_on():
+    print("  -> unplug the adapter now", flush=True)
+    while port():
+        time.sleep(0.2)
+    print("  -> off. wait %d s, then plug it in" % a.off, flush=True)
+    time.sleep(a.off)
+    while not port():
+        time.sleep(0.01)
+    return time.monotonic()
+
+
+def get(path):
+    with urllib.request.urlopen("http://%s%s" % (a.plug, path), timeout=5) as r:
+        return json.load(r)
+
+
+def plug(on):
+    get("/rpc/Switch.Set?id=0&on=%s" % ("true" if on else "false"))
+
+
+def usb(on):
+    subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"],
+                   check=True, capture_output=True)
+
+
+def power_off_on():
+    """Cold start: both supplies off, check the brain is really gone, both on. Returns t0."""
+    usb(False)
+    plug(False)
+    time.sleep(a.off)
+    if port():
+        sys.exit("SETUP FAIL: the brain is still there with power off - this is not a cold boot")
+    t0 = time.monotonic()
+    plug(True)
+    usb(True)
+    return t0
+
+
+def soft_reset():
+    s = open_console(0.3)
+    s.write(b"\x02\x03\x03"); time.sleep(0.5)
+    s.write(b"\r\n"); time.sleep(0.5)
+    s.write(b"import microcontroller\r\n"); time.sleep(0.3)
+    t0 = time.monotonic()
+    s.write(b"microcontroller.reset()\r\n"); s.flush(); time.sleep(0.3)
+    s.close()
+    return t0
+
+
+def capture(t0, path, limit=120):
+    """Print console lines with host time since t0. Returns seconds to the marker, or None."""
+    buf, hit, end = b"", None, t0 + limit
+    with open(path, "w", encoding="utf-8") as log:
+        while time.monotonic() < end and hit is None:
+            try:
+                s = open_console(0.05)
+            except Exception:
+                time.sleep(0.02)
+                continue
+            try:
+                while time.monotonic() < end and hit is None:
+                    buf += s.read(512)
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        text = line.decode("utf-8", "replace").rstrip()
+                        t = time.monotonic() - t0
+                        log.write("%7.2f %s\n" % (t, text))
+                        if a.marker in text and hit is None:
+                            hit = t
+            except Exception:
+                log.write("%7.2f <port gone>\n" % (time.monotonic() - t0))
+            finally:
+                try: s.close()
+                except Exception: pass
+    if os.name == "posix":
+        os.chmod(path, 0o666)
+    return hit
+
+
+if not (a.soft or a.manual):
+    if os.geteuid() != 0:
+        sys.exit("run with sudo (needed to switch USB power)")
+    if get("/shelly")["id"] != a.plug_id:
+        sys.exit("SETUP FAIL: the plug at %s is not %s" % (a.plug, a.plug_id))
+
+times = []
+try:
+    for n in range(1, a.runs + 1):
+        t0 = soft_reset() if a.soft else manual_off_on() if a.manual else power_off_on()
+        path = os.path.join(OUT, "run%02d.log" % n)
+        t = capture(t0, path)
+        text = open(path, encoding="utf-8").read()
+        check = "update check RAN" if ("update check not due" not in text and "[fw]" in text) else "no update check"
+        wifi = "wifi ok" if "[wifi] Connected" in text else "NO wifi"
+        print("run %2d: %s  (%s, %s)" % (n, "%.2f s" % t if t else "TIMEOUT", wifi, check), flush=True)
+        times.append(t)
+        time.sleep(8)
+finally:
+    if not (a.soft or a.manual):
+        plug(True)
+        usb(True)
+good = [t for t in times if t]
+line = "RESULT %s: %d/%d reached product, median %.2f s, min %.2f, max %.2f" % (
+    "soft" if a.soft else "cold", len(good), a.runs,
+    statistics.median(good) if good else 0, min(good, default=0), max(good, default=0))
+print(line)
+with open(os.path.join(OUT, "RESULT.txt"), "w") as f:
+    f.write(line + "\n" + json.dumps(times) + "\n")
