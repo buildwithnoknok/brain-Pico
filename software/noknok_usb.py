@@ -743,7 +743,7 @@ def ensure_host_port(dp=None, dm=None):
     return _host_port
 
 
-def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6):
+def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6, expected=None):
     """
     Bring up the USB host port and discover every noknok USB module on the bus.
     Returns a list of (serial_hex_lower, type_name, module_instance) - empty if
@@ -757,6 +757,10 @@ def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6):
       - hard cap at `max_sec` s.
     Each module's serial (chip-UID hex) is the stable identity; the Conductor
     keys its registry by it, exactly like an I2C UID.
+
+    `expected` (DEV-388): the serials of the active set. Given, discovery stops as
+    soon as every expected serial has been found; an empty set means one find()
+    pass and return (no empty_grace wait). None = the timing above.
     """
     global last_bootloaders
     ensure_host_port(dp, dm)
@@ -830,6 +834,8 @@ def discover(dp=None, dm=None, settle_sec=3, max_sec=20, empty_grace=6):
                 mod.firmware_version = "%d.%d.%d" % (v[1], v[2], v[3])
             found[key] = (type_name, mod)
             last_new = now
+        if expected is not None and set(expected) <= set(found):
+            break                       # DEV-388: every expected module is here
         time.sleep(0.3)
     last_bootloaders = sorted(in_bl)
     return [(k, t, m) for k, (t, m) in found.items()]

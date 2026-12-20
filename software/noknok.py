@@ -326,6 +326,50 @@ def _service():
 
 _last_conductor = None
 
+# ── Active set + boot hand-over (DEV-388, T1 boot core) ─────────────────────────
+# The active set is the list of modules a set-up brain expects: Store key "active",
+# {"m": {uid_or_serial: [type, "i2c"|"usb"]}, "i2c": 1, "usb": 1}. "i2c" / "usb" = that
+# bus kind has been learned. It is learned automatically: the first enumerate() /
+# enumerate_usb() on a brain without the flag does today's full search and records
+# every module that answered (first boot after an update, first product boot after
+# setup). From then on the search stops the moment every expected module has
+# answered (one missing -> today's 3 s quiet limit). A module added later is NOT
+# waited for until the app's "search again" (clear_active_set()) or a factory reset
+# (the key is in Conductor._RESET_KEYS). Newcomers are T10 (DEV lifecycle H6).
+ACTIVE_KEY = "active"
+
+def active_set():
+    """The active set as stored, or {} when nothing is learned yet."""
+    a = store().get(ACTIVE_KEY)
+    return a if isinstance(a, dict) else {}
+
+def clear_active_set():
+    """Forget the expected modules: the next boot searches fully and learns again
+    ("search again" in the app; the op itself is wired by T2 / DEV-356)."""
+    return store().delete(ACTIVE_KEY)
+
+def _active_expected(act, kind):
+    """Identities of the expected modules of one bus kind ("i2c" / "usb")."""
+    m = act.get("m") if isinstance(act.get("m"), dict) else {}
+    return {u for u, v in m.items() if isinstance(v, (list, tuple)) and len(v) > 1 and v[1] == kind}
+
+def _active_learn(kind, members):
+    """Record `members` {identity: type} for bus kind `kind` and set its flag."""
+    act = active_set()
+    m = dict(act.get("m") or {})
+    for u, t in members.items():
+        m[u] = [t, kind]
+    act = dict(act)
+    act["m"] = m
+    act[kind] = 1
+    if store().set(ACTIVE_KEY, act):
+        _print("[active] learned %d %s module(s) - later boots stop as soon as they have answered"
+               % (len(members), kind.upper()))
+
+# The brain's boot Conductor, handed to the product's first Conductor() so its first
+# enumerate() returns the boot's search result without a second search (DEV-388).
+_handover = None
+
 def conductor():
     """The most recently created Conductor, or None. Lets the RPC handlers in
     code.py reach the product's own Conductor (created inside product.py)
@@ -1579,6 +1623,7 @@ class Conductor:
     """
 
     ENUM_ADDR  = 0x7F
+    NEWCOMER_GRACE_MS = 300   # DEV-388: quiet listened after the last expected module
     ASSIGN_REG = 0x1D
 
     TYPE_BUZZER    = 0x01
@@ -1613,6 +1658,20 @@ class Conductor:
         self.i2c   = None      # bus A (busio.I2C); product scripts and the Store use it
         self.i2c_b = None      # bus B, None when not configured / not up
         self.bus_problems = []  # why a configured bus did not come up (this boot)
+        # DEV-388: adopt the boot Conductor's buses (same pins + speed) so the product's
+        # Conductor() needs no second busio.I2C on the same pins, and remember it as the
+        # donor of the first enumerate() / enumerate_usb() result.
+        global _handover
+        self._donor_i2c = self._donor_usb = None
+        d = _handover
+        if (d is not None and d._bus_pins == self._bus_pins and d._freq == self._freq
+                and (d.i2c is not None or d.i2c_b is not None)):
+            self.i2c, self.i2c_b = d.i2c, d.i2c_b
+            self.bus_problems = list(d.bus_problems)
+            self._donor_i2c = d
+            self._donor_usb = d if getattr(d, "_usb_done", False) else None
+            cfg = {}                # the boot already printed the settings problems
+        _handover = None            # one hand-over per boot, matching pins or not
         for p in cfg.get("problems", ()):
             _print("[settings] " + p)
         self._init_i2c()   # tolerant: warns + leaves a bus None if no pull-ups / no pins
@@ -1674,6 +1733,18 @@ class Conductor:
                 if msg not in self.bus_problems:
                     self.bus_problems.append(msg)
         return self.i2c is not None or self.i2c_b is not None
+
+    def hand_over(self):
+        """DEV-388: keep this (boot) Conductor and its buses alive for the product: the
+        next Conductor() with the same pins adopts them, and its first enumerate() /
+        enumerate_usb() returns this one's result at once (no second search). Use in
+        place of deinit() when the product follows directly."""
+        global _handover
+        _handover = self
+
+    def _i2c_total(self):
+        return sum([len(self.buzzer), len(self.knob), len(self.ledbutton),
+                    len(self.display), 1 if self.picohub else 0])
 
     def deinit(self):
         """Release BOTH I2C buses so another Conductor (product.py) can claim the
@@ -2772,6 +2843,24 @@ class Conductor:
         moved from one bus to the other keeps its address.
         Returns total number of modules found.
         """
+        # DEV-388: the first enumerate() after a hand-over returns the boot's search
+        # result (same driver objects, no bus traffic). Any later call searches.
+        d = getattr(self, "_donor_i2c", None)
+        if d is not None:
+            self._donor_i2c = None
+            for k in ("buzzer", "knob", "ledbutton", "display", "picohub", "_registry",
+                      "_unknown", "missing"):
+                setattr(self, k, getattr(d, k, None))
+            self.missing = self.missing or []
+            if self._registry is None:
+                self._registry = {}
+            if self._unknown is None:
+                self._unknown = {}
+            self.role = {}
+            total = self._i2c_total()
+            _print("Modules from the boot search (DEV-388): %d I2C module(s), no new search" % total)
+            return total
+
         _print("Enumerating noknok modules...")
         self.buzzer    = []
         self.knob      = []
@@ -2835,13 +2924,27 @@ class Conductor:
             return a
 
         # ── Step 2: Scan 0x7F for new (unassigned) modules ───────────────────
-        # Always wait the full 3000 ms so a new module with a long backoff
-        # (up to 2799 ms) is never missed, even when a saved state was restored.
+        # Not learned yet: wait the full 3000 ms quiet so a new module with a long
+        # backoff (up to 2799 ms) is never missed, then learn the active set.
+        # Learned (DEV-388 H2 stop rule): stop the moment every expected module has
+        # answered (restored or at 0x7F); one missing -> the same 3000 ms limit.
         no_resp_limit = 3000
         buses         = self._buses()
         quiet_ms      = {name: 0 for name, _ in buses}
         deadline      = time.monotonic() + total_timeout_sec
         new_found     = 0
+        act           = active_set()
+        learned       = bool(act.get("i2c"))
+        expected      = (_active_expected(act, "i2c") - set(self._registry)
+                         - set(self._unknown)) if learned else None
+        t_sweep       = time.monotonic()
+        # Once every expected module has answered, listen only NEWCOMER_GRACE_MS of
+        # quiet more: a module added since (already knocking at 0x7F - on a cold boot
+        # every module knocks within 2.8 s, before the brain gets here) is still taken
+        # in. A newcomer that knocks later is the known limit until T10 (H6).
+        if learned and not expected:
+            no_resp_limit = self.NEWCOMER_GRACE_MS
+            _print("  all %d expected module(s) restored" % len(_active_expected(act, "i2c")))
 
         while (any(q < no_resp_limit for q in quiet_ms.values())
                and time.monotonic() < deadline):
@@ -2880,11 +2983,34 @@ class Conductor:
                 self._registry[uid_hex] = module
                 new_found += 1
                 _print(f"  {type_name} → 0x{addr:02X} (bus {bus_name})  UID: {uid_hex}  [new]")
+                if expected is not None:
+                    expected.discard(uid_hex)
+                    if not expected:            # H2: every expected module has answered
+                        no_resp_limit = self.NEWCOMER_GRACE_MS
 
             time.sleep(0.02)
 
+        if learned:
+            if expected:
+                _print("  [active] search ended at the limit after %.1f s - expected but "
+                       "missing: %s" % (time.monotonic() - t_sweep, ",".join(sorted(expected))))
+            else:
+                _print("  [active] all expected modules answered after %.1f s"
+                       % (time.monotonic() - t_sweep))
+        self.missing = sorted(expected) if expected else []
+
         # ── Step 3: Save state ────────────────────────────────────────────────
         self._save_state()
+        if not learned:
+            try:
+                smap = self._state_map()
+                members = {}
+                for u in list(self._registry) + list(self._unknown):
+                    info = smap.get(u)
+                    members[u] = info.get("type") if isinstance(info, dict) else None
+                _active_learn("i2c", members)
+            except Exception as e:
+                _print("  [active] could not learn the active set: %r" % (e,))
 
         # DEV-204: the PicoHub went through the bootloader round trip in this pass (it was
         # an orphan or sat on another module's saved address). Its restart drops the USB
@@ -2940,11 +3066,25 @@ class Conductor:
             return 0
 
         _print("Enumerating noknok USB modules...")
+        d = getattr(self, "_donor_usb", None)
+        if d is not None:                       # DEV-388: the boot's USB result
+            self._donor_usb = None
+            self.leds, self.leds16 = list(d.leds), list(d.leds16)
+            self.usb_parked = list(getattr(d, "usb_parked", None) or [])
+            for k, m in d._registry.items():
+                if m in self.leds or m in self.leds16:
+                    self._registry[k] = m
+            n = len(self.leds) + len(self.leds16)
+            _print("USB modules from the boot search (DEV-388): %d" % n)
+            return n
         self.leds = []
         self.leds16 = []
         self.usb_parked = []
+        act = active_set()
+        expected = _active_expected(act, "usb") if act.get("usb") else None
         try:
-            found = noknok_usb.discover(dp, dm)
+            found = (noknok_usb.discover(dp, dm, expected=expected) if expected is not None
+                     else noknok_usb.discover(dp, dm))
         except Exception as e:
             _print("  USB discovery failed:", e)
             return 0
@@ -2968,6 +3108,12 @@ class Conductor:
             _print("  %s  serial: %s  fw: %s"
                   % (type_name, serial, module.firmware_version))
         _print("USB: %d module(s)." % len(found))
+        self._usb_done = True
+        if expected is None:
+            _active_learn("usb", {s: t for s, t, _ in found})
+        elif expected - {s for s, _, _ in found}:
+            _print("  [active] expected USB module(s) missing: %s"
+                   % ",".join(sorted(expected - {s for s, _, _ in found})))
         return len(found)
 
     def enumerate_all(self, dp=None, dm=None):
@@ -3640,7 +3786,8 @@ class Conductor:
                     "wifi.json", "product.py", "noknok_roles.json")
     # "thirdparty" = noknok_thirdparty.STORE_KEY (board namings, DEV-249); not imported here.
     _RESET_KEYS  = ("wifi", "roles", SETTINGS_KEY, DEVICE_SETTINGS_KEY, "thirdparty",
-                    "pslot")      # DEV-120: a reset product slot is never run again
+                    "pslot",      # DEV-120: a reset product slot is never run again
+                    ACTIVE_KEY)   # DEV-388: a reset brain learns its modules again
 
     def check_factory_reset(self, knob_status, hold_seconds=5.0):
         """

@@ -656,7 +656,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.78"
+CODE_VERSION = "0.79"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3098,7 +3098,8 @@ def _reload_for_clean_heap():
 # unmistakable next to the product's own startup sounds.
 _field_alerts = []
 
-def alert_customer():
+def alert_customer(release=True):
+    """release=False (DEV-388 fast path): keep the Conductor for the hand-over."""
     if not _field_alerts:
         return
     log(f"[alert] {len(_field_alerts)} problem(s) this boot: {_field_alerts}")
@@ -3125,7 +3126,8 @@ def alert_customer():
     except Exception as e:
         log(f"[alert] cue failed (ignored): {e!r}")
     finally:
-        _release_conductor()
+        if release:
+            _release_conductor()
 
 # ── On-device firmware cache ────────────────────────────────────────────────────
 # Every image the OTA pass downloads is kept (one per module type, overwritten
@@ -3615,16 +3617,20 @@ def check_and_flash_modules(module_firmware):
 BOOT_HOLD_S      = 3.0          # hold this long AFTER the modules were found
 BOOT_HOLD_POLL_S = 0.05
 
-def _boot_hold_reset_check():
+def _boot_hold_reset_check(given=None):
     """Wipe + reboot into the setup AP if a button is held from power-on.
-    Best-effort: any error means a normal boot, never a stuck one."""
+    Best-effort: any error means a normal boot, never a stuck one.
+    `given` (DEV-388 fast path): use that already enumerated Conductor and keep it."""
     if not (load_wifi_credentials() or product_script_exists()):
         return                      # factory-fresh: nothing to reset, save the 3 s
-    c = None
+    c = given
     try:
-        from noknok import Conductor
-        c = Conductor()
-        if c.enumerate() == 0:      # I2C only: USB modules have nothing to press
+        if c is None:
+            from noknok import Conductor
+            c = Conductor()
+            if c.enumerate() == 0:  # I2C only: USB modules have nothing to press
+                return
+        elif c._i2c_total() == 0:
             return
         pressables = list(c.ledbutton) + list(c.knob)
         if not pressables:
@@ -3681,7 +3687,7 @@ def _boot_hold_reset_check():
     finally:
         # Free the pins; the reload that follows starts a fresh VM anyway.
         try:
-            if c is not None:
+            if c is not None and given is None:
                 c.deinit()
         except Exception:
             pass
@@ -3816,6 +3822,12 @@ def _after_join():
         sync_time_ntp(socketpool.SocketPool(wifi.radio), timeout=2)
     except Exception as e:
         log(f"[ntp] after join skipped ({e!r})")
+    try:                                 # DEV-388: the daily check runs on the next boot
+        if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
+            nk.store().set(OTA_DUE_KEY, 1)
+            log("[fw] update check due - the next boot takes the full path (DEV-388)")
+    except Exception as e:
+        log(f"[fw] ota_due not set ({e!r})")
     if _mdns_wanted() and getattr(rpc, "_mdns", None) is None:
         rpc.start_mdns(80, log)
 
@@ -4011,6 +4023,107 @@ def safe_idle(connected):
 # ReloadException that supervisor.reload() raises (all three are BaseException).
 BOOT_CRASH_RETRY_S = 60     # past CRASH_MAX: slow soft reloads, no nvm writes (flash wear)
 
+# ── Fast boot (DEV-388, T1 boot core; architecture flows/lifecycle-target.md H0-H3) ──
+# A set-up brain with nothing due starts its product straight away: one module search
+# that stops once the expected modules (the active set, noknok.py) have answered, the
+# search result handed to the product's Conductor, no power-on reload and no WiFi join
+# before the product (the app channel's service slot joins in the background, DEV-79).
+# Anything due takes the full path below, unchanged: a pending product switch, a
+# missing product.py, the daily update check (Store "ota_due", set after a join when
+# the check is due), a TLS run, a parked brain (3 strikes). settings.toml
+# NOKNOK_FAST_BOOT = 0 switches the fast path off.
+OTA_DUE_KEY = "ota_due"
+
+def _fast_boot_wanted():
+    """H0: True when nothing is due (see above). Reads no marker destructively."""
+    try:
+        if str(nk.env("NOKNOK_FAST_BOOT", "1")).strip() == "0":
+            return False
+        if _crash_count() >= CRASH_MAX:
+            return False
+        if microcontroller.nvm[TLS_RUN_NVM_INDEX] == TLS_RUN_MAGIC:
+            return False                 # checked before the Store is touched (DEV-331)
+        if not product_script_exists() or not load_wifi_credentials():
+            return False
+        st = nk.store()
+        sw = st.get(SWITCH_STORE_KEY)
+        if isinstance(sw, dict) and sw.get("script_url"):
+            return False
+        if st.get(OTA_DUE_KEY):
+            return False
+        return True
+    except Exception:
+        return False
+
+def _vtuple(v):
+    try:
+        return tuple(int(x) for x in str(v).split("-")[0].split("."))
+    except Exception:
+        return None
+
+def _h3_check(c, creds):
+    """H3: are the product's module types present, and is their firmware at least the
+    manifest's floor? Missing -> event + the customer alert (the product still starts;
+    P3 is T2). Too old -> True: the caller takes the full path (OTA) instead."""
+    mf = (creds or {}).get("module_firmware") or {}
+    if c is None or not isinstance(mf, dict):
+        return False
+    groups = tuple(c._FW_GROUPS) + tuple(c._USB_FW_GROUPS)
+    have = {key: (getattr(c, attr, None) or []) for attr, key in groups}
+    missing = [k for k in mf if k != "picohub" and not have.get(k)]
+    if missing:
+        event("[MODULE] product module type(s) missing at start: %s" % ",".join(missing))
+        _field_alerts.append("missing module: " + ",".join(missing))
+    too_old = []
+    for k, spec in mf.items():
+        need = _vtuple(spec.get("min")) if isinstance(spec, dict) and spec.get("min") else None
+        if need is None:
+            continue
+        for m in have.get(k, []):
+            got = _vtuple(getattr(m, "firmware_version", None))
+            if got is not None and got < need:
+                too_old.append(k)
+    if too_old:
+        event("[fw] module firmware below the product's floor (%s) - full path for the update"
+              % ",".join(sorted(set(too_old))))
+        return True
+    return False
+
+def _fast_boot(creds, fresh):
+    """H1-H3 then the product, offline first. Never returns on the happy path."""
+    global _conductor
+    t0 = time.monotonic()
+    log("[boot] fast path (DEV-388): known modules, product before WiFi")
+    _free_tls_room()
+    if _usb_configured():                # USB devices enumerate while I2C is searched
+        try:
+            import noknok_usb
+            if noknok_usb.available():
+                noknok_usb.ensure_host_port()
+        except Exception as e:
+            log(f"[usb] early host port skipped ({e!r})")
+    c = get_conductor(rescue_get_image=_cached_image)   # H2 (+ parked rescue from cache)
+    if fresh and c is not None:
+        _boot_hold_reset_check(c)        # power-on gesture on the same search result
+    if _h3_check(c, creds):
+        try:                             # make the check due now, not in up to 24 h
+            microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
+        except Exception:
+            pass
+        nk.store().set(OTA_DUE_KEY, 1)
+        _release_conductor()
+        supervisor.reload()              # the full path updates the module (bridge until P7)
+    alert_customer(release=False)
+    _hard_reset_if_needed()              # DEV-133/134: a USB step asked for a fresh host
+    if c is not None:
+        c.hand_over()                    # the product's first enumerate() returns this
+    _conductor = None
+    log("[boot] fast path ready after %.1f s - product starts, WiFi joins in the background"
+        % (time.monotonic() - t0))
+    start_app_channel()
+    run_product(connected=False)
+
+
 def main():
     try:
         _main()
@@ -4076,9 +4189,12 @@ def _main():
                 _sm_clear()
         except Exception:
             pass
-        _boot_hold_reset_check()         # v0.18: button held from power-on? wipe + AP
-        nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround, see main())")
-        supervisor.reload()
+        fast = _fast_boot_wanted()       # DEV-388: no reload on the fast path
+        if not fast:
+            _boot_hold_reset_check()     # v0.18: button held from power-on? wipe + AP
+            nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround, see main())")
+            supervisor.reload()
+    fresh = _is_fresh_start()
     global _tls_run
     _tls_run = _take_tls_run_marker()    # DEV-335: the block only where no product runs
     if _tls_run or _crash_count() >= CRASH_MAX:   # parked: only re-fetches, then reloads
@@ -4117,6 +4233,14 @@ def _main():
 
     log(f"[boot] wifi.json ssid='{creds.get('ssid')}' "
         f"script_url={'present' if creds.get('script_url') else 'MISSING'}")
+
+    if not _tls_run and _fast_boot_wanted():
+        _fast_boot(creds, fresh)         # DEV-388: never returns on the happy path
+    elif fresh:
+        # A power-on run that is not fast after all (cannot normally happen: same test
+        # as above): keep the cold-boot WiFi workaround.
+        nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround)")
+        supervisor.reload()
 
     # Direct-boot WiFi join can be flaky right after a hardware reset (the
     # radio/AP may need a moment). Try a few times.
@@ -4173,6 +4297,8 @@ def _main():
                 check_and_flash_modules(creds.get("module_firmware"))
             except Exception as e:
                 log(f"[fw] check_and_flash_modules error (ignored): {e!r}")
+            if nk.store().get(OTA_DUE_KEY):
+                nk.store().delete(OTA_DUE_KEY)   # DEV-388: this boot's check ran
             _release_conductor()
             alert_customer()
             _hard_reset_if_needed()          # DEV-133/134: USB module moved -> fresh host
