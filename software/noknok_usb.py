@@ -25,7 +25,7 @@
 import time
 import struct
 
-__version__ = "1.10"  # 1.10 = DEV-385: one owned usb.core.Device per module; old ones deinit()ed on purpose
+__version__ = "1.11"  # 1.11 = DEV-388: discover(expected=) stops once the active set's USB modules are found; 1.10 = DEV-385: one owned usb.core.Device per module; old ones deinit()ed on purpose
 # 1.9 = DEV-303: a stale device entry (listed, unreadable) power-cycles the USB port
 # 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
 # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)

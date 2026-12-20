@@ -373,6 +373,9 @@ Real fix: no boot-time compile (precompiled `.mpy` / frozen modules, DEV-38).
 *2 Oct 2026:* the libraries now ship as `.mpy` (README → *Precompiled libraries*) — that was
 forced by a boot MemoryError, not by this bug. Whether the reload can go needs a cold-boot
 test on CircuitPython 10.3.1 with the `.mpy` set; until then it stays.
+*20 Dec 2026 (DEV-388):* the fast boot path no longer reloads: on CircuitPython 11.0.0 with the `.mpy`
+set the Pico 2 W joined in the background after a hard reset without it. The full path (update check,
+product switch, missing product) still reloads once on power-on.
 
 ### Known bug — no internet after the setup AP was up (DEV-47)
 Once `code.py` has started the `noknok-setup-xxxx` AP in a power session, the station loses its

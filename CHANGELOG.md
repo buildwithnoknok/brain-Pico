@@ -4,6 +4,22 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.79 + noknok 1.45 + noknok_usb 1.11 - 2026-12-20
+
+- DEV-388 - **Fast boot (T1 boot core).** A set-up brain remembers its modules (the *active set*, Store key
+  `active`, learned automatically by the first full search, wiped by a factory reset) and stops the module search
+  once all of them have answered: 0.3 s of quiet more instead of the 3 s tail (one missing: the 3 s limit, logged
+  with its UID, `c.missing`). The boot's search result is handed to the product (`Conductor.hand_over()`): the
+  product's first `enumerate()` / `enumerate_usb()` returns the same modules at once, with no second search. When
+  nothing is due (no product switch, no daily update check, no TLS run, not parked) the brain skips the power-on
+  reload and the WiFi join before the product; the app channel joins in the background (DEV-79 path). The daily
+  update check is decided after that join and runs on the next boot (Store `ota_due`), on the old full path.
+  `noknok_usb.discover(expected=)` stops when the expected USB modules are found (none expected: one pass, no 6 s
+  wait). Switch off with `NOKNOK_FAST_BOOT = 0` in settings.toml. Known limit until T10: a module added later is
+  taken in only if it already waits at 0x7F during the 0.3 s grace; otherwise a factory reset (or "search again",
+  T2) teaches the brain. Bench (Pico 2 W, 5 I2C + 1 USB module): see DEV-388. Breaking: no (product API unchanged;
+  a product that passes other pins to `Conductor()` just searches as before).
+
 ## tools/image + docs (CircuitPython 11.0.0 pinned) - 2026-12-19
 
 - DEV-357 - CircuitPython **11.0.0 is now the pinned brain version** (decision D-044, 16 Dec 2026):

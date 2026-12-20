@@ -537,14 +537,21 @@ Core:
   and back with the same UID and type). Not yet covered: two modules of different type with the
   SAME firmware version swapped, then held at power-on (the boot-hold verification
   `Conductor.verified_pressables()` exists but code.py does not call it yet - DEV-207).
+- **Fast boot and the active set (code.py 0.79, DEV-388)** — the first full module search after setup
+  (or after an update) remembers every module that answered (Store key `active`). Later boots stop
+  searching 0.3 s after the last of them has answered and start the product before WiFi joins; the
+  product's first `enumerate()` returns that result without a second search. One module missing: the
+  search waits the 3 s limit and the boot logs which one. **A module you add later** is taken in only if
+  it is already waiting when the brain searches; to make the brain wait for it on every boot, factory-reset
+  (the app's "search again" follows in T2). `NOKNOK_FAST_BOOT = 0` in settings.toml turns the fast path off.
 - **Factory reset by boot-hold (code.py 0.18)** — the one reset gesture every product shares:
   hold any LED Button or Knob button **while plugging in the power** and keep holding. After
   ~5 s (modules found) every LED Button lights white and a buzzer clicks; hold **3 s more** and
   the LEDs flash 3× and go **dark** (dark = accepted, let go), the buzzer plays two rising
   notes, and the brain wipes credentials, product, roles and
   settings and reboots into the `noknok-setup-xxxx` AP. Release earlier → normal boot. It runs only
-  on the power-on run, before the cold-boot reload, so no Conductor ever exists in the process
-  that downloads (DEV-32). A product with nothing pressable resets from the app (`factory_reset`
+  on the power-on run, on the same module search as the product (fast boot, DEV-388; on the full
+  path before the cold-boot reload), so no Conductor ever exists in the process that downloads (DEV-32). A product with nothing pressable resets from the app (`factory_reset`
   op). Product scripts no longer need to reserve a gesture for this.
 - **`Conductor.check_factory_reset(knob_status)`** — the optional *runtime* gesture: call once
   per product loop, passing the `KnobStatus` you already read. Hold the Knob button ~5 s for
