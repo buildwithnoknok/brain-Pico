@@ -74,6 +74,34 @@ def manual_off_on():
             return t0, seen[i:], s         # keep it open: the reset reason follows within milliseconds
 
 
+def get(path):
+    with urllib.request.urlopen("http://%s%s" % (a.plug, path), timeout=5) as r:
+        return json.load(r)
+
+
+def plug(on):
+    get("/rpc/Switch.Set?id=0&on=%s" % ("true" if on else "false"))
+
+
+def usb(on):
+    subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"],
+                   check=True, capture_output=True)
+
+
+def power_off_on():
+    """Cold start: both supplies off, check the brain is really gone, both on. Returns t0."""
+    usb(False)
+    plug(False)
+    time.sleep(a.off)
+    if port():
+        sys.exit("SETUP FAIL: the brain is still there with power off - this is not a cold boot")
+    t0 = time.monotonic()
+    plug(True)
+    usb(True)
+    return t0
+
+
+
 def soft_reset():
     s = open_console(0.3)
     s.write(b"\x02\x03\x03"); time.sleep(0.5)
