@@ -544,6 +544,9 @@ Core:
   search waits the 3 s limit and the boot logs which one. **A module you add later** is taken in only if
   it is already waiting when the brain searches; to make the brain wait for it on every boot, factory-reset
   (the app's "search again" follows in T2). `NOKNOK_FAST_BOOT = 0` in settings.toml turns the fast path off.
+  A module below the product's firmware floor gets one update try per day (full path); if it stays below,
+  the product starts with the alert (code.py 0.80, DEV-404). Without WiFi the daily check is dropped
+  until the next join (DEV-405).
 - **Factory reset by boot-hold (code.py 0.18)** — the one reset gesture every product shares:
   hold any LED Button or Knob button **while plugging in the power** and keep holding. After
   ~5 s (modules found) every LED Button lights white and a buzzer clicks; hold **3 s more** and

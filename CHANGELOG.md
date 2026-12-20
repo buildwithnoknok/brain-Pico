@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.80 + noknok 1.46 - 2026-12-20
+
+- DEV-404 - Fast boot: a module below the product's firmware floor no longer loops. The fast path sends the boot
+  to the full path (update pass) ONCE per daily cycle (Store `floor_try`); if the module is still below the floor
+  afterwards (no newer image, legacy bootloader, failed flash) the product starts with the customer alert, as on
+  0.78. The next try comes with the next daily check. Before: reboot every ~18 s, product never started, flash
+  written each round. Breaking: no.
+- DEV-405 - Fast boot: a full path that ends offline clears `ota_due`, so a brain whose WiFi is gone takes the
+  slow path once, then boots fast again (was: every boot ~17 s until WiFi returned). Breaking: no.
+- `ota_due` and `floor_try` are wiped by a factory reset (`Conductor._RESET_KEYS`, noknok 1.46).
+
 ## code.py 0.79 + noknok 1.45 + noknok_usb 1.11 - 2026-12-20
 
 - DEV-388 - **Fast boot (T1 boot core).** A set-up brain remembers its modules (the *active set*, Store key

@@ -4086,7 +4086,7 @@ def _h3_check(c, creds):
             if got is not None and got < need:
                 too_old.append(k)
     if too_old:
-        event("[fw] module firmware below the product's floor (%s) - full path for the update"
+        event("[fw] module firmware below the product's floor (%s)"
               % ",".join(sorted(set(too_old))))
         return True
     return False
