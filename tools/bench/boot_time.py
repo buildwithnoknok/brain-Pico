@@ -4,7 +4,8 @@
 #   sudo python3 boot_time.py --plug <ip> --plug-id <shellyplugmg3-...>
 #        real cold boots on a Pi 4 rig: the Pi's USB power (uhubctl -l 2) AND the carrier's Shelly plug off, then on
 #   python3 boot_time.py --manual [--port COM30]
-#        a person pulls the plug of the USB-serial adapter that powers the board; t0 = the port reappears
+#        ESP32 on a USB-serial adapter: a person pulls the board's power; t0 = the ROM's "ESP-ROM:" line,
+#        and only a POWERON reset counts
 #   python3 boot_time.py --soft [--port COM30]
 #        software hard reset only (modules stay powered): repeatable comparison figure, not a cold boot
 # Marker = a line the product prints when it is running (--marker). Times are host clock, so they include
@@ -54,41 +55,23 @@ def open_console(timeout):
 
 
 def manual_off_on():
-    print("  -> unplug the adapter now", flush=True)
-    while port():
-        time.sleep(0.2)
-    print("  -> off. wait %d s, then plug it in" % a.off, flush=True)
-    time.sleep(a.off)
-    while not port():
-        time.sleep(0.01)
-    return time.monotonic()
-
-
-def get(path):
-    with urllib.request.urlopen("http://%s%s" % (a.plug, path), timeout=5) as r:
-        return json.load(r)
-
-
-def plug(on):
-    get("/rpc/Switch.Set?id=0&on=%s" % ("true" if on else "false"))
-
-
-def usb(on):
-    subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"],
-                   check=True, capture_output=True)
-
-
-def power_off_on():
-    """Cold start: both supplies off, check the brain is really gone, both on. Returns t0."""
-    usb(False)
-    plug(False)
-    time.sleep(a.off)
-    if port():
-        sys.exit("SETUP FAIL: the brain is still there with power off - this is not a cold boot")
-    t0 = time.monotonic()
-    plug(True)
-    usb(True)
-    return t0
+    """A person cuts the board's power. t0 = the ESP32 ROM's first line ("ESP-ROM:"), so the serial adapter
+    may stay plugged in (power from another cable) or be the power itself. Returns (t0, bytes read so far, open port)."""
+    print("  -> pull the board's power cable, wait %d s, plug it back in" % a.off, flush=True)
+    s, seen = None, b""
+    while True:
+        try:
+            if s is None:
+                s = open_console(0.02)
+            seen = seen[-16:] + s.read(64)
+        except Exception:                    # the port goes away when the adapter is the power
+            s, seen = None, b""
+            time.sleep(0.02)
+            continue
+        i = seen.find(b"ESP-ROM")
+        if i >= 0:
+            t0 = time.monotonic()
+            return t0, seen[i:], s         # keep it open: the reset reason follows within milliseconds
 
 
 def soft_reset():
@@ -102,13 +85,13 @@ def soft_reset():
     return t0
 
 
-def capture(t0, path, limit=120):
+def capture(t0, path, limit=120, seen=b"", first=None):
     """Print console lines with host time since t0. Returns seconds to the marker, or None."""
-    buf, hit, end = b"", None, t0 + limit
+    buf, hit, end = seen, None, t0 + limit
     with open(path, "w", encoding="utf-8") as log:
         while time.monotonic() < end and hit is None:
             try:
-                s = open_console(0.05)
+                s, first = first or open_console(0.05), None
             except Exception:
                 time.sleep(0.02)
                 continue
@@ -141,11 +124,18 @@ if not (a.soft or a.manual):
 times = []
 try:
     for n in range(1, a.runs + 1):
-        t0 = soft_reset() if a.soft else manual_off_on() if a.manual else power_off_on()
+        seen, con = b"", None
+        if a.manual:
+            t0, seen, con = manual_off_on()
+        else:
+            t0 = soft_reset() if a.soft else power_off_on()
         path = os.path.join(OUT, "run%02d.log" % n)
-        t = capture(t0, path)
+        t = capture(t0, path, seen=seen, first=con)
         text = open(path, encoding="utf-8").read()
         check = "update check RAN" if ("update check not due" not in text and "[fw]" in text) else "no update check"
+        if a.manual and "POWERON" not in text:
+            check += ", NOT a power-on reset: not counted"
+            t = None
         wifi = "wifi ok" if "[wifi] Connected" in text else "NO wifi"
         print("run %2d: %s  (%s, %s)" % (n, "%.2f s" % t if t else "TIMEOUT", wifi, check), flush=True)
         times.append(t)
