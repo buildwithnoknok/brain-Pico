@@ -9,9 +9,10 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-388 - Module search: two modules can no longer end up on one address. The address hand-out at `0x7F` names no
   module, so when two listen at that moment both take the address: a module was missing, or its firmware version was
   misread, until the next power cycle (about 1 in 10 cold boots on the Pico rig, v1.7.0 too). The brain now asks each
-  module who it is (`0xB4`) right after handing out the address. Two on one address: both restart through the
+  module who it is (`0xB4`) right after handing out the address, and looks once more just before it that the
+  module is still alone (cuts the risky moment from about 2.1 to 0.6 ms). Two on one address: both restart through the
   bootloader and get their own (event `[MODULE] address 0x.. not answered cleanly by ...`, the search takes about
-  4 s longer that time). Another module took it: that one is registered. Nobody took it: the address is free again.
+  2 s longer that time). Another module took it: that one is registered. Nobody took it: the address is free again.
   If the PicoHub may have been one of them, the existing hard reset for a fresh USB host follows. Modules with
   firmware older than `0xB4` are accepted as before. Host test `tools/test_dev388_shared_address.py`, bench script
   `tools/bench/bench_dev388_shared.py`. Breaking: no.

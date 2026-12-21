@@ -539,7 +539,7 @@ Core:
   `Conductor.verified_pressables()` exists but code.py does not call it yet - DEV-207).
 - **One address per module (noknok 1.47, DEV-388)** — after handing out an address the brain asks the module who it
   is (`0xB4`). If two modules took the same address at once, both are restarted and get their own; the search takes
-  about 4 s longer that time.
+  about 2 s longer that time.
 - **Fast boot and the active set (code.py 0.79, DEV-388)** — the first full module search after setup
   (or after an update) remembers every module that answered (Store key `active`). Later boots stop
   searching 0.3 s after the last of them has answered and start the product before WiFi joins; the

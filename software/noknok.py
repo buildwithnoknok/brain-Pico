@@ -2934,7 +2934,6 @@ class Conductor:
         deadline      = time.monotonic() + total_timeout_sec
         hard_deadline = deadline + 12     # DEV-388: room for restarts of shared addresses
         rechecked     = {}                # UID -> how often its address was recovered (max 2)
-        recovered     = False
         new_found     = 0
         act           = active_set()
         learned       = bool(act.get("i2c"))
@@ -2974,8 +2973,19 @@ class Conductor:
                 module_type = buf[8]
                 addr        = pick_address(uid_hex)
 
+                # DEV-388: still alone? A second module that began to listen since the read above
+                # would take the address too. A 4-byte look right before the ASSIGN cuts that
+                # window from about 2.1 to 0.6 ms (the check below catches the rest).
+                assign = [self.ASSIGN_REG, addr]
+                look = self._read(self.ENUM_ADDR, 4, bus)
+                if look is None or bytes(look[:4]) != bytes(buf[:4]):
+                    used.discard(addr)
+                    _print("  second module on bus %s at the hand-out, retrying..." % bus_name)
+                    time.sleep(0.05)
+                    continue
+
                 # Assign address - on the bus the module answered on
-                self._write(self.ENUM_ADDR, [self.ASSIGN_REG, addr], bus)
+                self._write(self.ENUM_ADDR, assign, bus)
                 time.sleep(0.05)
 
                 # DEV-388: ASSIGN names no module, so every module listening at 0x7F right
@@ -2995,9 +3005,8 @@ class Conductor:
                         if hub_safe:            # not the PicoHub: no USB drop, no hard reset below
                             self._roundtrips = trips
                         used.discard(addr)
-                        # The restarted modules knock again within 2.8 s, and one of them may
-                        # be unknown: listen the full quiet time from here on.
-                        recovered = True
+                        # The restarted modules knock again within 2.8 s: full quiet time until
+                        # every expected module has answered.
                         no_resp_limit = 3000
                         for k in quiet_ms:
                             quiet_ms[k] = 0
@@ -3016,7 +3025,7 @@ class Conductor:
                 _print(f"  {type_name} → 0x{addr:02X} (bus {bus_name})  UID: {uid_hex}  [new]")
                 if expected is not None:
                     expected.discard(uid_hex)
-                    if not expected and not recovered:   # H2: every expected module answered
+                    if not expected:            # H2: every expected module has answered
                         no_resp_limit = self.NEWCOMER_GRACE_MS
 
             time.sleep(0.02)
