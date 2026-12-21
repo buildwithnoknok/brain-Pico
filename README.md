@@ -139,8 +139,8 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
    daily OTA pass.)
    **nvm byte map** (one 4 KB sector; a write that sets any bit erases and rewrites all of it):
    `nvm[0]` crash strikes, `nvm[1:5]` last OTA check (unix time), `nvm[5]` post-OTA marker,
-   `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason (planned,
-   ADR-008, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25:64]` free, `nvm[64:]` the Store.
+   `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason + self-heal
+   flags (DEV-212, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25:64]` free, `nvm[64:]` the Store.
    An **I2C FRAM at 0x50** (byte-atomic, wear-free, two slots written alternately — genuinely
    power-safe) is still implemented in `noknok.py` and would remove that last loss, but no
    noknok board fits one: the PicoHub FRAM story (DEV-40) was **cancelled**. The FRAM is
@@ -363,8 +363,9 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   product has run 10 min since its last restart, so rare faults hours apart (a USB module dropping
   out, a loose cable) never add up to a parked lamp; a fault that repeats within minutes still parks.
   Test: `tools/test_dev282_strike_decay.py`. After three, a clean boot parks
-  in a safe idle that still answers the knob-hold factory reset and, if online, fetches a fresh
-  `product.py` once — acting on it only if it differs. (It used to end at "Code done running".)
+  in a safe idle that still answers the knob-hold factory reset and the app. After 10 minutes without an
+  app request it restarts once (the self-heal, code.py 0.84, DEV-212), and if online looks for a changed product
+  before anything else runs. Once per park. Bench: `NOKNOK_BENCH_PARK_SILENCE_S` in `settings.toml` shortens the wait.
   Since code.py 0.64 (DEV-199) that check streams the published script against the file on
   disk in 1 KB pieces: unchanged = nothing written to flash (ADR-003); changed = downloaded,
   compile-checked, saved, strikes reset, product runs.
@@ -377,10 +378,13 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   port through the PicoHub after 3 s, at most every 30 s (rev 1.0 PicoHub + cheap USB-A hub, bench 4 Dec). Test: `tools/test_dev303_usb_retry.py`.
   **Parked = still reachable (DEV-189, code.py 0.40):** the parked brain joins the home WiFi and
   serves `/rpc` (`hello` says `state: parked`, `status.strikes` = 3; about 6 s after boot on the
-  bench since code.py 0.41: the app channel comes first, and the product.py re-fetch waits 60 s
-  so a slow download cannot block it - DEV-200). The app's `reboot` (a hard reset) or a product switch clears the strikes and gives three
-  fresh tries; a power cycle does the same. A **soft reload** (Ctrl-D, `supervisor.reload()`) keeps
-  the count, so the brain parks again, with network. If the network side itself fails while
+  bench since code.py 0.41: the app channel comes first, then the modules are searched).
+  The app's `reboot`, a finished product switch, a module update that worked, the reset button or unplugging clear the
+  strikes and give three fresh tries. The brain's own restarts, soft or hard, keep the count (code.py 0.84, DEV-212). A
+  pending product switch or module update runs before the brain parks again.
+  `status` says why it is parked (`park.reason`), the `[CRASH]` event names file and line, and the op `report` gives the
+  app shareable data without WiFi name, password, addresses or setup code. Alert codes: `noknok_alerts.py`, table in
+  `docs/provisioning-http-api.md`. If the network side itself fails while
   parked, the brain logs `[CRASH] parked offline`, switches the radio off and keeps the knob-only
   safe idle (it no longer ends `code.py`); a reset or power cycle brings the network back.
   Bench-only flag to test that path: `NOKNOK_BENCH_PARK_NET_FAIL = 1` in `settings.toml`.

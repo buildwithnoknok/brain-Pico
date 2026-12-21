@@ -53,7 +53,8 @@ if MODE == "changed":
 before = info()
 if MODE == "changed" and not before["bench_line"]:
     sys.exit("could not append the bench line")
-pico("import microcontroller; microcontroller.nvm[0] = 0xC3")
+# 0xBB = script crash, self-heal pending (code.py 0.84, DEV-212): the check runs on this restart
+pico("import microcontroller as m; m.nvm[0] = 0xC3; m.nvm[23] = 0xBB")
 
 log_path = os.path.join(OUT, MODE + ".log")
 s = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.5)
