@@ -4,6 +4,19 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.81 + noknok_controls 1.0.0 - 2026-12-21
+
+- DEV-356 - App controls, **off by default**. New `settings.toml` key `NOKNOK_APP_CONTROLS` (default 0): `/rpc` cannot
+  check who is asking yet, so controls that wipe, replace or reveal things exist only when the owner switches them on.
+  With `1`: the new ops `modules.search` ("search again": forget the saved module list, restart, full search) and
+  `log.get` (the console log from RAM in pages of one TCP segment, WiFi password and setup code masked), plus the
+  existing `factory_reset` and product switch (`provision` on the home WiFi). With `0`: the first three do not exist and
+  a switch answers `controls off`. `hello.controls` tells a client which. First setup, `reboot` and settings are
+  unchanged. New library file `noknok_controls.mpy`, loaded only when the controls are on. Host test
+  `tools/test_dev356_controls.py`, bench `tools/bench/bench_dev356_controls.py`, `tools/bench/controls_flag.py`.
+  Breaking: yes for tools that used `factory_reset` or a product switch over the home WiFi (poc `dev_install.py`, bench
+  scripts): set `NOKNOK_APP_CONTROLS = 1` on that brain. The published app uses neither.
+
 ## noknok 1.47 - 2026-12-21
 
 - DEV-388 - Module search: two modules can no longer end up on one address. The address hand-out at `0x7F` names no

@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.81 (Sue): DEV-356 - app controls behind settings.toml NOKNOK_APP_CONTROLS (default 0 = off, because /rpc has no
+#   authentication): `factory_reset`, the product switch (`provision` on the home WiFi), and with noknok_controls
+#   `modules.search` + `log.get`. Off: the ops are not registered and the switch answers "controls off".
+#   hello.controls says which. With controls on, the RAM log ring also keeps noknok.py's own console lines.
 # v0.78 (Sue, Explorer): DEV-295 - `status {"full": true}` fits one TCP segment too (STATUS_BUDGET): events are
 #   dropped first (pageable with `since`), then `link` (also in `mem`) and `last_bad_request` if still too big; rows and
 #   `power` always stay. A 2009-byte full reply stalled the brain's network whenever a second client was connected
@@ -656,7 +660,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.80"
+CODE_VERSION = "0.81"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -701,6 +705,7 @@ LOG_RING_LINES   = 80
 LOG_RING_CHARS   = 120     # DEV-181: the RAM copy of a line is cut here (the console gets
                             # it whole). 80 full-length lines of ~280 B were ~22 KB of RAM.
 _log_ring        = []
+_log_total       = 0                   # DEV-356: lines ever added this boot (log.get pages by it)
 _log_to_flash    = None                # decided on first log() call
 
 def _flash_logging_enabled():
@@ -720,11 +725,51 @@ def log(msg):
     has synced)."""
     line = _timestamp() + str(msg)
     nk._print(line)                        # console output, never blocks (DEV-178)
-    _log_ring.append(line[:LOG_RING_CHARS])
-    if len(_log_ring) > LOG_RING_LINES:
-        del _log_ring[0]
+    if not _ring_tee:                      # with the tee, nk._print has kept it already
+        _ring_add(line)
     if _flash_logging_enabled():
         nk.append_line(LOG_FILE, line)         # bench only; best-effort
+
+def _ring_add(line):
+    """Keep one console line in RAM (cut, DEV-181)."""
+    global _log_total
+    _log_ring.append(line[:LOG_RING_CHARS])
+    _log_total += 1
+    if len(_log_ring) > LOG_RING_LINES:
+        del _log_ring[0]
+
+def _controls_on():
+    """DEV-356: the app controls (factory reset, product switch, module search, console log)
+    are OFF unless settings.toml says NOKNOK_APP_CONTROLS = 1: /rpc has no authentication yet
+    (DEV-35), so anyone on the home network could use them."""
+    return str(nk.env("NOKNOK_APP_CONTROLS", "0")).strip() == "1"
+
+_ring_tee = False
+
+def _start_ring_tee():
+    """Controls on: keep noknok.py's own console lines (module search, Store, resets) in the
+    ring too, so log.get shows what the serial console shows. A product's plain print() is not
+    in it. Text without a line end (tracebacks) is collected until the line is complete."""
+    global _ring_tee
+    if _ring_tee:
+        return
+    _ring_tee = True
+    out = nk._print
+    rest = [""]
+    def _tee(*args, sep=" ", end="\n"):
+        out(*args, sep=sep, end=end)
+        try:
+            parts = (rest[0] + sep.join([str(a) for a in args]) + end).split("\n")
+            rest[0] = parts.pop()[-LOG_RING_CHARS:]     # a part line can never grow without end
+            for p in parts:
+                if p.strip():
+                    _ring_add(p)
+        except Exception:
+            pass                           # output must never break the product
+    nk._print = _tee
+
+if _controls_on():
+    _start_ring_tee()
 
 def flush_log_ring(reason):
     """One-shot: write the RAM ring to log.txt. Used on a crash so the lines
@@ -785,7 +830,7 @@ def log_new_boot():
     """Append a boot separator to the log (history accumulates across boots).
     If the file has grown past LOG_MAX_BYTES, clear it first so it stays bounded.
     Only touches flash when flash logging is enabled (bench marker present)."""
-    _log_ring.append(_timestamp() + "===== BOOT =====")
+    _ring_add(_timestamp() + "===== BOOT =====")
     if not _flash_logging_enabled():
         return
     try:
@@ -1617,6 +1662,7 @@ def _h_hello(args, msg):
         "setup": {"last_join": _last_join, "received": _received_join,
                   "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
         "carrier": "wifi",
+        "controls": _controls_on(),       # DEV-356: reset / switch / search / log offered
         "uptime": round(time.monotonic(), 1),
         "ops": rpc.dispatcher().ops(),
     }
@@ -2029,6 +2075,10 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
             f"product_id: {product_id or 'none'})")
         return {"accepted": True, "mode": "setup", "join_id": join_id,
                 "uptime": round(time.monotonic(), 1)}
+    if not _controls_on():               # DEV-356: anyone on the home network could send this
+        log("[cfg] product switch refused: app controls are off (NOKNOK_APP_CONTROLS)")
+        return {"ok": False, "accepted": False, "error": "controls off",
+                "detail": "set NOKNOK_APP_CONTROLS = 1 in the brain's settings.toml"}
     creds = load_wifi_credentials() or {}
     if ssid and ssid != creds.get("ssid"):
         return {"ok": False, "error": "network change needs setup mode",
@@ -2067,6 +2117,13 @@ def _install_settings(config_defaults):
     except Exception as e:
         log(f"[settings] install failed (ignored): {e!r}")
 
+def _log_secrets():
+    """DEV-356: what log.get must never send, wherever it might turn up in a line."""
+    creds = nk.store().get(WIFI_STORE_KEY)
+    return [creds.get("password") if isinstance(creds, dict) else None, pending.get("password"),
+            nk.env("NOKNOK_BLE_POP"), nk.env("CIRCUITPY_WIFI_PASSWORD"),
+            nk.env("CIRCUITPY_WEB_API_PASSWORD")]
+
 def register_ops():
     """Register every op on the brain's dispatcher (idempotent)."""
     d = rpc.dispatcher()
@@ -2074,7 +2131,11 @@ def register_ops():
     d.register("status", _h_status)
     d.register("mem", _h_mem)                      # DEV-187
     d.register("reboot", _h_reboot)
-    d.register("factory_reset", _h_factory_reset)
+    if _controls_on():                             # DEV-356: off = these ops do not exist
+        d.register("factory_reset", _h_factory_reset)
+        import noknok_controls                     # modules.search, log.get
+        noknok_controls.register(d, nk, rpc, log, event, lambda: (_log_ring, _log_total),
+                                 _log_secrets, _JOIN_BOOT, LOG_RING_CHARS)
     d.register("settings.get", _h_settings_get)
     d.register("settings.set", _h_settings_set)
     d.register("settings.reset", _h_settings_reset)

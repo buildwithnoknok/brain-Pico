@@ -215,6 +215,7 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_USB_DP` / `NOKNOK_USB_DM` | none — optional USB host port (PicoHub: `"GP0"` / `"GP1"`; D+ = lower GPIO of a consecutive pair. ESP32-S3: fixed `"IO20"` / `"IO19"`, the chip's own USB port, made a host by `boot.py`) | `noknok_usb` host port (through `noknok_board`) |
 | `NOKNOK_USB_DRIVE` | `0` = hidden (shipped) · `1` = visible (maker/bench) | `boot.py` |
 | `NOKNOK_MDNS` | `1` = advertise `noknok-XXXX.local` (default) · `0` = off | `code.py` app channel |
+| `NOKNOK_APP_CONTROLS` | `0` = off (default) · `1` = apps and tools on the home network may factory-reset the brain, switch its product, start a new module search and read the console log. `/rpc` cannot check who is asking yet (DEV-35), so with `1` anyone on the same WiFi can. Needed for poc `tools/dev_install.py`. Details: `docs/provisioning-http-api.md`, *App controls* (code.py 0.81, DEV-356) | `code.py`, `noknok_controls.py` |
 | `NOKNOK_BLE` | `1` = offer setup over Bluetooth LE next to the hotspot (default; only brains with native BLE, ESP32-S3) · `0` = off | setup mode (`docs/provisioning-http-api.md`, BLE section) |
 | `NOKNOK_BLE_POP` | setup code for the BLE session (default `4242` until per-device label codes exist) | setup mode, BLE |
 | `NOKNOK_HOTSPOT` | `1` = setup hotspot (default) · `0` = TEST switch: setup over BLE only; ignored (hotspot starts) when BLE is off or did not start | setup mode (DEV-324) |
@@ -545,8 +546,8 @@ Core:
   searching 0.3 s after the last of them has answered and start the product before WiFi joins; the
   product's first `enumerate()` returns that result without a second search. One module missing: the
   search waits the 3 s limit and the boot logs which one. **A module you add later** is taken in only if
-  it is already waiting when the brain searches; to make the brain wait for it on every boot, factory-reset
-  (the app's "search again" follows in T2). `NOKNOK_FAST_BOOT = 0` in settings.toml turns the fast path off.
+  it is already waiting when the brain searches; to make the brain wait for it on every boot, send the
+  op `modules.search` ("search again", code.py 0.81, needs `NOKNOK_APP_CONTROLS = 1`) or factory-reset. `NOKNOK_FAST_BOOT = 0` in settings.toml turns the fast path off.
   A module below the product's firmware floor gets one update try per day (full path); if it stays below,
   the product starts with the alert (code.py 0.80, DEV-404). Without WiFi the daily check is dropped
   until the next join (DEV-405).
@@ -557,8 +558,8 @@ Core:
   notes, and the brain wipes credentials, product, roles and
   settings and reboots into the `noknok-setup-xxxx` AP. Release earlier → normal boot. It runs only
   on the power-on run, on the same module search as the product (fast boot, DEV-388; on the full
-  path before the cold-boot reload), so no Conductor ever exists in the process that downloads (DEV-32). A product with nothing pressable resets from the app (`factory_reset`
-  op). Product scripts no longer need to reserve a gesture for this.
+  path before the cold-boot reload), so no Conductor ever exists in the process that downloads (DEV-32). A product with nothing pressable resets over the network (`factory_reset`
+  op, only with `NOKNOK_APP_CONTROLS = 1` since code.py 0.81). Product scripts no longer need to reserve a gesture for this.
 - **`Conductor.check_factory_reset(knob_status)`** — the optional *runtime* gesture: call once
   per product loop, passing the `KnobStatus` you already read. Hold the Knob button ~5 s for
   the same wipe as above. The saved module state is deliberately **kept** (a soft reset doesn't power-cycle the

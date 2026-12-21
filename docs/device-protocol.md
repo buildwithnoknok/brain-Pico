@@ -25,7 +25,8 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | Part | State |
 |------|-------|
 | `POST /rpc` carrier (setup hotspot and home WiFi), dispatcher | Shipped |
-| `hello`, `status`, `mem`, `settings.get/set/reset`, `roles.assign`, `provision`, `wifi.scan`, `reboot`, `factory_reset` | Shipped |
+| `hello`, `status`, `mem`, `settings.get/set/reset`, `roles.assign`, `provision`, `wifi.scan`, `reboot` | Shipped |
+| App controls: `factory_reset`, `modules.search`, `log.get`, product switch | Shipped, **off by default** (code.py 0.81, DEV-356): `NOKNOK_APP_CONTROLS = 1` in `settings.toml` switches them on; `hello.controls` says which. No app screen yet |
 | `thirdparty.assign/set/forget/check`, third-party rows in `status` | Shipped (code.py 0.50, DEV-249) |
 | `config_schema` v2 and `c.settings` (product and device scope) | Shipped |
 | Authorisation of `/rpc` | **Not built.** `Dispatcher.authorize` exists as a hook and nothing sets it (see section 5) |
@@ -146,14 +147,19 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 | `roles.assign` | Wait up to 20 s for the customer to touch a module, save it under a role id |
 | `wifi.scan` | List visible networks (on the hotspot: the list scanned before the hotspot started) |
 | `provision` | On the hotspot: hand over home-WiFi credentials and the product. On home WiFi: switch product (downloads and compiles before replacing anything) |
-| `reboot`, `factory_reset` | Flush settings and reset; wipe everything including both settings scopes |
+| `reboot` | Flush settings and reset |
+| `factory_reset` (app control) | Wipe everything including both settings scopes, open the setup hotspot |
+| `modules.search` (app control) | Forget the saved module list and restart into a full module search |
+| `log.get` (app control) | The console log from RAM, in pages, passwords masked |
 | `thirdparty.assign` / `.set` / `.forget` | Name a third-party board the brain cannot identify, set the OLED panel height, undo either. Saved in the Store (never a file) and applied at every boot. Only while a product that uses third-party boards runs (else `no library`) |
 | `thirdparty.check` | Pull-up load per bus, `pass`, and what to change (move a board to the other bus, cut a pull-up jumper) |
 
 ## 5. Authorisation: none today
 
 **Every op is open to anyone who can reach port 80** (the BLE carrier is different: it requires its encrypted session, section 3.2), on the setup hotspot and on the home
-LAN. That includes changing settings, switching the product and `factory_reset`.
+LAN. That includes changing settings and `reboot`. The controls that wipe, replace or reveal more
+(`factory_reset`, product switch, `modules.search`, `log.get`) are therefore **off** unless the owner sets
+`NOKNOK_APP_CONTROLS = 1` in `settings.toml` (code.py 0.81, DEV-356); switched on, they are as open as the rest.
 `Dispatcher.authorize` (a function taking the message and returning a bool) is the single
 place where authorisation would be added; the code never installs one, and `token` is not
 checked. Authorising `/rpc` is tracked as DEV-35; this page will change when it lands.

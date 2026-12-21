@@ -35,6 +35,13 @@ NOKNOK_USB_DM = "GP1"
 # 0 = off: the app finds the brain by scanning the network instead.
 NOKNOK_MDNS = 1
 
+# ── App controls (DEV-356) ───────────────────────────────────────────────────
+# 1 = apps and tools on your network may factory-reset the brain, switch its
+# product, start a new module search and read the console log.
+# 0 = off (default). The brain cannot check yet WHO is asking, so with 1 anyone
+# on the same WiFi can do these things.
+NOKNOK_APP_CONTROLS = 0
+
 # ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────
 # 0 = hidden from PCs; the program may save settings (shipped default).
 # 1 = visible; a PC may edit files, the program cannot write (maker/bench).
