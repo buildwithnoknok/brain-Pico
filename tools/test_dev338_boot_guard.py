@@ -126,7 +126,7 @@ nk.console_file, logs[:] = _NoStream(), []
 nvm[CIDX] = 0
 r = run_main(ValueError("x"))
 check("console that refuses the traceback: still a hard reset", r == "hard", r)
-check("... and the [CRASH] event is still recorded (app sees it)", any(m.startswith("[CRASH] boot path") for m in logs))
+check("... and the [CRASH] event is still recorded (app sees it)", any(m.startswith("[CRASH] E32 ") for m in logs))
 nvm[CIDX] = 0
 nvm[UIDX] = 0
 r = run_main(AttributeError("again"))   # strike 1 again for the sequence below

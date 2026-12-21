@@ -76,7 +76,7 @@ import gc
 import json
 import time
 
-__version__ = "0.7.3"
+__version__ = "0.7.4"
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -464,6 +464,8 @@ class Dispatcher:
         fn = self._ops.get(op) if isinstance(op, str) else None
         if fn is None:
             return {"id": mid, "ok": False, "error": "unknown op: %s" % (op if isinstance(op, str) else type(op).__name__,)}
+        global _last_req
+        _last_req = time.monotonic()
         if self.authorize is not None:
             try:
                 allowed = self.authorize(msg)
@@ -633,6 +635,7 @@ _busy     = False
 _deferred = []
 _logfn    = print
 _err_next = 0.0             # rate limit for poll-error log lines
+_last_req = 0.0             # monotonic time of the last known op (DEV-212: silence while parked)
 _link     = {"ssid": None, "password": None, "next": 0.0, "was_up": True,
              "drops": 0, "rejoins": 0, "port": 80, "backoff": LINK_CHECK_S,
              "retry_at": 0.0, "on_up": None, "gw_miss": 0, "gw_ok": 0}
@@ -808,6 +811,10 @@ def stop_http():
 
 def carrier():
     return _carrier
+
+def last_request():
+    """time.monotonic() of the last request with a known op, 0.0 before the first one."""
+    return _last_req
 
 def defer(fn):
     """Run fn after the current service pass, outside any module transaction

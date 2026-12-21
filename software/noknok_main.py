@@ -660,7 +660,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.83"
+CODE_VERSION = "0.84"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1576,7 +1576,7 @@ def install_product(script_url, manifest_url=None):
     session, _pool = _session()
     m = _read_manifest(ni, session, manifest_url)
     if m is None:
-        event("[CFG] install FAILED - manifest unavailable")
+        event("[CFG] %s install FAILED - manifest unavailable" % _download_code())
         return False
     try:
         plan = ni.plan_manifest(m)
@@ -1658,6 +1658,8 @@ def _h_hello(args, msg):
                   "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
         "carrier": "wifi",
         "controls": _controls_on(),       # DEV-356: reset / switch / search / log offered
+        "alerts": [r["code"] for r in _alert_rows()],   # DEV-212: codes, [] = nothing to report
+        "boot": {"reason": _boot_reason()},
         "uptime": round(time.monotonic(), 1),
         "ops": rpc.dispatcher().ops(),
     }
@@ -1747,8 +1749,16 @@ def _h_status(args, msg):
             out["modules_unconfirmed"] = [{"uid": u, "replaces": v[0]} for u, v in guess.items()]
         if _fit.get("halt"):
             out["halt"] = {"reason": _fit["reason"], "modules": _fit["too_old"] + _fit["stuck"]}
+        rows = _alert_rows()             # DEV-212, only when there is something to say
+        if rows:
+            out["alerts"] = rows
+        if out["state"] == "parked":
+            out["park"] = {"reason": _park_reason(), "healed": bool(_park_byte() & PARK_HEALED)}
     if full:
         out["link"] = rpc.link_stats()          # diagnostics: only in the full reply (DEV-286)
+        al = sys.modules.get("noknok_alerts")
+        if al is not None and al.rssi() is not None:
+            out["link"]["rssi"] = al.rssi()     # DEV-212
         out["last_bad_request"] = rpc._last_bad
         # DEV-295: the full reply must fit ONE TCP segment too. At 2009 bytes it stalled the brain's
         # network whenever a second client was connected (rig3, 14 Dec: 4/4 runs, 15-37 % ping loss),
@@ -1794,6 +1804,42 @@ def _fit_status(out, newest, limit):
             size -= len(json.dumps(e)) + 2      # the item and its ", " separator
         size = len(json.dumps(out))             # exact again (events_since may have grown)
 
+REPORT_EVENTS = 6
+
+def _h_report(args, msg):
+    """What the app can share when a product stopped (DEV-212, lifecycle P6): no WiFi name,
+    password, address, setup code or module ID in it. Log lines only with the app controls on
+    (same rule as log.get). Fits STATUS_BUDGET: the oldest lines go first."""
+    import noknok_alerts as al
+    creds = load_wifi_credentials() or {}
+    secrets = _log_secrets() + [creds.get("password"), creds.get("ssid"), pending.get("ssid")]
+    hello = _h_hello({}, {})
+    c = nk.conductor()
+    crash = nk.store().get(CRASH_KEY)
+    if crash:
+        crash = dict(crash)
+        crash["message"] = al.clean(crash.get("message") or "", secrets)
+    out = {"state": hello["state"], "strikes": _crash_count(), "alerts": hello["alerts"],
+           "boot": hello["boot"], "uptime": hello["uptime"], "versions": hello["versions"],
+           "board": hello["board"], "product": hello["product"]["id"], "crash": crash or None,
+           "modules": [{"type": type(m).__name__.replace("Noknok", "").lower(),
+                        "fw": getattr(m, "firmware_version", None)}
+                       for m in (c._registry.values() if c is not None else ()) if m is not None],
+           "mem_free": gc.mem_free(), "events": [], "log": []}
+    if out["state"] == "parked":
+        out["park"] = _park_reason()
+    lines = [("events", l) for l in reversed(events()[-REPORT_EVENTS:])]
+    if _controls_on():
+        lines += [("log", l) for l in reversed(list(_log_ring)[-20:])]
+    size = len(json.dumps(out))
+    for key, l in lines:                 # newest first until the reply is full
+        l = al.clean(l, secrets)
+        size += len(json.dumps(l)) + 2
+        if size > STATUS_BUDGET:
+            break
+        out[key].insert(0, l)
+    return out
+
 def _h_reboot(args, msg):
     """Reply first, reset after the response has gone out (deferred).
     args.radio_off (bool, default true): false = plain reset with the radio
@@ -1801,6 +1847,8 @@ def _h_reboot(args, msg):
     radio_off = args.get("radio_off", True) is not False
     log("[rpc] reboot requested by the app" + ("" if radio_off else " (radio left on)"))
     def _reboot():
+        if _device_state() == "parked":
+            _set_crash_count(0)          # DEV-212: asked for by the customer = three new tries
         nk.flush_settings()              # the last few seconds of changes
         time.sleep(0.5)                  # let the reply leave the radio first
         nk.hard_reset(radio_off)         # radio off first (DEV-172)
@@ -2138,6 +2186,7 @@ def register_ops():
     d = rpc.dispatcher()
     d.register("hello", _h_hello)
     d.register("status", _h_status)
+    d.register("report", _h_report)                # DEV-212
     d.register("mem", _h_mem)                      # DEV-187
     d.register("reboot", _h_reboot)
     if _controls_on():                             # DEV-356: off = these ops do not exist
@@ -2553,7 +2602,7 @@ def run_ap_provisioning():
             # Filesystem read-only (drive visible to a PC): the app already saw
             # the success page, so say it loudly here and offer setup again
             # rather than reboot into a brain that has nothing saved.
-            event("[CFG] provisioning NOT saved — filesystem read-only "
+            event("[CFG] E5 provisioning NOT saved — filesystem read-only "
                   "(settings.toml NOKNOK_USB_DRIVE = 1?)")
             _join_failed(ssid, "not_saved", attempts, "filesystem read-only")
             pending["ready"] = False
@@ -3305,10 +3354,145 @@ def _crash_count():
         return 0
 
 def _set_crash_count(n):
+    """0 also forgets the park reason and the self-heal. Writes only what changes."""
     try:
-        microcontroller.nvm[CRASH_NVM_INDEX] = CRASH_MAGIC | (n & 0x0F)
+        nvm = microcontroller.nvm
+        if n == 0 and nvm[PARK_NVM_INDEX] & 0xE0 == PARK_MAGIC:
+            b = bytearray(nvm[0:PARK_NVM_INDEX + 1])      # one write for both bytes
+            b[CRASH_NVM_INDEX], b[PARK_NVM_INDEX] = CRASH_MAGIC, 0
+            nvm[0:PARK_NVM_INDEX + 1] = bytes(b)
+        elif nvm[CRASH_NVM_INDEX] != CRASH_MAGIC | (n & 0x0F):
+            nvm[CRASH_NVM_INDEX] = CRASH_MAGIC | (n & 0x0F)
     except Exception:
         pass
+
+# DEV-212: why the brain is parked, nvm[23]: 101 p h rrr = magic, self-heal pending,
+# self-heal used, reason. Written in the same nvm write as the 3rd strike (ADR-008).
+PARK_NVM_INDEX = 23
+PARK_MAGIC     = 0xA0
+PARK_PENDING   = 0x10
+PARK_HEALED    = 0x08
+PARK_REASONS   = {1: "power", 2: "module_missing", 3: "script", 4: "start"}   # 1 = DEV-211
+
+def _park_byte():
+    try:
+        b = microcontroller.nvm[PARK_NVM_INDEX]
+        return b if b & 0xE0 == PARK_MAGIC else 0
+    except Exception:
+        return 0
+
+def _park_reason():
+    return PARK_REASONS.get(_park_byte() & 0x07, "script")
+
+def _add_strike(n, reason, usb):
+    """Strike n in ONE nvm write: the count, on the last strike the park reason (a self-heal
+    already used stays used), and with `usb` the marker that lets it survive a hard reset."""
+    try:
+        end = USBCRASH_NVM_INDEX + 1
+        b = bytearray(microcontroller.nvm[0:end])
+        b[CRASH_NVM_INDEX] = CRASH_MAGIC | (n & 0x0F)
+        if n >= CRASH_MAX:
+            b[PARK_NVM_INDEX] = PARK_MAGIC | (_park_byte() & PARK_HEALED) | reason
+        if usb:
+            b[USBCRASH_NVM_INDEX] = USBCRASH_MAGIC
+        microcontroller.nvm[0:end] = bytes(b)
+    except Exception:
+        pass
+
+CRASH_KEY = "crash"             # Store: the last crash, for the app's report
+
+def _crash_event(stage, e, n, folder):
+    """The [CRASH] event with file:line, and the crash record, in one Store write."""
+    at = ""
+    try:
+        import noknok_alerts
+        at = noknok_alerts.where(e, folder)
+    except Exception:
+        pass
+    try:
+        nk.store().stage(CRASH_KEY, {
+            "stage": stage, "type": type(e).__name__, "message": str(e)[:100], "at": at,
+            "count": n, "uptime": int(time.monotonic()), "mem_free": gc.mem_free(),
+            "missing": sorted(_fit.get("missing") or {}), "boot": _boot_reason()})
+    except Exception:
+        pass
+    event("[CRASH] E32 %s %s: %s  strike %d/%d" % (
+        at or ("product.py" if stage == "product" else "boot path"),
+        type(e).__name__, str(e)[:120], min(n, CRASH_MAX), CRASH_MAX))
+
+_was_safemode = False
+
+def _boot_reason():
+    """Why this run started: power_on, brownout, reset, watchdog, safemode or reload."""
+    if _was_safemode:
+        return "safemode"
+    if not _is_fresh_start():
+        return "reload"
+    try:
+        name = str(microcontroller.cpu.reset_reason).rsplit(".", 1)[-1]
+    except Exception:
+        return "unknown"
+    return {"POWER_ON": "power_on", "BROWNOUT": "brownout", "WATCHDOG": "watchdog",
+            "SOFTWARE": "reset", "RESET_PIN": "reset"}.get(name, "unknown")
+
+def _software_reset():
+    """True when the brain restarted itself. Such a restart keeps the strikes; unplugging or
+    the reset button gives three new tries."""
+    try:
+        return microcontroller.cpu.reset_reason in (microcontroller.ResetReason.SOFTWARE,
+                                                    microcontroller.ResetReason.WATCHDOG)
+    except Exception:
+        return False
+
+def _download_code():
+    """After a failed download: E3 when the internet cannot be reached, else E4."""
+    try:
+        socketpool.SocketPool(wifi.radio).getaddrinfo("raw.githubusercontent.com", 443)
+        return "E4"
+    except Exception:
+        return "E3"
+
+def _alert_rows():
+    """The conditions that are true now, as rows of noknok_alerts."""
+    import noknok_alerts as al
+    want = {}
+    if _device_state() == "parked":
+        want["E6"] = _park_reason()
+    missing = sorted(_fit.get("missing") or {}) + [b["type"] for b in _fit.get("boards") or []]
+    if missing:
+        want["E10"] = ",".join(missing)
+    if _fit.get("halt"):
+        import noknok_fit
+        want[noknok_fit.HALT_CODES[_fit["reason"]]] = ",".join(
+            r["type"] for r in _fit["too_old"] + _fit["stuck"])
+    if _last_join and not _last_join.get("ok"):
+        want[al.join_code(_last_join.get("reason"))] = _last_join.get("reason") or ""
+    problems = (_config_status() or {}).get("problems")
+    if problems:
+        want["E50"] = problems[0]
+    for code in ("E1", "E2", "E5", "E6", "E7", "E10", "E12", "E13", "E15", "E50"):
+        if code in want:
+            al.put(code, want[code])
+        else:
+            al.drop(code)
+    return al.rows(events())
+
+_link_next = 0.0
+LINK_ALERT_S = 30
+
+def _link_alerts():
+    """WiFi strength and stability, looked at every LINK_ALERT_S while the link is up."""
+    global _link_next
+    now = time.monotonic()
+    if now < _link_next:
+        return
+    _link_next = now + LINK_ALERT_S
+    try:
+        rssi = wifi.radio.ap_info.rssi if wifi.radio.connected else None
+    except Exception:                    # not implemented on every port (Pico 2 W, CP 10.3)
+        rssi = None
+    import noknok_alerts
+    noknok_alerts.link_check(rpc._link["drops"], rssi)
 
 # DEV-303: a product that died of a USB error is restarted by a hard reset, which
 # is a "fresh start" and would clear the strike count. This marker (nvm[24]) tells
@@ -3397,9 +3581,11 @@ def _sm_report():
         raw = bytes(microcontroller.nvm[lo:lo + SM_REASON_LEN])
         if raw == bytes(SM_REASON_LEN) or raw == b"\xff" * SM_REASON_LEN:
             return
+        global _was_safemode
+        _was_safemode = True
         reason = raw.rstrip(b"\x00").decode("ascii", "replace")
         microcontroller.nvm[lo:lo + SM_REASON_LEN] = bytes(SM_REASON_LEN)
-        event("[SAFE] CircuitPython safe mode (%s) - restarted by safemode.py, %d of %d in a row"
+        event("[SAFE] E31 CircuitPython safe mode (%s) - restarted by safemode.py, %d of %d in a row"
               % (reason, _sm_count(), SM_MAX))
     except Exception as e:
         log(f"[safe] report skipped ({e!r})")
@@ -3412,6 +3598,10 @@ def _service():
     and once CRASH_STABLE_S after it started, the crash strikes (DEV-282)."""
     global _sm_clear_at, _crash_clear_at
     rpc.service()
+    try:
+        _link_alerts()                   # DEV-212
+    except Exception:
+        pass
     if _sm_clear_at is not None and time.monotonic() >= _sm_clear_at:
         _sm_clear_at = None
         _sm_clear()
@@ -3612,7 +3802,7 @@ def check_and_flash_modules(module_firmware):
         for uid, why in _bootloader_gate(c, [r for r in todo if r["type"] == mtype],
                                          resolved[mtype].get("layout")):
             log(f"[fw] {mtype} {uid}: REFUSED — {why}")
-            event(f"[FW]    {mtype:<11} uid={uid} refused: {why}")
+            event(f"[FW] E11 {mtype:<11} uid={uid} refused: {why}")
             _field_alerts.append("refused %s %s" % (mtype, uid))
             refused_uids.add(uid)
 
@@ -3666,9 +3856,10 @@ def check_and_flash_modules(module_firmware):
         if r["updated"] and now == r["required"]:
             event(f"[FW]    {r['type']:<11} uid={r['uid']} bus={r['bus']}  "
                   f"{r['installed']} -> {r['required']}  OK (verified {now})")
+            _set_crash_count(0)          # DEV-212: may be the fix for a parked product
         else:
             reason = r["error"] or ("reports %s" % now)
-            event(f"[FW]    {r['type']:<11} uid={r['uid']} bus={r['bus']}  "
+            event(f"[FW] E12 {r['type']:<11} uid={r['uid']} bus={r['bus']}  "
                   f"{r['installed']} -> {r['required']}  FAIL ({reason})")
             _field_alerts.append("update failed %s %s" % (r["type"], r["uid"]))
     _mark_ota_checked()
@@ -3827,15 +4018,15 @@ def run_product(connected):
         raise                                   # bench Ctrl-C: not a crash
     except (Exception, SystemExit) as e:
         strikes = _crash_count() + 1     # re-read: a stable run may have cleared it (DEV-282)
-        _set_crash_count(strikes)
+        usb = _usb_configured() and _is_usb_error(e)
+        _add_strike(strikes, 2 if _fit.get("missing") or _fit.get("boards") else 3, usb)
         log(f"[crash] product.py {type(e).__name__}: {e}  (strike {strikes}/{CRASH_MAX})")
         try:
             import traceback
             traceback.print_exception(e, file=nk.console_file)   # never blocks (DEV-178)
         except Exception:
             pass
-        event(f"[CRASH] product.py {type(e).__name__}: {str(e)[:120]}  "
-              f"strike {strikes}/{CRASH_MAX}")
+        _crash_event("product", e, strikes, product_script_path().rsplit("/", 1)[0])
         if _flash_logging_enabled():
             flush_log_ring("product crash")  # bench only: a runtime FAT write (DEV-18)
         nk.flush_settings()                  # keep the customer's last changes
@@ -3844,12 +4035,7 @@ def run_product(connected):
         # running the product again.
         log(f"[crash] restarting in {2 * strikes} s")
         time.sleep(2 * strikes)
-        if _usb_configured() and _is_usb_error(e):
-            # DEV-303: a soft reload leaves the USB host blind on rev 1.0 (DEV-190)
-            try:
-                microcontroller.nvm[USBCRASH_NVM_INDEX] = USBCRASH_MAGIC
-            except Exception:
-                pass
+        if usb:                          # DEV-303: a soft reload leaves the USB host blind on rev 1.0 (DEV-190)
             event("[CRASH] USB error: hard reset so the USB host comes back")
             _release_conductor()
             nk.hard_reset()              # radio off first (DEV-172)
@@ -3932,7 +4118,33 @@ def start_app_channel():
 # DEV-200: a parked brain serves the app FIRST. The product.py re-fetch is a network
 # client that can stall for over a minute (seen: 71 s on one read) and nothing pumps
 # the app channel while it blocks, so it waits until the app has had this long.
-PARK_REFETCH_AFTER_S = 60
+# DEV-212: that download now happens in a restart of its own (the self-heal), so the modules
+# can be searched at once and the reset button works from the start.
+PARK_SILENCE_S = 600
+
+def _take_heal():
+    """True once when a self-heal is pending. Cleared before the attempt: one try per park."""
+    b = _park_byte()
+    if not b & PARK_PENDING:
+        return False
+    try:
+        microcontroller.nvm[PARK_NVM_INDEX] = b & ~PARK_PENDING
+    except Exception:
+        pass
+    return True
+
+def _self_heal():
+    """Restart (strikes kept) to look for a changed product before anything else runs."""
+    log("[crash] no app request for %d s - restarting once to look for a changed product"
+        % PARK_SILENCE_S)
+    try:
+        microcontroller.nvm[PARK_NVM_INDEX] = (_park_byte() or PARK_MAGIC | 3) \
+            | PARK_PENDING | PARK_HEALED
+    except Exception:
+        return
+    nk.flush_settings()
+    _release_conductor()
+    supervisor.reload()
 
 
 def _park_pump(network):
@@ -4019,20 +4231,16 @@ def _park_refetch_manifest(manifest_url):
 
 
 def safe_idle(connected):
-    """Parked after CRASH_MAX crashes. Two ways out, neither needing a laptop:
-    hold the knob for the factory-reset gesture (DEV-7 — this used to be dead
-    here), or a newer product.py published upstream — fetched once if we are
-    online, and only acted on if it actually differs from the one that crashes.
-    The app can also leave park (reboot / product switch = hard reset, DEV-189).
-    A power cycle also resets the strike count for three more tries.
-
-    Order (DEV-200): app channel first, PARK_REFETCH_AFTER_S of app-only service,
-    then the re-fetch (skipped if the app made a Conductor meanwhile), then the
-    Conductor and the knob loop."""
+    """Parked after CRASH_MAX crashes. Ways out, none needs a laptop: the reset gesture
+    (DEV-7), the app (reboot, product switch, module update), unplugging, and the self-heal:
+    after PARK_SILENCE_S without an app request one restart that installs a changed product
+    if there is one (DEV-212, once per park). App channel first, then the modules."""
     _free_tls_room()                     # DEV-331: TLS / product get the block
-    log(f"[crash] product parked after {CRASH_MAX} crashes — safe idle. "
+    healed = bool(_park_byte() & PARK_HEALED)
+    log(f"[crash] product parked after {CRASH_MAX} crashes ({_park_reason()}) — safe idle. "
         f"Hold the knob to factory-reset.")
-    event(f"[CRASH] parked after {CRASH_MAX} crashes")
+    if not healed:                       # once per park, not again after the self-heal restart
+        event(f"[CRASH] E6 parked after {CRASH_MAX} crashes ({_park_reason()})")
     set_signal("stopped")                # DEV-390; the LED modules follow once a Conductor exists
 
     # Parked is exactly when the app must still get through (the "stopped" card,
@@ -4045,23 +4253,13 @@ def safe_idle(connected):
     except Exception as e:
         network = _park_offline(e)
 
-    if connected and network:
-        until = time.monotonic() + PARK_REFETCH_AFTER_S
-        while network and time.monotonic() < until:
-            network = _park_pump(network)
-            signal_tick()
-            time.sleep(0.02)
-        if network and nk.conductor() is None:
-            set_signal("busy")           # may install a fixed product, and blocks meanwhile
-            _park_refetch(load_wifi_credentials() or {})
-        elif network:
-            log("[crash] re-fetch skipped: modules already in use (an app request)")
-
     c = get_conductor()
     set_signal("stopped", c)
     knob = c.knob[0] if (c is not None and c.knob) else None
     if knob is None:
         log("[crash] no knob on the bus — power-cycle to retry")
+    silence = float(nk.env("NOKNOK_BENCH_PARK_SILENCE_S", PARK_SILENCE_S))     # bench: shorter
+    start = time.monotonic()
     while True:
         if knob is not None:
             try:
@@ -4070,6 +4268,9 @@ def safe_idle(connected):
                 pass
         network = _park_pump(network)
         signal_tick()
+        if not healed and time.monotonic() - max(start, rpc.last_request()) >= silence:
+            healed = True                # also when the restart does not happen: never twice
+            _self_heal()
         time.sleep(0.02)
 
 
@@ -4208,7 +4409,7 @@ def _boot_crash(e):
     strikes = _crash_count()
     try:
         log(f"[crash] boot path {type(e).__name__}: {e}  (strike {min(strikes + 1, CRASH_MAX)}/{CRASH_MAX})")
-        event(f"[CRASH] boot path {type(e).__name__}: {str(e)[:120]}")   # in hello.events for the app
+        _crash_event("start", e, strikes + 1, "/")   # in hello.events for the app
     except Exception:
         pass
     try:                             # own try: on the S3 console_file refuses it (OSError, stream op)
@@ -4227,11 +4428,7 @@ def _boot_crash(e):
         time.sleep(BOOT_CRASH_RETRY_S)
         supervisor.reload()
     strikes += 1
-    _set_crash_count(strikes)
-    try:                             # our own hard reset keeps the strikes (DEV-303 marker)
-        microcontroller.nvm[USBCRASH_NVM_INDEX] = USBCRASH_MAGIC
-    except Exception:
-        pass
+    _add_strike(strikes, 4, True)    # our own hard reset keeps the strikes (DEV-303 marker)
     log(f"[crash] hard reset in {2 * strikes} s")
     time.sleep(2 * strikes)
     try:
@@ -4254,7 +4451,8 @@ def _main():
     # second run joins. Costs ~3 s per power-on. Real fix = no boot-time
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
     if _is_fresh_start():
-        if not _take_usbcrash_marker():  # DEV-303: our own hard reset keeps the strikes
+        # DEV-303 / DEV-212: our own hard reset keeps the strikes
+        if not _take_usbcrash_marker() and not _software_reset():
             _set_crash_count(0)          # a power cycle always grants three fresh tries
         try:                             # DEV-154: a real replug grants fresh safe-mode restarts
             if microcontroller.cpu.reset_reason == microcontroller.ResetReason.POWER_ON:
@@ -4283,7 +4481,7 @@ def _main():
         # reset_reason survives a reload: not again on the reload after an update pass
         if (microcontroller.cpu.reset_reason == microcontroller.ResetReason.WATCHDOG
                 and not _skip_ota_once):
-            event("[WDT] watchdog reset — the previous run hung (bench watchdog)")
+            event("[WDT] E30 watchdog reset — the previous run hung (bench watchdog)")
     except Exception:
         pass
     _sm_report()                         # DEV-154: a restart made by safemode.py
@@ -4301,6 +4499,7 @@ def _main():
     creds = load_wifi_credentials()
     if not creds:
         log("[boot] No credentials — starting AP provisioning")
+        _set_crash_count(0)              # DEV-212: a new setup starts without old strikes
         run_ap_provisioning()
         return
 
@@ -4332,7 +4531,15 @@ def _main():
     log(f"[boot] connect_wifi result: {'CONNECTED' if connected else 'FAILED'}")
 
     if product_script_exists() and _crash_count() >= CRASH_MAX:
-        safe_idle(connected)                 # never returns
+        # DEV-212: a pending product switch or module update goes first, it may be the fix.
+        due = connected and (nk.store().get(OTA_DUE_KEY) or nk.store().get(SWITCH_STORE_KEY))
+        heal = _take_heal()
+        if not due:
+            if heal and connected:
+                _free_tls_room()
+                set_signal("busy")
+                _park_refetch(creds)         # restarts when a changed product was installed
+            safe_idle(connected)             # never returns
 
     # The WiFi credentials are NEVER deleted here. A failed join means the
     # router is down, or out of range, or rebooting — not that the customer
@@ -4361,9 +4568,11 @@ def _main():
                                       switch.get("product_id"), switch.get("manifest_url"))
                 creds = load_wifi_credentials() or creds
                 _install_settings(switch.get("config_defaults"))
+                _set_crash_count(0)              # DEV-212: the strikes were the old product's
                 event("[CFG] product switched -> %s" % switch["script_url"].rsplit("/", 1)[-1])
             else:
-                event("[CFG] product switch FAILED (download) — keeping the current product")
+                event("[CFG] %s product switch FAILED (download) — keeping the current product"
+                      % _download_code())
                 _field_alerts.append("product switch failed")
 
         if product_script_exists():
@@ -4380,6 +4589,8 @@ def _main():
             alert_customer()
             _hard_reset_if_needed()          # DEV-133/134: USB module moved -> fresh host
             _reload_for_clean_heap()         # DEV-132: only after an online OTA pass
+            if _crash_count() >= CRASH_MAX:
+                safe_idle(True)              # DEV-212: the pending work did not fix it
             _back_to_fast_boot()             # DEV-389: hardware check before the product
             set_signal(None)
             start_app_channel()              # after the last download, before the product

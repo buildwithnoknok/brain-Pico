@@ -97,6 +97,10 @@ def check(m, c, creds, parked=None):
     return out
 
 
+# why a product does not start -> alert code (DEV-212)
+HALT_CODES = {"update_failed": "E12", "module_too_old": "E15", "module_stuck": "E13"}
+
+
 def update_from_cache(m, c, rows):
     """Update too old needed modules from the on-device cache, once per module and cached
     version. True when something was flashed (or a USB module was asked into its bootloader)."""
@@ -122,8 +126,8 @@ def update_from_cache(m, c, rows):
     for r in c.update_all(want, lambda e: m["_cache_open"](e["type"])[0], logfn=log,
                           exclude_uids=others):
         ok = r.get("updated") or r.get("pending")
-        event("[FW]    %-11s uid=%s %s -> %s  %s" % (
-            r["type"], r["uid"], r.get("installed"), r.get("required"),
+        event("[FW] %s %-11s uid=%s %s -> %s  %s" % (
+            "  " if ok else "E12", r["type"], r["uid"], r.get("installed"), r.get("required"),
             "from the cache" if ok else "FAIL (%s)" % r.get("error")))
         done = done or bool(ok)
         if r.get("pending"):
@@ -150,17 +154,18 @@ def run(m, c, creds, parked=None):
             m["log"]("[fit] update from the cache failed: %r" % e)
         m["set_signal"](None)
     if res["missing"]:
-        event("[MODULE] product module type(s) missing at start: %s" % ",".join(sorted(res["missing"])))
+        event("[MODULE] E10 product module type(s) missing at start: %s" % ",".join(sorted(res["missing"])))
     for r in res["optional_old"]:
         event("[MODULE] optional %s %s fw %s, should be %s" % (r["type"], r["uid"], r["fw"], r["need"]))
     for b in res["boards"]:
-        event("[MODULE] board %s at %s does not answer" % (b["type"], b["address"]))
+        event("[MODULE] E10 board %s at %s does not answer" % (b["type"], b["address"]))
     bad = res["too_old"] + res["stuck"]
     res["halt"] = bool(bad)
     if bad:
         res["reason"] = "update_failed" if st.get(UPDATE_KEY) else "module_too_old" \
             if res["too_old"] else "module_stuck"
-        event("[MODULE] product not started (%s): %s" % (res["reason"], ", ".join(
+        event("[MODULE] %s product not started (%s): %s" % (
+            HALT_CODES[res["reason"]], res["reason"], ", ".join(
             "%s %s fw %s, needs %s" % (r["type"], r["uid"], r["fw"], r["need"]) for r in bad)))
     else:
         for k in (UPDATE_KEY, TRIED_KEY):

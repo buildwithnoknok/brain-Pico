@@ -4,6 +4,24 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.84 + noknok 1.50 + noknok_rpc 0.7.4 - 2026-12-21
+
+- DEV-212 - **Alerts with stable codes, and a parked product that says why.** New `noknok_alerts.py`; codes and fields are
+  in `docs/provisioning-http-api.md`.
+  - `hello.alerts[]`, `status.alerts[{code, since, detail}]`, `hello.boot.reason`, `status.link.rssi` (full reply, only
+    where the board can read it). New event lines carry the code after the tag, older lines stay as they are.
+  - A crash event names the file and line: `[CRASH] E32 product.py:41 KeyError: ...  strike 1/3`.
+  - `status.park.reason`: `script`, `module_missing` or `start`, saved in the same flash write as the third strike.
+  - New op `report`: crash, versions, modules and last events for sharing. WiFi name, password, IP addresses, setup code
+    and module IDs are removed. Log lines only with the app controls on.
+  - Parked: the modules are searched at once, so the reset button works sooner. The product download after 60 s is gone.
+    Instead, after 10 minutes without an app request the brain restarts once and installs a changed product if there is
+    one. Once per park.
+  - A pending product switch or module update now runs before "parked". A module update that worked gives new tries.
+  - The brain's own restarts keep the crash count. Unplugging, the reset button and `reboot` from the app to a parked
+    brain still give three new tries.
+  Breaking: no.
+
 ## code.py 0.83 + noknok 1.49 - 2026-12-21
 
 - DEV-390 - **Five light signals with one meaning each** (table: Ecosystem `software/led-signals.md`). `noknok_signal.py`
