@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.83 + noknok 1.49 - 2026-12-21
+
+- DEV-390 - **Five light signals with one meaning each** (table: Ecosystem `software/led-signals.md`). `noknok_signal.py`
+  now has waiting (setup, halted), busy (install, update), attention (a module is missing), stopped (parked after
+  three crashes) and reset accepted (three quick flashes before every factory reset, also from the app).
+  - The brain's own LED: the plain LED of a Pico, or the RGB LED of an ESP32-S3 board (built-in driver, no new library).
+    Known boards show red, others dim white, because the colour order differs per board.
+  - Mirror: LED Buttons and USB LED modules show the same signal in red while the brain itself is in charge. While a
+    product runs its LEDs belong to the product: "attention" then stays on the brain's LED, after one long red blink
+    on the modules at the start.
+  - The brain's LED is opened only while it is lit, so a product can use the same LED.
+  - The start-up problem blink (wrong pins, WiFi join failed) is now the family's fast fault blink for 1.4 s.
+  Breaking: no.
+
 ## code.py 0.82 + noknok 1.48 - 2026-12-21
 
 - DEV-389 - **Missing, replaced and too old modules (start-up T2).** New boot-only file `noknok_fit.py`: it runs between the

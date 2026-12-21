@@ -660,7 +660,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.82"
+CODE_VERSION = "0.83"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -914,21 +914,12 @@ def _note_problems(key, problems):
     except Exception as e:
         log(f"[cfg] could not record the problem ({e!r})")
 
-def _blink_onboard_led(times=6, period=0.25):
-    """Error pattern on the Pico's own LED. On a Pico 2 W board.LED is driven
-    through the WiFi chip, so this is not a GPIO choice; it works when no module
-    can be reached. Best-effort, ~1.5 s."""
+def _blink_onboard_led():
+    """A problem at start-up on the brain's own LED: the family's fast "fault" blink for 1.4 s
+    (noknok_signal, DEV-390). Works when no module can be reached. Best-effort."""
     try:
-        import board
-        import digitalio
-        led = digitalio.DigitalInOut(board.LED)
-        led.direction = digitalio.Direction.OUTPUT
-        for _ in range(times):
-            led.value = True
-            time.sleep(period / 2)
-            led.value = False
-            time.sleep(period / 2)
-        led.deinit()
+        import noknok_signal
+        noknok_signal.burst()
     except Exception as e:
         log(f"[cfg] onboard LED unavailable ({e!r})")
 
@@ -2413,6 +2404,7 @@ def _serve_setup():
     and, where present, the BLE carrier."""
     rpc.service(force=True)
     _poll_ble()
+    signal_tick()
 
 def _poll_ble():
     global _ble_err_next, _ble_err_since
@@ -2458,6 +2450,7 @@ def run_ap_provisioning():
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
         register_ops()
+        set_signal("waiting")            # DEV-390: moved on by _serve_setup()
         # DEV-324: NOKNOK_HOTSPOT = 0 (test switch) -> BLE only, but only when BLE is up.
         if not _hotspot_wanted():
             _start_ble_setup()
@@ -2530,6 +2523,7 @@ def run_ap_provisioning():
         for attempt in range(1, 4):
             attempts = attempt
             log(f"[ap] WiFi join attempt {attempt}/3")
+            set_signal("busy")           # DEV-390: the join blocks; "waiting" again if it fails
             if connect_wifi(ssid, pw):
                 joined = True
                 break
@@ -3186,22 +3180,13 @@ def alert_customer(release=True):
         c = get_conductor()
         if c is None:
             return
-        for m in getattr(c, "ledbutton", []):
-            try:
-                m.set_color(255, 0, 0)
-            except Exception:
-                pass
         if getattr(c, "buzzer", []):
             try:
                 c.buzzer[0].tune(4)          # BEEP_ERROR
             except Exception:
                 pass
-        time.sleep(1.5)
-        for m in getattr(c, "ledbutton", []):
-            try:
-                m.led_off()
-            except Exception:
-                pass
+        import noknok_signal                 # DEV-390: one long red blink, brain + LED modules
+        noknok_signal.once(c)
     except Exception as e:
         log(f"[alert] cue failed (ignored): {e!r}")
     finally:
@@ -3656,8 +3641,10 @@ def check_and_flash_modules(module_firmware):
         if total and (done == total or done % 512 == 0):
             log(f"[fw] flashing {done}/{total} ({100 * done // total}%)")
 
+    set_signal("busy", c)                # DEV-390: the LED modules show it too
     results = c.update_all(resolved, get_image, progress=progress, logfn=log,
                            exclude_uids=refused_uids)
+    set_signal("busy")                   # modules dark again, the brain LED stays on
 
     # update_all() already re-enumerated internally (both buses); pull a fresh
     # report to log the DEFINITIVE per-module outcome to the durable audit log —
@@ -3745,22 +3732,14 @@ def _boot_hold_reset_check(given=None):
         # The sequence ends DARK on purpose: a reset does not power-cycle the
         # modules, so whatever the LEDs show last is what the customer keeps
         # seeing through the reboot — "went dark" reads as "done, let go",
-        # "stayed white" read as "did it take?" (bench, 18 Sep).
-        for _ in range(3):
-            for b in c.ledbutton:
-                b.led_off()
-            time.sleep(0.15)
-            for b in c.ledbutton:
-                b.set_color(255, 255, 255)
-            time.sleep(0.15)
-        for b in c.ledbutton:
-            b.led_off()
+        # "stayed white" read as "did it take?" (bench, 18 Sep). The three quick flashes come
+        # from factory_reset() itself (DEV-390), the same for every way to reset.
         for z in c.buzzer:
             z.play(1320, 120, 80)             # two rising notes = accepted
             time.sleep(0.15)
             z.play(1760, 200, 80)
         event("[RESET] factory reset via boot-hold")
-        nk.factory_reset(delay=0.4)
+        nk.factory_reset()
     except Exception as e:
         nk._print(f"[reset] boot-hold check skipped: {e!r}")
     finally:
@@ -4054,6 +4033,7 @@ def safe_idle(connected):
     log(f"[crash] product parked after {CRASH_MAX} crashes — safe idle. "
         f"Hold the knob to factory-reset.")
     event(f"[CRASH] parked after {CRASH_MAX} crashes")
+    set_signal("stopped")                # DEV-390; the LED modules follow once a Conductor exists
 
     # Parked is exactly when the app must still get through (the "stopped" card,
     # DEV-36). DEV-189: the network side runs guarded - if it throws, park offline.
@@ -4069,13 +4049,16 @@ def safe_idle(connected):
         until = time.monotonic() + PARK_REFETCH_AFTER_S
         while network and time.monotonic() < until:
             network = _park_pump(network)
-            time.sleep(0.05)
+            signal_tick()
+            time.sleep(0.02)
         if network and nk.conductor() is None:
+            set_signal("busy")           # may install a fixed product, and blocks meanwhile
             _park_refetch(load_wifi_credentials() or {})
         elif network:
             log("[crash] re-fetch skipped: modules already in use (an app request)")
 
     c = get_conductor()
+    set_signal("stopped", c)
     knob = c.knob[0] if (c is not None and c.knob) else None
     if knob is None:
         log("[crash] no knob on the bus — power-cycle to retry")
@@ -4086,7 +4069,8 @@ def safe_idle(connected):
             except Exception:
                 pass
         network = _park_pump(network)
-        time.sleep(0.05)
+        signal_tick()
+        time.sleep(0.02)
 
 
 # ── Boot-path guard (DEV-338) ───────────────────────────────────────────────────
@@ -4138,11 +4122,14 @@ def _fast_boot_wanted():
 _fit = {}
 _parked_module = None           # result of a parked-module rescue that did not work
 
-def set_signal(name):
-    """Pattern on the brain's LED: "waiting", "attention" or None (noknok_signal)."""
+def set_signal(name, c=None):
+    """Light signal on the brain's LED, in red on the LED modules of `c` (noknok_signal):
+    "waiting", "busy", "attention", "stopped" or None."""
     try:
         import noknok_signal
-        noknok_signal.set(name)
+        noknok_signal.set(name, c)
+        if name:
+            log("[signal] %s%s" % (name, " (+ LED modules)" if noknok_signal._mods else ""))
     except Exception as e:
         log(f"[signal] skipped ({e!r})")
 
@@ -4289,6 +4276,7 @@ def _main():
         log("[boot] TLS run: 64 KB held for HTTPS; reloads before the product (DEV-335)")
     log("[boot] noknok Pico W — starting")
     log("[boot] board " + _board_line())          # DEV-320: detected, never configured
+    set_signal(None)                     # DEV-390: a colour LED keeps its last state over a restart
     global _skip_ota_once
     _skip_ota_once = _take_post_ota_marker()     # DEV-132: read + clear every run
     try:
@@ -4326,6 +4314,10 @@ def _main():
         # as above): keep the cold-boot WiFi workaround.
         nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround)")
         supervisor.reload()
+
+    if (_tls_run or not product_script_exists() or nk.store().get(OTA_DUE_KEY)
+            or nk.store().get(SWITCH_STORE_KEY)):
+        set_signal("busy")               # DEV-390: an install or update comes next, do not unplug
 
     # Direct-boot WiFi join can be flaky right after a hardware reset (the
     # radio/AP may need a moment). Try a few times.
@@ -4389,6 +4381,7 @@ def _main():
             _hard_reset_if_needed()          # DEV-133/134: USB module moved -> fresh host
             _reload_for_clean_heap()         # DEV-132: only after an online OTA pass
             _back_to_fast_boot()             # DEV-389: hardware check before the product
+            set_signal(None)
             start_app_channel()              # after the last download, before the product
             run_product(connected=True)
         else:
@@ -4414,6 +4407,7 @@ def _main():
             rescue_offline()
             alert_customer()
             _hard_reset_if_needed()      # DEV-133/134: a USB module was rescued
+            set_signal(None)
             start_app_channel()          # hook only; carrier comes up if the network appears
             run_product(connected=False)
         else:

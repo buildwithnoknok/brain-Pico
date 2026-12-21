@@ -156,7 +156,8 @@ CREDS = {"module_firmware": MF}
 events, cache, resets = [], {}, []
 M = {"nk": nk, "log": lambda *a: None, "event": events.append, "_cache_meta": cache.get,
      "_cache_open": lambda t: (b"img", cache[t]), "_need_hard_reset_for_usb": resets.append,
-     "_hard_reset_if_needed": lambda: None}
+     "_hard_reset_if_needed": lambda: None,
+     "set_signal": lambda n, c=None: None}
 
 print("run: missing")
 fresh({"b1": B, "k1": K})
@@ -256,7 +257,7 @@ M.update(rpc=types.SimpleNamespace(defer=deferred.append, dispatcher=lambda: typ
     register=ops.__setitem__)), set_signal=went.append, start_app_channel=lambda: None,
     _park_pump=lambda n: n, _park_offline=lambda e: False, signal_tick=tick,
     request_update_boot=lambda: went.append("boot"))
-M["set_signal"] = lambda n: ops.__setitem__("signal", n)
+M["set_signal"] = lambda n, c=None: ops.__setitem__("signal", n)
 fit.time.sleep = lambda s: None
 try:
     fit.halt(M, None, r)

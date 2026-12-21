@@ -142,11 +142,13 @@ def run(m, c, creds, parked=None):
     res = check(m, c, creds, parked)
     if res["too_old"]:
         try:
+            m["set_signal"]("busy", c)
             if update_from_cache(m, c, res["too_old"]):
                 m["_hard_reset_if_needed"]()     # USB: flashed after the reset
                 res = check(m, c, creds, parked)
         except Exception as e:
             m["log"]("[fit] update from the cache failed: %r" % e)
+        m["set_signal"](None)
     if res["missing"]:
         event("[MODULE] product module type(s) missing at start: %s" % ",".join(sorted(res["missing"])))
     for r in res["optional_old"]:
@@ -172,7 +174,7 @@ def halt(m, c, res):
     the reset button, or a power cycle with a module that fits."""
     nk, rpc, log = m["nk"], m["rpc"], m["log"]
     log("[fit] halted: waiting for the customer (modules.update in the app, or another module)")
-    m["set_signal"]("waiting")
+    m["set_signal"]("waiting", c)
 
     def update(args, msg):
         """One online update: the next boot takes the full path, then this check decides again."""
@@ -197,4 +199,4 @@ def halt(m, c, res):
                 pass
         net = m["_park_pump"](net)
         m["signal_tick"]()
-        time.sleep(0.05)
+        time.sleep(0.02)

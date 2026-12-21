@@ -198,7 +198,7 @@ reference carrier, the noknok PicoHub (MOD-0011).
 
 **Pins have no default in code** (since `noknok.py` 1.15 / `code.py` 0.21, DEV-74). A pin group
 that is missing is **off**, and the brain says so: a console line, a `[CFG]` entry in the event
-history (written only when the problem changes), the Pico's own LED blinking at boot, and the
+history (written only when the problem changes), the brain's own LED blinking fast for a moment at boot, and the
 `config` block of the `hello` op (pins in use, where they came from, problems). A group needs both
 of its keys and real pin names; a typo turns that group off and is reported. A complete,
 problem-free set is kept in the Store as a **last-known-good copy**: if `settings.toml` has no pin
@@ -553,6 +553,10 @@ Core:
   product start. A new module of the same type takes the place and the roles of a missing one; still missing = the
   product starts and the app is told. A needed module below the product's firmware floor is updated from the cache;
   if that does not work the brain stops there (`state: halted`) and waits for `modules.update` from the app.
+- **Light signals (code.py 0.83, DEV-390)** - `noknok_signal.py` shows on the brain's own LED what it is doing: waiting,
+  busy, attention, stopped, reset accepted. LED modules show the same in red while no product runs. Meaning of each
+  pattern: Ecosystem repo, [Light Signals](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/led-signals.md).
+  Your `product.py` may use `board.LED` itself; the signals then stay silent on it.
 - **Factory reset by boot-hold (code.py 0.18)** — the one reset gesture every product shares:
   hold any LED Button or Knob button **while plugging in the power** and keep holding. After
   ~5 s (modules found) every LED Button lights white and a buzzer clicks; hold **3 s more** and
