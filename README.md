@@ -548,9 +548,11 @@ Core:
   search waits the 3 s limit and the boot logs which one. **A module you add later** is taken in only if
   it is already waiting when the brain searches; to make the brain wait for it on every boot, send the
   op `modules.search` ("search again", code.py 0.81, needs `NOKNOK_APP_CONTROLS = 1`) or factory-reset. `NOKNOK_FAST_BOOT = 0` in settings.toml turns the fast path off.
-  A module below the product's firmware floor gets one update try per day (full path); if it stays below,
-  the product starts with the alert (code.py 0.80, DEV-404). Without WiFi the daily check is dropped
-  until the next join (DEV-405).
+  A full path that ends offline clears `ota_due`, so the next boots are fast again (DEV-405).
+- **Missing, replaced and too old modules (code.py 0.82, DEV-389)** - `noknok_fit.py` checks the hardware before every
+  product start. A new module of the same type takes the place and the roles of a missing one; still missing = the
+  product starts and the app is told. A needed module below the product's firmware floor is updated from the cache;
+  if that does not work the brain stops there (`state: halted`) and waits for `modules.update` from the app.
 - **Factory reset by boot-hold (code.py 0.18)** — the one reset gesture every product shares:
   hold any LED Button or Knob button **while plugging in the power** and keep holding. After
   ~5 s (modules found) every LED Button lights white and a buzzer clicks; hold **3 s more** and

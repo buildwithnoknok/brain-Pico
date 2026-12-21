@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.47"   # 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.48"   # 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -347,6 +347,14 @@ def clear_active_set():
     """Forget the expected modules: the next boot searches fully and learns again
     ("search again" in the app; the op itself is wired by T2 / DEV-356)."""
     return store().delete(ACTIVE_KEY)
+
+# DEV-389: modules the replacement rule picked by a best guess: {new uid: [old uid, type]}.
+# An entry goes away when the app assigns a role to that module (append_role).
+UNCONFIRMED_KEY = "unconfirmed"
+
+def unconfirmed_modules():
+    d = store().get(UNCONFIRMED_KEY)
+    return d if isinstance(d, dict) else {}
 
 def _active_expected(act, kind):
     """Identities of the expected modules of one bus kind ("i2c" / "usb")."""
@@ -3833,8 +3841,98 @@ class Conductor:
         """
         uid = str(uid_hex).lower().replace("-", "").replace(" ", "")
         data = self._roles_map()
+        old = data.get(role_id)
         data[role_id] = uid
-        return self._write_roles(data)
+        ok = self._write_roles(data)
+        guess = dict(unconfirmed_modules())          # DEV-389: the customer has decided now
+        if guess.pop(uid, None) is not None or guess.pop(old, None) is not None:
+            store().set(UNCONFIRMED_KEY, guess) if guess else store().delete(UNCONFIRMED_KEY)
+        return ok
+
+    def _present_types(self):
+        """{identity: (type, "i2c"|"usb")} of every module found, types as in the active set."""
+        smap, out = self._state_map(), {}
+        usb = {id(m): t for t, lst in (("noknokleds", self.leds), ("noknokleds16", self.leds16))
+               for m in lst}
+        for u, m in self._registry.items():
+            if id(m) in usb:
+                out[u] = (usb[id(m)], "usb")
+            else:
+                info = smap.get(u)
+                out[u] = (info.get("type") if isinstance(info, dict) else None, "i2c")
+        return out
+
+    def replace_missing(self):
+        """DEV-389, the replacement rule. Call after enumerate_all(). A module that was missed
+        by this boot's search leaves an empty place (in the active set and in its roles); a
+        module of the SAME type that is here and has no place yet takes it over. One empty
+        place and one candidate: clear. Otherwise the lowest module ID is taken and marked
+        unconfirmed, for the app to re-assign. Nothing missing or no candidate: no change.
+        Returns [{"old", "new", "type", "confirmed", "roles"}]."""
+        act = active_set()
+        members = act.get("m") if isinstance(act.get("m"), dict) else {}
+        if not act.get("i2c") and not act.get("usb"):
+            return []                                # nothing learned yet: nobody is missing
+        here, roles, smap = self._present_types(), self._roles_map(), self._state_map()
+        holders = set(roles.values())
+        empty = {}                                   # old uid -> (type, kind)
+        for u, v in members.items():
+            if u not in here and u not in self._unknown and act.get(v[1]):
+                empty[u] = (v[0], v[1])
+        for u in holders:                            # a role left behind ("search again" after a swap)
+            info = smap.get(u)
+            if u not in here and u not in members and isinstance(info, dict) and info.get("type"):
+                t = info["type"]
+                empty[u] = (t, "usb" if isinstance(t, str) else "i2c")
+        done, groups = [], {}
+        for u, k in empty.items():
+            groups.setdefault(k, []).append(u)
+        for (mtype, kind), olds in groups.items():
+            if mtype is None:
+                continue
+            olds.sort(key=lambda u: (u not in holders, u))       # places with a role first
+            # A role but no place: a power cut stopped this rule half way. It goes first.
+            half = sorted(u for u, k in here.items() if k == (mtype, kind) and u in holders
+                          and u not in members)
+            free = sorted(u for u, k in here.items() if k == (mtype, kind) and u not in holders
+                          and (u not in members or not any(o in members for o in olds)))
+            if half:
+                olds.sort(key=lambda u: (u in holders, u))   # its old place has no role any more
+            one = len(olds) == 1 and len(free) == 1
+            for old, new in zip(olds, half + free):
+                sure = new not in unconfirmed_modules() if new in half else one
+                done.append({"old": old, "new": new, "type": mtype, "kind": kind, "confirmed": sure,
+                             "roles": sorted(r for r, u in roles.items() if u == old)})
+        guess = dict(unconfirmed_modules())
+        if not done:
+            left = {u: v for u, v in guess.items() if u in members or u in holders}
+            if left != guess:                        # marked, then cut off, then the old one came back
+                store().set(UNCONFIRMED_KEY, left) if left else store().delete(UNCONFIRMED_KEY)
+            return []
+        members = dict(members)
+        for d in done:
+            for r in d["roles"]:
+                roles[r] = d["new"]
+            members.pop(d["old"], None)
+            members[d["new"]] = [d["type"], d["kind"]]
+            guess.pop(d["old"], None)
+            if not d["confirmed"]:
+                guess[d["new"]] = [d["old"], d["type"]]
+        # Order matters for a power cut: mark, roles, active set. Until the last one is written
+        # the old module is still missed, so the next boot finishes the same choice.
+        if guess != unconfirmed_modules():
+            store().set(UNCONFIRMED_KEY, guess) if guess else store().delete(UNCONFIRMED_KEY)
+        if any(d["roles"] for d in done):
+            self._write_roles(roles)
+        act = dict(act)
+        act["m"] = members
+        store().set(ACTIVE_KEY, act)
+        for d in done:
+            self.missing = [u for u in (getattr(self, "missing", None) or []) if u != d["old"]]
+            _event("[MODULE] %s replaces %s%s%s" % (
+                d["new"], d["old"], " (roles: %s)" % ",".join(d["roles"]) if d["roles"] else "",
+                "" if d["confirmed"] else " - best guess, please check in the app"))
+        return done
 
     # ── Factory reset ─────────────────────────────────────────────────────────
     # Added v1.1 (Sam): hold the knob button for 5 s to wipe all credentials /
@@ -3854,7 +3952,9 @@ class Conductor:
     _RESET_KEYS  = ("wifi", "roles", SETTINGS_KEY, DEVICE_SETTINGS_KEY, "thirdparty",
                     "pslot",      # DEV-120: a reset product slot is never run again
                     ACTIVE_KEY,   # DEV-388: a reset brain learns its modules again
-                    "ota_due", "floor_try")   # DEV-404/405: noknok_main's boot-path flags
+                    "ota_due",            # DEV-405: noknok_main's boot-path flag
+                    "floor_try",          # 0.80 / 0.81 only, no longer written
+                    UNCONFIRMED_KEY, "fit_tried", "fit_update")   # DEV-389
 
     def check_factory_reset(self, knob_status, hold_seconds=5.0):
         """

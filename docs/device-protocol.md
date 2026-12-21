@@ -140,7 +140,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 
 | op | Purpose |
 |----|---------|
-| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked`), product, component versions, pin configuration, last setup-join result, op list. Open and cheap: call it first |
+| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked` / `halted`), product, component versions, pin configuration, last setup-join result, op list. Open and cheap: call it first |
 | `status` | State, crash strikes, Store backend, free memory, IP, modules (incl. third-party boards, `thirdparty: true`), power-manager status (PicoHub only), recent events, link counters |
 | `mem` | Tiny reply (about 100 bytes: `mem_free`, `mem_alloc`, `uptime`, `strikes`) for bench watchers; use it instead of `status` under load (code.py 0.47, DEV-187) |
 | `settings.get` / `settings.set` / `settings.reset` | Read, merge, reset to defaults; `scope` is `product` (default) or `device` |
@@ -150,6 +150,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 | `reboot` | Flush settings and reset |
 | `factory_reset` (app control) | Wipe everything including both settings scopes, open the setup hotspot |
 | `modules.search` (app control) | Forget the saved module list and restart into a full module search |
+| `modules.update` | Only while `halted`: run one online module update, then check again |
 | `log.get` (app control) | The console log from RAM, in pages, passwords masked |
 | `thirdparty.assign` / `.set` / `.forget` | Name a third-party board the brain cannot identify, set the OLED panel height, undo either. Saved in the Store (never a file) and applied at every boot. Only while a product that uses third-party boards runs (else `no library`) |
 | `thirdparty.check` | Pull-up load per bus, `pass`, and what to change (move a board to the other bus, cut a pull-up jumper) |

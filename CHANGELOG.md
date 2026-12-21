@@ -4,6 +4,27 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.82 + noknok 1.48 - 2026-12-21
+
+- DEV-389 - **Missing, replaced and too old modules (start-up T2).** New boot-only file `noknok_fit.py`: it runs between the
+  module search and the product, on every product start.
+  - *Replaced:* a new module of the same type takes the place of a missing one, with its roles
+    (`Conductor.replace_missing()`). Several candidates: the lowest module ID is taken and listed in
+    `status.modules_unconfirmed` until a role is assigned to it. Factory reset forgets the list.
+  - *Missing:* the product starts, `status.modules_missing` / `boards_missing` name what is gone, the brain LED shows
+    "attention" (one long blink every 4 s; new `noknok_signal.py`).
+  - *Too old, or stuck in its bootloader:* a needed module is first updated from the on-device cache (once per cached
+    version, no internet). If that does not help the product does **not** start: `state` is `halted`, `status.halt`
+    says why, the LED shows "waiting" (double blink). Nothing restarts or retries by itself; the app's new op
+    `modules.update` runs one online update.
+  - A power cut in the middle of a replacement: the next boot finishes the same choice.
+  - Optional modules (`modules_optional` in the manifest, saved at install from now on), extra modules and the PicoHub
+    never halt a product; an optional module that is too old is listed in `status.modules_outdated`. The full boot path now hands over to the fast path, so this check is never skipped (except
+    with `NOKNOK_FAST_BOOT = 0`).
+  - Replaces the DEV-404 bridge (one forced update boot per day, then the product started anyway).
+  Breaking: **yes** - a product with a needed module below its firmware floor no longer starts. The app must know the
+  state `halted` and `modules.update` before this is released.
+
 ## code.py 0.81 + noknok_controls 1.0.0 - 2026-12-21
 
 - DEV-356 - App controls, **off by default**. New `settings.toml` key `NOKNOK_APP_CONTROLS` (default 0): `/rpc` cannot

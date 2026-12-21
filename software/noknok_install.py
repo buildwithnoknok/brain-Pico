@@ -141,6 +141,16 @@ def manifest_boards(m):
     return out
 
 
+def manifest_optional(m):
+    """DEV-389: the types the product can do without: in modules_optional and not also required.
+    A bad entry is left out."""
+    def types(k):
+        rows = m.get(k)
+        return {r["type"] for r in (rows if isinstance(rows, list) else ())
+                if isinstance(r, dict) and isinstance(r.get("type"), str) and len(r["type"]) <= 24}
+    return sorted(types("modules_optional") - types("modules_required"))[:MAX_BOARDS]
+
+
 def plan_manifest(m):
     """The install plan from a product manifest's files[]. Raises InstallError. The product.py
     entry also carries the manifest's fixed board addresses ("boards", DEV-367)."""
@@ -179,6 +189,11 @@ def plan_manifest(m):
         for e in out:
             if e["dest"] == PRODUCT:
                 e["boards"] = boards
+    opt = manifest_optional(m)
+    if opt:
+        for e in out:
+            if e["dest"] == PRODUCT:
+                e["opt"] = opt
     return out
 
 
@@ -395,6 +410,8 @@ def install(session, plan, src, log=print):
     for e in plan:
         if e.get("boards"):
             new["boards"] = e["boards"]
+        if e.get("opt"):
+            new["opt"] = e["opt"]
     nk.store().set(SLOT_KEY, new)
     log("[install] product %s now runs from %s" % (src.rsplit("/", 1)[-1], folder))
     return True, None

@@ -288,7 +288,7 @@ check("hello.board = summary (id raspberry_pi_pico2_w, pio, hotspot)",
       and h["board"]["usb_host"] == "pio" and h["board"]["setup"] == ["hotspot"], h.get("board"))
 check("hello.capabilities unchanged on the Pico (i2c, usb_host)", h["capabilities"] == ["i2c", "usb_host", "files"], h["capabilities"])
 ns["nk"].conductor = lambda: None
-ns["nk"].store = lambda: types.SimpleNamespace(backend="nvm")
+ns["nk"].store = lambda: types.SimpleNamespace(backend="nvm", get=lambda k: None)
 ns["nk"].usb_drive_visible = lambda: False
 ns["events"] = lambda: []
 ns["_crash_count"] = lambda: 0

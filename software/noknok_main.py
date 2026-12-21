@@ -660,7 +660,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.81"
+CODE_VERSION = "0.82"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1075,9 +1075,11 @@ def _rescue_parked(c, get_image):
         # so plainly in the log, in the event history the app reads (above),
         # and with the buzzer/LED alert. Retried on every later boot.
         log(f"[rescue] MODULE STILL PARKED: type={res.get('type')} uid={res.get('uid')} "
-            f"({res.get('detail')}) - the product starts without it; "
+            f"({res.get('detail')}) - if the product needs it, it does not start; "
             f"retried on the next boot")
         _field_alerts.append("rescue %s %s" % (res.get("action"), res.get("uid")))
+        global _parked_module
+        _parked_module = res             # DEV-389: noknok_fit halts if the product needs it
 
 
 # ── USB modules: everything around a hard reset (DEV-133 / DEV-134) ────────────
@@ -1623,6 +1625,8 @@ def _device_state():
         return "unprovisioned"
     if product_script_exists() and _crash_count() >= CRASH_MAX:
         return "parked"
+    if _fit.get("halt"):
+        return "halted"                  # DEV-389: a needed module cannot run the product
     return "provisioned"
 
 def _h_hello(args, msg):
@@ -1738,6 +1742,20 @@ def _h_status(args, msg):
         "events_since": since,
         "events_total": len(ev),
     }
+    if args.get("since") is None:
+        # DEV-389: only when there is something to say, so a healthy reply stays as it was
+        if _fit.get("missing"):
+            out["modules_missing"] = [{"type": t, "count": n}
+                                      for t, n in sorted(_fit["missing"].items())]
+        if _fit.get("optional_old"):
+            out["modules_outdated"] = _fit["optional_old"]
+        if _fit.get("boards"):
+            out["boards_missing"] = _fit["boards"]
+        guess = nk.unconfirmed_modules()
+        if guess:
+            out["modules_unconfirmed"] = [{"uid": u, "replaces": v[0]} for u, v in guess.items()]
+        if _fit.get("halt"):
+            out["halt"] = {"reason": _fit["reason"], "modules": _fit["too_old"] + _fit["stuck"]}
     if full:
         out["link"] = rpc.link_stats()          # diagnostics: only in the full reply (DEV-286)
         out["last_bad_request"] = rpc._last_bad
@@ -3761,7 +3779,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_fetch", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_fetch", "noknok_fit", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -3886,7 +3904,6 @@ def _after_join():
     try:                                 # DEV-388: the daily check runs on the next boot
         if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
             nk.store().set(OTA_DUE_KEY, 1)
-            nk.store().delete(FLOOR_TRY_KEY)   # DEV-404: a new daily cycle may try again
             log("[fw] update check due - the next boot takes the full path (DEV-388)")
     except Exception as e:
         log(f"[fw] ota_due not set ({e!r})")
@@ -4095,7 +4112,6 @@ BOOT_CRASH_RETRY_S = 60     # past CRASH_MAX: slow soft reloads, no nvm writes (
 # the check is due), a TLS run, a parked brain (3 strikes). settings.toml
 # NOKNOK_FAST_BOOT = 0 switches the fast path off.
 OTA_DUE_KEY = "ota_due"
-FLOOR_TRY_KEY = "floor_try"   # DEV-404: a floor miss already forced the full path this daily cycle
 
 def _fast_boot_wanted():
     """H0: True when nothing is due (see above). Reads no marker destructively."""
@@ -4118,39 +4134,40 @@ def _fast_boot_wanted():
     except Exception:
         return False
 
-def _vtuple(v):
-    try:
-        return tuple(int(x) for x in str(v).split("-")[0].split("."))
-    except Exception:
-        return None
+# DEV-389: what noknok_fit found on this boot (missing / too old / stuck modules), for `status`.
+_fit = {}
+_parked_module = None           # result of a parked-module rescue that did not work
 
-def _h3_check(c, creds):
-    """H3: are the product's module types present, and is their firmware at least the
-    manifest's floor? Missing -> event + the customer alert (the product still starts;
-    P3 is T2). Too old -> True: the caller takes the full path (OTA) instead."""
-    mf = (creds or {}).get("module_firmware") or {}
-    if c is None or not isinstance(mf, dict):
-        return False
-    groups = tuple(c._FW_GROUPS) + tuple(c._USB_FW_GROUPS)
-    have = {key: (getattr(c, attr, None) or []) for attr, key in groups}
-    missing = [k for k in mf if k != "picohub" and not have.get(k)]
-    if missing:
-        event("[MODULE] product module type(s) missing at start: %s" % ",".join(missing))
-        _field_alerts.append("missing module: " + ",".join(missing))
-    too_old = []
-    for k, spec in mf.items():
-        need = _vtuple(spec.get("min")) if isinstance(spec, dict) and spec.get("min") else None
-        if need is None:
-            continue
-        for m in have.get(k, []):
-            got = _vtuple(getattr(m, "firmware_version", None))
-            if got is not None and got < need:
-                too_old.append(k)
-    if too_old:
-        event("[fw] module firmware below the product's floor (%s)"
-              % ",".join(sorted(set(too_old))))
-        return True
-    return False
+def set_signal(name):
+    """Pattern on the brain's LED: "waiting", "attention" or None (noknok_signal)."""
+    try:
+        import noknok_signal
+        noknok_signal.set(name)
+    except Exception as e:
+        log(f"[signal] skipped ({e!r})")
+
+def signal_tick():
+    sg = sys.modules.get("noknok_signal")
+    if sg is not None:
+        sg.tick()
+
+def request_update_boot():
+    """Restart into the full path with the module update check due now (app: modules.update)."""
+    try:
+        microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
+    except Exception:
+        pass
+    nk.store().set(OTA_DUE_KEY, 1)
+    _release_conductor()
+    supervisor.reload()
+
+def _back_to_fast_boot():
+    """The full path has done its work: let the fast path start the product, so the hardware
+    check (noknok_fit) runs before every product start. No-op with NOKNOK_FAST_BOOT = 0."""
+    if _fast_boot_wanted():
+        _release_conductor()
+        log("[boot] full path done - restarting into the fast path")
+        supervisor.reload()
 
 def _fast_boot(creds, fresh):
     """H1-H3 then the product, offline first. Never returns on the happy path."""
@@ -4168,27 +4185,19 @@ def _fast_boot(creds, fresh):
     c = get_conductor(rescue_get_image=_cached_image)   # H2 (+ parked rescue from cache)
     if fresh and c is not None:
         _boot_hold_reset_check(c)        # power-on gesture on the same search result
-    st = nk.store()
-    if _h3_check(c, creds):
-        if st.get(FLOOR_TRY_KEY):
-            # DEV-404: the full path already tried this update in this daily cycle and
-            # the module is still below the floor (no newer image, legacy bootloader,
-            # failed flash). Start the product with the alert, as 0.78 did; the next try
-            # comes with the next daily check (_after_join clears the flag).
-            log("[fw] still below the product's floor after this cycle's update try - "
-                "product starts, retried with the next daily check")
-            _field_alerts.append("module firmware below the product's floor")
-        else:
-            st.set(FLOOR_TRY_KEY, 1)     # one forced full path per daily cycle
-            try:                         # make the check due now, not in up to 24 h
-                microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
-            except Exception:
-                pass
-            st.set(OTA_DUE_KEY, 1)
-            _release_conductor()
-            supervisor.reload()          # the full path updates the module (bridge until P7)
-    elif st.get(FLOOR_TRY_KEY):
-        st.delete(FLOOR_TRY_KEY)         # floor met again: the next miss may force a try
+    import noknok_fit                    # DEV-389: boot-only, unloaded before the product
+    _hard_reset_if_needed()              # DEV-133/134: a USB step asked for a fresh host
+    res = noknok_fit.run(globals(), c, creds, _parked_module)
+    _fit.clear()
+    _fit.update(res)
+    if res["halt"]:
+        alert_customer(release=False)
+        noknok_fit.halt(globals(), c, res)       # P7: never returns
+    if res["missing"] or res["boards"]:
+        _field_alerts.append("missing module: " + ",".join(
+            sorted(res["missing"]) + [b["type"] for b in res["boards"]]))
+        set_signal("attention")
+        service_tasks.append(signal_tick)
     alert_customer(release=False)
     _hard_reset_if_needed()              # DEV-133/134: a USB step asked for a fresh host
     if c is not None:
@@ -4379,6 +4388,7 @@ def _main():
             alert_customer()
             _hard_reset_if_needed()          # DEV-133/134: USB module moved -> fresh host
             _reload_for_clean_heap()         # DEV-132: only after an online OTA pass
+            _back_to_fast_boot()             # DEV-389: hardware check before the product
             start_app_channel()              # after the last download, before the product
             run_product(connected=True)
         else:
@@ -4400,6 +4410,7 @@ def _main():
                 # fast path. It is set again after the next join when the check is due.
                 nk.store().delete(OTA_DUE_KEY)
             _reload_for_clean_heap()     # DEV-335: a TLS run never runs the product
+            _back_to_fast_boot()         # DEV-389: rescue and hardware check happen there
             rescue_offline()
             alert_customer()
             _hard_reset_if_needed()      # DEV-133/134: a USB module was rescued

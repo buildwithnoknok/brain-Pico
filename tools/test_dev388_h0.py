@@ -4,9 +4,8 @@
 # test_dev388_h0.py - DEV-388 boot decisions + the DEV-404/405 fixes, tier S (host Python).
 #   route   - _fast_boot_wanted(): fast only when nothing is due (ota_due, product switch, TLS run,
 #             3 strikes, NOKNOK_FAST_BOOT = 0 each send the boot to the full path).
-#   DEV-404 - a module below the product's floor forces the full path ONCE per daily cycle
-#             (floor_try); the next fast boot starts the product with the alert, no reload loop.
-#             The floor met again clears the flag; a new daily check (_after_join) clears it too.
+#   DEV-404 - a module below the product's floor never makes a reload loop. Since DEV-389 the
+#             brain halts there and waits for the customer (noknok_fit, test_dev389_fit.py).
 #   DEV-405 - the full path that ends offline clears ota_due (source check of _main).
 #
 # Run from the repo root:   python -I tools/test_dev388_h0.py
@@ -121,6 +120,10 @@ class FakeC:
         self.buzzer = [Mod(fw)]; self.knob = []; self.ledbutton = []; self.display = []
         self.picohub = None; self.leds = []; self.leds16 = []; self.handed = False
     _picohub_fw = []
+    _registry = {}
+    _TYPE_TO_MF_KEY = nk.Conductor._TYPE_TO_MF_KEY
+    def replace_missing(self):
+        return []
     def _i2c_total(self):
         return 1
     def hand_over(self):
@@ -137,33 +140,25 @@ def boot(fw):
         return "product", c
     return "returned", c
 
-print("DEV-404: floor miss forces the full path once per daily cycle")
+print("DEV-404 / DEV-389: a module below the floor halts, it never loops")
+class Halted(Exception):
+    pass
+import noknok_fit
+def _halt(m, c, res):
+    raise Halted()
+noknok_fit.halt = _halt
 clear()
-r, c = boot("3.6.0")
-check("1st boot below the floor -> reload into the full path", r == "reload", r)
-check("  ...ota_due + floor_try set", st.get("ota_due") and st.get("floor_try"))
-st.delete("ota_due")                       # the full path ran its update pass
-r, c = boot("3.6.0")
-check("2nd boot still below the floor -> product starts (no loop)", r == "product", r)
-check("  ...with the customer alert", any("floor" in a for a in ns["_field_alerts"]),
-      str(ns["_field_alerts"]))
-check("  ...and the hand-over", c.handed)
-check("  ...no new ota_due written", not st.get("ota_due"))
-loops = 0
-for _ in range(10):
-    r, _c = boot("3.6.0")
-    loops += r == "reload"
-check("10 more boots: 0 reloads", loops == 0, str(loops))
-ns["_ota_check_due"] = lambda: True
-ns["sync_time_ntp"] = lambda *a, **k: None
-ns["_mdns_wanted"] = lambda: False
-ns["socketpool"] = types.SimpleNamespace(SocketPool=lambda r: None)
-ns["_after_join"]()
-check("new daily check (_after_join) -> ota_due set, floor_try cleared",
-      st.get("ota_due") and not st.get("floor_try"))
-clear(); st.set("floor_try", 1)
+for i in range(3):
+    try:
+        r, c = boot("3.6.0")
+    except Halted:
+        r = "halted"
+    check("boot %d below the floor -> halted, no reload" % (i + 1), r == "halted", r)
+check("  ...nothing marked due by itself", not st.get("ota_due"))
+check("  ...state is 'halted'", ns["_device_state"]() == "halted", ns["_device_state"]())
 r, c = boot("99.0.0")
-check("floor met -> product, floor_try cleared", r == "product" and not st.get("floor_try"), r)
+check("floor met -> product + hand-over", r == "product" and c.handed, r)
+check("  ...state is 'provisioned'", ns["_device_state"]() == "provisioned")
 
 print("DEV-405: a full path that ends offline clears ota_due")
 main_src = src[src.index("\ndef _main():"):]
