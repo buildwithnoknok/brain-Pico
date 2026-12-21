@@ -242,7 +242,7 @@ reset_reads()
 c = noknok.Conductor()
 n = c.enumerate()
 check("4 modules found", n == 4, n)
-check("stopped after a short grace (<= 8 + 16 reads, no 3 s tail)", READS["7f"] <= 20, READS["7f"])
+check("stopped after a short grace (<= 8 + 16 reads, no 3 s tail)", READS["7f"] <= 24, READS["7f"])
 check("nothing missing", c.missing == [], c.missing)
 check("same addresses as learned (stable)", sorted(m.address for m in mods) == sorted(set(m.address for m in mods)))
 
