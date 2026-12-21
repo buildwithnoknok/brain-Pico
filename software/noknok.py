@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.46"   # 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.47"   # 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -2932,6 +2932,9 @@ class Conductor:
         buses         = self._buses()
         quiet_ms      = {name: 0 for name, _ in buses}
         deadline      = time.monotonic() + total_timeout_sec
+        hard_deadline = deadline + 12     # DEV-388: room for restarts of shared addresses
+        rechecked     = {}                # UID -> how often its address was recovered (max 2)
+        recovered     = False
         new_found     = 0
         act           = active_set()
         learned       = bool(act.get("i2c"))
@@ -2975,6 +2978,34 @@ class Conductor:
                 self._write(self.ENUM_ADDR, [self.ASSIGN_REG, addr], bus)
                 time.sleep(0.05)
 
+                # DEV-388: ASSIGN names no module, so every module listening at 0x7F right
+                # now takes the address. Ask who really sits there before trusting it.
+                holder = self._check_assigned(addr, bus, uid_hex, module_type,
+                                              known.get(uid_hex), rechecked.get(uid_hex, 0) >= 2)
+                if holder == "nobody":          # it knocks again
+                    used.discard(addr)
+                    continue
+                if holder == "shared":
+                    rechecked[uid_hex] = rechecked.get(uid_hex, 0) + 1
+                    _event("[MODULE] address 0x%02X (bus %s) not answered cleanly by %s - "
+                           "restarting what sits there" % (addr, bus_name, uid_hex))
+                    hub_safe = self.picohub is not None   # it has its own address already
+                    trips = getattr(self, "_roundtrips", 0)
+                    if self._adopt_orphan(addr, bus, bus_name):
+                        if hub_safe:            # not the PicoHub: no USB drop, no hard reset below
+                            self._roundtrips = trips
+                        used.discard(addr)
+                        # The restarted modules knock again within 2.8 s, and one of them may
+                        # be unknown: listen the full quiet time from here on.
+                        recovered = True
+                        no_resp_limit = 3000
+                        for k in quiet_ms:
+                            quiet_ms[k] = 0
+                        deadline = min(deadline + 4, hard_deadline)
+                        continue
+                elif isinstance(holder, tuple):  # another module took it: register that one
+                    uid_hex, module_type = holder
+
                 module, type_name = self._make_module(module_type, bus_name, addr, uid_hex)
                 if module is not None:
                     self._apply_version(module, addr)
@@ -2985,7 +3016,7 @@ class Conductor:
                 _print(f"  {type_name} → 0x{addr:02X} (bus {bus_name})  UID: {uid_hex}  [new]")
                 if expected is not None:
                     expected.discard(uid_hex)
-                    if not expected:            # H2: every expected module has answered
+                    if not expected and not recovered:   # H2: every expected module answered
                         no_resp_limit = self.NEWCOMER_GRACE_MS
 
             time.sleep(0.02)
@@ -3246,6 +3277,32 @@ class Conductor:
                 return ("legacy", (proto, ver))
             time.sleep(0.02)
         return ("foreign", None)
+
+    def _check_assigned(self, addr, bus, uid_hex, module_type, saved, again):
+        """DEV-388: who took `addr` after an ASSIGN? None = the module it was meant for
+        (or firmware too old to say, accepted as before), "nobody", "shared" = answers
+        garbled, so probably two modules, or (uid_hex, type) = only another module took it.
+        `again`: this module's address was recovered twice already - then accept a module
+        that cannot identify itself, so old firmware is not restarted for ever."""
+        who = self.identify(addr, bus)
+        if who is not None:
+            if who[0] == uid_hex:
+                return None
+            return who if who[0] not in self._registry else "shared"
+        if not self._write(addr, [self.CMD_GET_ID], bus):
+            return "nobody"
+        time.sleep(0.003)
+        raw = self._read(addr, 10, bus)
+        if again or module_type not in self.GET_ID_SINCE:
+            return None                     # tried twice, or a type without 0xB4
+        if raw is not None and not any(raw):
+            # All zeros = firmware older than 0xB4 (two current modules cannot AND to zeros:
+            # noknok UIDs share their first bytes). Suspicious only when the saved state
+            # knows another version for this module: an old one may be sharing with it.
+            sfw = saved.get("fw") if isinstance(saved, dict) else None
+            if not sfw or self.read_version(addr, bus)[1] == sfw:
+                return None
+        return "shared"
 
     def _adopt_orphan(self, addr, bus, bus_name):
         """DEV-188: make a noknok module that the Store does not know (it kept its
