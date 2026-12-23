@@ -28,6 +28,8 @@
 #   request was lost unread (app "Reset device" did nothing, 2 of 2). Before evicting, the brain
 #   now reads the idle candidates: one with data is busy, the oldest really quiet one makes room.
 #   Test: tools/test_http_freeze.py (DEV-413 case).
+# v0.8.0 (Sue): DEV-35 - authorize() may return a dict (reason, last, boot) that is merged into
+#   the "unauthorized" reply; only True lets a request through. Pairing itself: noknok_pair.py.
 # v0.7.3 (Sue): DEV-376 — dispatch() answers a non-string op (JSON list/object) with "unknown op"
 #   instead of raising TypeError (the HTTP client got no reply), and a raising authorize() hook
 #   answers "unauthorized". Test: tools/test_rpc_dispatch_types.py.
@@ -41,7 +43,8 @@
 #
 # One JSON message protocol, transport-agnostic (Confluence 113868802 §2):
 #
-#   → {"id": 7, "op": "settings.set", "args": {...}, "token": "..."}
+#   → {"id": 7, "op": "settings.set", "args": {...}}
+#   → {"id": 7, "op": "settings.set", "argj": "{...}", "auth": {...}}   (signed, DEV-35)
 #   ← {"id": 7, "ok": true, ...result fields...}
 #   ← {"id": 8, "ok": false, "error": "unknown op: foo"}
 #
@@ -72,16 +75,15 @@
 # OUTSIDE a module transaction (on_change callbacks, reboot) is queued with
 # defer() and runs after the carrier's poll returns.
 #
-# Security (v1): no authentication. The setup AP is open today and the home
-# LAN is trusted, same as the existing endpoints. The `token` field is
-# reserved; Dispatcher.authorize is the hook pairing / authorisation (DEV-35)
-# plugs into.
+# Security: since DEV-35 a paired brain refuses unsigned requests on the home
+# WiFi (noknok_pair.py plugs into Dispatcher.authorize: per-phone secret, HMAC +
+# per-boot value + counter, ADR-018 R). Unpaired brains and setup mode stay open.
 
 import gc
 import json
 import time
 
-__version__ = "0.7.5"
+__version__ = "0.8.0"
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -471,7 +473,8 @@ class Dispatcher:
 
     def __init__(self):
         self._ops = {}
-        self.authorize = None       # fn(msg) -> bool; None = open (v1)
+        self.authorize = None       # fn(msg) -> True | False | {reason...}; None = open.
+                                    # DEV-35: noknok_pair.authorize (may rewrite msg["args"])
 
     def register(self, op, fn):
         self._ops[op] = fn
@@ -503,8 +506,12 @@ class Dispatcher:
                 allowed = self.authorize(msg)
             except Exception:
                 allowed = False              # a failing check never lets a request through
-            if not allowed:
-                return {"id": mid, "ok": False, "error": "unauthorized"}
+            if allowed is not True:          # DEV-35: a dict says why (reason, last, boot)
+                out = {"id": mid, "ok": False, "error": "unauthorized"}
+                if isinstance(allowed, dict):
+                    out.update(allowed)
+                    out["ok"], out["error"], out["id"] = False, "unauthorized", mid
+                return out
         args = msg.get("args") or {}
         if not isinstance(args, dict):
             return {"id": mid, "ok": False, "error": "bad args"}

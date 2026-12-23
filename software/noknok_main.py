@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.91 (Sue): DEV-35 - pairing: `pair` (setup mode only) gives each phone its own secret (noknok_pair.py);
+#   a paired brain on the home WiFi accepts only signed requests (hello and pair stay open) and refuses the old
+#   form endpoints. hello.auth = {v, boot, paired}. App controls are on for a paired brain without
+#   NOKNOK_APP_CONTROLS. An unpaired brain (set up before this) stays open as before. Factory reset forgets phones.
 # v0.90 (Sam): DEV-397 - signed products and releases (ADR-018), switched by NOKNOK_REQUIRE_SIGNED in settings.toml,
 #   default 0 = as before. With 1: a product installs only with a good signature (noknok_signed), an older version of
 #   it is refused, module firmware comes only from a signed release record, and the customer may approve one unsigned
@@ -678,7 +682,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.90"
+CODE_VERSION = "0.91"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -757,10 +761,32 @@ def _ring_add(line):
         del _log_ring[0]
 
 def _controls_on():
-    """DEV-356: the app controls (factory reset, product switch, module search, console log)
-    are OFF unless settings.toml says NOKNOK_APP_CONTROLS = 1: /rpc has no authentication yet
-    (DEV-35), so anyone on the home network could use them."""
+    """DEV-356: the app controls (factory reset, product switch, module search, console log).
+    DEV-35: ON on a paired brain (only signed requests of a paired phone reach them on the home
+    WiFi). An unpaired brain (set up before DEV-35, or by an older app) has an open /rpc, so
+    there they stay OFF unless settings.toml says NOKNOK_APP_CONTROLS = 1 (bench)."""
+    if _pair_paired():
+        return True
     return str(nk.env("NOKNOK_APP_CONTROLS", "0")).strip() == "1"
+
+def _pair():
+    """noknok_pair (DEV-35), or None on a brain whose image lacks it (then /rpc stays open)."""
+    try:
+        import noknok_pair
+        return noknok_pair
+    except ImportError:
+        return None
+
+def _pair_paired():
+    p = _pair()
+    try:
+        return bool(p and p.paired())
+    except Exception:
+        return False
+
+def _in_setup():
+    """Setup mode: the hotspot runs, or (DEV-324) setup mode with Bluetooth only."""
+    return bool(wifi.radio.ap_active) or _hotspot_up is not None
 
 _ring_tee = False
 
@@ -1549,6 +1575,7 @@ def _h_hello(args, msg):
         "carrier": "wifi",
         "signed_only": _signed_only(),    # DEV-397: unsigned products are refused
         "controls": _controls_on(),       # DEV-356: reset / switch / search / log offered
+        "auth": _pair().hello_info() if _pair() else None,   # DEV-35: boot value + paired
         "alerts": [r["code"] for r in _alert_rows()],   # DEV-212: codes, [] = nothing to report
         "boot": {"reason": _boot_reason()},
         "uptime": round(time.monotonic(), 1),
@@ -2116,13 +2143,17 @@ def _install_settings(config_defaults):
 def _log_secrets():
     """DEV-356: what log.get must never send, wherever it might turn up in a line."""
     creds = nk.store().get(WIFI_STORE_KEY)
+    p = _pair()
     return [creds.get("password") if isinstance(creds, dict) else None, pending.get("password"),
             nk.env("NOKNOK_BLE_POP"), nk.env("CIRCUITPY_WIFI_PASSWORD"),
-            nk.env("CIRCUITPY_WEB_API_PASSWORD")]
+            nk.env("CIRCUITPY_WEB_API_PASSWORD")] + (p.secrets() if p else [])   # DEV-35 keys
 
 def register_ops():
     """Register every op on the brain's dispatcher (idempotent)."""
     d = rpc.dispatcher()
+    p = _pair()                                    # DEV-35: `pair` + signed requests, first,
+    if p is not None:                              # so _controls_on() below can see "paired"
+        p.install(d, nk.store(), _in_setup, log)
     d.register("hello", _h_hello)
     d.register("status", _h_status)
     d.register("report", _h_report)                # DEV-212
@@ -2151,6 +2182,16 @@ def _json(request, obj):
     return Response(request, json.dumps(obj), content_type="application/json")
 
 
+def _legacy_refused(request):
+    """DEV-35: the old form endpoints cannot be signed, so a paired brain refuses them on the
+    home WiFi (setup mode keeps them: the setup code protects that link). None = go ahead."""
+    if _pair_paired() and not _in_setup():
+        log(f"[http] {request.path} refused: the device is paired (signed /rpc only)")
+        return Response(request, json.dumps({"ok": False, "error": "unauthorized",
+                                             "reason": "not_signed"}),
+                        content_type="application/json", status=(401, "Unauthorized"))
+    return None
+
 def register_routes(server):
     """Attach the legacy HTTP routes to the given adafruit_httpserver Server.
     They are adapters: form fields in, the same handler functions as /rpc."""
@@ -2162,6 +2203,9 @@ def register_routes(server):
 
     @server.route("/connect", POST)
     def _connect(request: Request):
+        no = _legacy_refused(request)
+        if no:
+            return no
         form = request.form_data
         ssid = _url_decode(form.get("ssid") or "").strip() if form else ""
         pw   = _url_decode(form.get("password") or "") if form else ""
@@ -2230,6 +2274,9 @@ def register_routes(server):
         Response JSON: {"uid": "<hex>", "type": "<module_type>"} on detection,
                        or {"timeout": true} if nobody interacted in time.
         Blocks up to ~20 s — acceptable for a single-client setup interaction."""
+        no = _legacy_refused(request)
+        if no:
+            return no
         form = request.form_data
         module_type = (_url_decode(form.get("module_type") or "").strip()
                        if form else "")
@@ -2248,6 +2295,9 @@ def register_routes(server):
         """Persist a role_id -> UID mapping to noknok_roles.json.
         Form fields: role_id, uid.
         Response JSON: {"ok": true} (or {"ok": false} if the write failed)."""
+        no = _legacy_refused(request)
+        if no:
+            return no
         form = request.form_data
         role_id = (_url_decode(form.get("role_id") or "").strip()
                    if form else "")
@@ -2285,6 +2335,9 @@ def register_routes(server):
         Response JSON: {"uid": "<hex>", "saved": true} on success,
                        {"uid": "<hex>", "saved": false} if detected but write failed,
                        or {"timeout": true} if nobody interacted in time."""
+        no = _legacy_refused(request)
+        if no:
+            return no
         form = request.form_data
         role_id = (_url_decode(form.get("role_id") or "").strip()
                    if form else "")

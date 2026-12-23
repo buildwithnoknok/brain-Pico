@@ -4,6 +4,22 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.91, noknok_pair 1.0.0 (new), noknok_rpc 0.8.0, noknok 1.52 - 2026-12-23
+
+- DEV-35 - **Only paired phones can command a brain** (ADR-018 decision R). New `noknok_pair.py`: op `pair` (setup
+  mode only: hotspot or setup Bluetooth) gives each phone its own 32-byte secret, up to 4 phones (`pair_full`). A brain
+  with a paired phone answers every op except `hello` and `pair` only when the request is signed: HMAC-SHA256 over a
+  per-boot random value (`hello.auth.boot`), a counter that must go up and the op + its args (`argj`). The counter is
+  RAM only, so a normal request writes nothing (ADR-003); a restart makes old signatures useless. Refusals say why
+  (`unauthorized` + `reason`). The old form endpoints (`/connect`, `/roles/*`) answer 401 on a paired brain outside
+  setup mode. Setup mode stays open (the setup code protects it). The app controls (DEV-356) are on for a paired
+  brain without `NOKNOK_APP_CONTROLS`. Factory reset forgets every phone (`pair` in `_RESET_KEYS`, noknok 1.52). The
+  key is in no log, `status` or `report`. `noknok_rpc` 0.8.0: `authorize()` may return a dict that is merged into
+  the refusal. Bench: `tools/rpc_call.py <host> pair` on the hotspot, then every call signs by itself. Contract:
+  `docs/provisioning-http-api.md`, *Pairing and signed requests*. Host test: `tools/test_dev35_pairing.py`
+  (54 checks). Not run on a brain yet (rigs busy). **Breaking: yes, for paired brains only:** an app before 1.24.0
+  cannot command a brain that an app 1.24.0+ paired. Brains set up before (no paired phone) stay open, as before.
+  Release order: app 1.24.0 first, then this brain image.
 ## code.py 0.90, noknok_signed 1.0.0 (new), noknok_sigverify (new), noknok_release 1.1.0, noknok_install 1.4.0, noknok_fetch 1.4.0 - 2026-12-23
 
 - DEV-397 - **signed products and releases, switched off.** With `NOKNOK_REQUIRE_SIGNED = 1` in `settings.toml` the brain

@@ -26,10 +26,10 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 |------|-------|
 | `POST /rpc` carrier (setup hotspot and home WiFi), dispatcher | Shipped |
 | `hello`, `status`, `mem`, `settings.get/set/reset`, `roles.assign`, `provision`, `wifi.scan`, `reboot` | Shipped |
-| App controls: `factory_reset`, `modules.search`, `log.get`, product switch | Shipped, **off by default** (code.py 0.81, DEV-356): `NOKNOK_APP_CONTROLS = 1` in `settings.toml` switches them on; `hello.controls` says which. No app screen yet |
+| App controls: `factory_reset`, `modules.search`, `log.get`, product switch | Shipped (code.py 0.81, DEV-356; app page DEV-406). On for a paired brain (code.py 0.91, DEV-35); on an unpaired one only with `NOKNOK_APP_CONTROLS = 1`; `hello.controls` says which |
 | `thirdparty.assign/set/forget/check`, third-party rows in `status` | Shipped (code.py 0.50, DEV-249) |
 | `config_schema` v2 and `c.settings` (product and device scope) | Shipped |
-| Authorisation of `/rpc` | **Not built.** `Dispatcher.authorize` exists as a hook and nothing sets it (see section 5) |
+| Authorisation of `/rpc` | **Built** (code.py 0.91, noknok_pair 1.0.0, app 1.24.0, DEV-35): pairing in setup mode, signed requests on a paired brain (see section 5) |
 | `status`: per-module installed-vs-published firmware state | **Not built** (the op returns modules, events, strikes and link state only) |
 | `clock.get` / `clock.set` (time set by hand) | Shipped (noknok_clock 1.2.0, DEV-370): registered by `noknok_clock` when a clock product runs; a time set by hand is always accepted and kept as an offset to internet time (saved in the Store). Time zones stay a product setting (`timezone`, noknok_clock zone ids), not a device setting |
 | Device status alerts and codes, power facts, settings state (ADR-008) | **Planned, not built** (DEV-210/211/212): names and values in [provisioning-http-api.md](provisioning-http-api.md#planned-device-status-alerts-and-codes-adr-008---not-built-yet) |
@@ -50,12 +50,12 @@ One JSON request and one JSON reply, independent of the carrier.
 
 - `id`: chosen by the client, echoed in the reply. `op`: the operation name. `args`: an
   object (default `{}`).
-- `token`: reserved in the message format and **ignored today**.
+- `argj` + `auth`: a signed request (DEV-35, section 5). `token` (old reserved name) is ignored.
 - A reply is `{"id", "ok": true, ...fields}` or `{"id", "ok": false, "error": "<code>", "detail"?}`.
 - Error codes the dispatcher itself produces: `unknown op: <name>`, `bad args` (args not an
   object), `bad message` (body is not a JSON object), `bad json` (body not parseable, `id` is
-  `null`), `body too large` (over 4096 bytes, `id` is `null`), `unauthorized` (only if an
-  `authorize` hook is installed), `internal` (a handler raised; `detail` holds the exception).
+  `null`), `body too large` (over 4096 bytes, `id` is `null`), `unauthorized` + `reason` (a paired brain, unsigned or badly
+  signed request, section 5), `internal` (a handler raised; `detail` holds the exception).
   Handlers add their own, for example `rejected`, `bad scope`.
 - `hello` lists the ops a given brain serves (`ops[]`); use it rather than assuming.
 
@@ -155,15 +155,15 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 | `thirdparty.assign` / `.set` / `.forget` | Name a third-party board the brain cannot identify, set the OLED panel height, undo either. Saved in the Store (never a file) and applied at every boot. Only while a product that uses third-party boards runs (else `no library`) |
 | `thirdparty.check` | Pull-up load per bus, `pass`, and what to change (move a board to the other bus, cut a pull-up jumper) |
 
-## 5. Authorisation: none today
+## 5. Authorisation: pairing (code.py 0.91, DEV-35, ADR-018 decision R)
 
-**Every op is open to anyone who can reach port 80** (the BLE carrier is different: it requires its encrypted session, section 3.2), on the setup hotspot and on the home
-LAN. That includes changing settings and `reboot`. The controls that wipe, replace or reveal more
-(`factory_reset`, product switch, `modules.search`, `log.get`) are therefore **off** unless the owner sets
-`NOKNOK_APP_CONTROLS = 1` in `settings.toml` (code.py 0.81, DEV-356); switched on, they are as open as the rest.
-`Dispatcher.authorize` (a function taking the message and returning a bool) is the single
-place where authorisation would be added; the code never installs one, and `token` is not
-checked. Authorising `/rpc` is tracked as DEV-35; this page will change when it lands.
+A phone gets its own secret with the `pair` op, **only in setup mode** (setup hotspot, or setup Bluetooth with its
+encrypted session, section 3.2). Once a brain has a paired phone, every op except `hello` and `pair` on the home
+WiFi needs a request signed with that secret (HMAC-SHA256 over the brain's per-boot value, a counter and the op +
+its args as the JSON string `argj`); the old form endpoints answer 401. A brain with no paired phone (set up before
+0.90 or by an older app) stays open as before, and so does setup mode. Factory reset forgets every phone. The full
+wire format, refusal reasons, golden vector and release order are in `provisioning-http-api.md`, *Pairing and signed
+requests* (the one home of that contract). Code: `software/noknok_pair.py`, hooked into `Dispatcher.authorize`.
 
 Related, by design: during setup the home-WiFi password crosses the open hotspot in the
 clear inside the `provision` message.

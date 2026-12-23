@@ -257,13 +257,14 @@ setup AP and on home WiFi for the product's whole lifetime**. **mDNS is on by de
 the name **`noknok-XXXX.local`** (`XXXX` = last two bytes of the MCU id; `hello` returns
 the name) is advertised unless `NOKNOK_MDNS = 0` in `settings.toml`; the app still finds a
 brain by sending `hello` to every address of the phone's /24 (or a typed IP).
-**No authorisation:** every op the brain offers is open to anyone who can reach port 80 (setup hotspot,
-home LAN), which is why the *app controls* are off by default (code.py 0.81); pairing / authorisation is DEV-35. Implementation: `software/noknok_rpc.py`
+**Pairing (code.py 0.91, DEV-35):** a brain with at least one paired phone answers every op except `hello`
+and `pair` only when the request is signed by a paired phone, see *Pairing and signed requests* below. A brain
+without a paired phone (set up before 0.91, or by an app before 1.24.0) is open as before. Implementation: `software/noknok_rpc.py`
 (dispatcher + HTTP carrier + servicing), ops registered in `code.py`.
 
 - **Request:** `POST /rpc`, body `application/json`:
-  `{"id": <client-chosen>, "op": "<name>", "args": {...}}`. `token` is reserved
-  (pairing = DEV-35; v1 is open, like the AP today).
+  `{"id": <client-chosen>, "op": "<name>", "args": {...}}`; signed (DEV-35):
+  `{"id", "op", "argj": "<args as a JSON string>", "auth": {"p", "b", "c", "m"}}`.
 - **Reply:** `{"id": <echoed>, "ok": true, ...fields}` or
   `{"id": <echoed>, "ok": false, "error": "<code>", "detail": "..."}`. Unknown op →
   `"error": "unknown op: x"`; malformed body → `"bad json"`, `id: null`.
@@ -285,12 +286,13 @@ home LAN), which is why the *app controls* are off by default (code.py 0.81); pa
 
 | op | args | reply fields | notes |
 |----|------|--------------|-------|
-| `hello` | `ack` (optional, code.py 0.30+: the `join_id` just accepted) | `device`, `name`, `state` (`unprovisioned` / `provisioned` / `parked` / `halted`), `product{id,script,script_url}`, `versions{code,noknok,noknok_usb,rpc,circuitpython}`, `release` (code.py 0.89+: the noknok release, or `"unknown"`), `online`, `ap`, `config{pins{i2c_a,i2c_b,usb},source,problems[]}`, `setup{last_join,received,routes}`, `carrier`, `controls` (code.py 0.81+), `signed_only` (code.py 0.90+, see "Signed products"), `uptime`, `ops[]`, `capabilities[]`, `board` | open, cheap — call first. `board` (code.py 0.61+, DEV-320): the brain board detected at boot, `{id, family, usb_host, setup[], console, heap}`, e.g. `{"id": "raspberry_pi_pico2_w", "family": "rp2350", "usb_host": "pio", "setup": ["hotspot"], "console": "usb", "heap": 262144}`; ESP32-S3: `family` `esp32s3`, `usb_host` `native`, `setup` `["hotspot", "ble"]`, `console` `uart`; `usb_host` `null` = this build has no USB host; `null` instead of the object = a brain without `noknok_board`. Information only: products are matched by `capabilities`, never by board. `capabilities` (code.py 0.49+, DEV-268): `i2c` always, `i2c_b` with bus B pins, `usb_host` with USB host pins and a build that has `usb_host`; compare with the manifest's `requires`. `setup.last_join` (code.py 0.22+): `null`, or `{join_id, ssid, ok:false, reason, attempts, detail}` for the last failed setup join (see *Transport*). `setup.received` (code.py 0.30+): `join_id` of the last accepted `provision` this boot, or `null`. `setup.routes` (code.py 0.71+, DEV-324): the setup routes this brain offers, `["hotspot"]`, `["hotspot", "ble"]` or (test switch) `["ble"]`; in setup mode exactly the routes running now, otherwise the routes a setup mode would start. Never empty. The app offers the routes in this list and nothing else (no guessing by board); missing key = older brain: hotspot only. `config` (code.py 0.21+): the pins in use (`["GP10","GP11"]` or `null` = off), `source` (`settings` / `last-known-good` / `none`) and plain-text `problems[]`; non-empty problems = show "device setup incomplete". `controls` (DEV-356): `true` = the app controls below are switched on, see *App controls* Since code.py 0.84 (DEV-212): `alerts[]` = codes of the conditions true now, `[]` = nothing to report; `boot{reason}` = why this run started: `power_on` / `brownout` / `reset` / `watchdog` / `safemode` / `reload` (a restart inside the same power-on) / `unknown` |
+| `hello` | `ack` (optional, code.py 0.30+: the `join_id` just accepted) | `device`, `name`, `state` (`unprovisioned` / `provisioned` / `parked` / `halted`), `product{id,script,script_url}`, `versions{code,noknok,noknok_usb,rpc,circuitpython}`, `release` (code.py 0.89+: the noknok release, or `"unknown"`), `online`, `ap`, `config{pins{i2c_a,i2c_b,usb},source,problems[]}`, `setup{last_join,received,routes}`, `carrier`, `controls` (code.py 0.81+), `signed_only` (code.py 0.90+, see "Signed products"), `auth` (code.py 0.91+, DEV-35: `{v, boot, paired}`), `uptime`, `ops[]`, `capabilities[]`, `board` | open, cheap — call first. `board` (code.py 0.61+, DEV-320): the brain board detected at boot, `{id, family, usb_host, setup[], console, heap}`, e.g. `{"id": "raspberry_pi_pico2_w", "family": "rp2350", "usb_host": "pio", "setup": ["hotspot"], "console": "usb", "heap": 262144}`; ESP32-S3: `family` `esp32s3`, `usb_host` `native`, `setup` `["hotspot", "ble"]`, `console` `uart`; `usb_host` `null` = this build has no USB host; `null` instead of the object = a brain without `noknok_board`. Information only: products are matched by `capabilities`, never by board. `capabilities` (code.py 0.49+, DEV-268): `i2c` always, `i2c_b` with bus B pins, `usb_host` with USB host pins and a build that has `usb_host`; compare with the manifest's `requires`. `setup.last_join` (code.py 0.22+): `null`, or `{join_id, ssid, ok:false, reason, attempts, detail}` for the last failed setup join (see *Transport*). `setup.received` (code.py 0.30+): `join_id` of the last accepted `provision` this boot, or `null`. `setup.routes` (code.py 0.71+, DEV-324): the setup routes this brain offers, `["hotspot"]`, `["hotspot", "ble"]` or (test switch) `["ble"]`; in setup mode exactly the routes running now, otherwise the routes a setup mode would start. Never empty. The app offers the routes in this list and nothing else (no guessing by board); missing key = older brain: hotspot only. `config` (code.py 0.21+): the pins in use (`["GP10","GP11"]` or `null` = off), `source` (`settings` / `last-known-good` / `none`) and plain-text `problems[]`; non-empty problems = show "device setup incomplete". `controls` (DEV-356): `true` = the app controls below are switched on, see *App controls* Since code.py 0.84 (DEV-212): `alerts[]` = codes of the conditions true now, `[]` = nothing to report; `boot{reason}` = why this run started: `power_on` / `brownout` / `reset` / `watchdog` / `safemode` / `reload` (a restart inside the same power-on) / `unknown` |
+| `pair` | `phone`, `name` | `phone`, `key`, `boot` / `pair_setup_only`, `pair_full`, `bad phone` | code.py 0.91, DEV-35: setup mode only, open. See *Pairing and signed requests* |
 | `status` | `since` (int, optional), `full` (bool, optional, code.py 0.53+), `live` (bool, optional, code.py 0.86+, DEV-412: `modules` holds only the modules that answer now - one I2C scan per bus, a USB module marked gone is left out - and the reply adds `live: true`; without it `modules` is the list from the last start or search) | `state`, `strikes`, `store` (`fram`/`nvm`), `drive_visible`, `mem_free`, `mem_alloc` (code.py 0.39+, DEV-181: bytes in use; free + in use = heap size), `board` (code.py 0.61+, DEV-320: board id, e.g. `raspberry_pi_pico2_w`, `espressif_esp32s3_devkitc_1_n8r8`), `ip`, `modules[{type,uid,fw,bus}]` (`bus` = `A` / `B` / `usb`, code.py 0.21+; third-party boards add `address`, `thirdparty:true`, `confidence`, see below, code.py 0.50+), `power` (code.py 0.23+: the PicoHub's `status()` dict, `{error}` if it did not answer, or `null` without a PicoHub), `events[]`, `events_since`, `events_total` | phase-1 subset; DEV-36 adds firmware state. code.py 0.39+ (DEV-169): at most 10 events per reply - without `since` the newest 10, with `since` `events[since:since+10]`; page with `events_since` + `events_total` (a full history made the reply ~3.7 KB, too big to send). **code.py 0.53+ (DEV-286): the default reply fits in one TCP segment (at most 1100 bytes of JSON):** third-party rows are NOT in `modules` (count in `thirdparty_total`), `link` and `last_bad_request` are left out (`link` is in `mem`), and events are dropped until it fits - with a PicoHub and many modules often all of them (`events_total` > 0 with an empty list = page with `since`). With `since` the reply is an event page: `state`, `strikes`, `store`, `drive_visible`, `mem_free`, `mem_alloc`, `ip`, `events[]`, `events_since`, `events_total` (no `modules` / `power`), up to 10 events. `full: true` = every row (third-party boards too) plus `link` and `last_bad_request`; **code.py 0.78+ (DEV-295): it fits one segment too** - events go first, then `link` / `last_bad_request` if still too big; rows and `power` always stay (0.53-0.77: up to 3000 bytes with events). Ask for it only when the rows are needed, never in a loop (a reply bigger than one segment while a second connection was open stalled the brain: 84-90 % ping loss, DEV-286, DEV-295) Since code.py 0.84 (DEV-212): `alerts[{code, since, detail}]` only when there is one (`since` = unix time, `null` when the clock was not set or the alert comes from the history), `park{reason, healed}` while parked, `link.rssi` in the full reply on boards that can read it |
 | `mem` | — | `mem_free`, `mem_alloc`, `uptime` (s), `strikes`, `link` (code.py 0.53+) | code.py 0.47, DEV-187: about 320 bytes, no events/modules/I2C. `status` (1.9-2.3 KB) can stall about 10 s and be cut under concurrent traffic (DEV-175); watchers poll `mem` |
 | `roles.assign` | `role_id`, `module_type`, `exclude[]` | `uid`, `type`, `saved` / `timeout` | = `/roles/assign`; blocks ≤ 20 s |
 | `wifi.scan` | — | `available`, `networks[{ssid,rssi,open}]` (strongest first, deduplicated, own hotspot left out, max 25) | code.py 0.22+, DEV-100. `available:false` = no list (scan failed): let the user type the name. code.py 0.25+ (DEV-130): on the hotspot this is the list scanned just BEFORE the hotspot started (`live:false`, `age_s`), never a live scan (a scan with the AP up can hang the brain); asking again returns the same list; since code.py 0.28 (DEV-136) the brain scans only once per boot, so a hotspot restart after a failed join keeps that list. On home WiFi `live:true` (fresh scan) |
-| `provision` | `approve_unsigned` (optional, code.py 0.90+, see "Signed products"), `ssid`, `password`, `script_url`, `manifest_url` (required since code.py 0.87, DEV-365), `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268), `noknok` (optional, code.py 0.89+: the manifest's field of that name) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved); `reason:"manifest_required"` without `manifest_url` (code.py 0.87+). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event).. code.py 0.81+ (DEV-356): on home WiFi only with the app controls on, else `accepted:false, error:"controls off"` and nothing changes |
+| `provision` | `approve_unsigned` (optional, code.py 0.91+, see "Signed products"), `ssid`, `password`, `script_url`, `manifest_url` (required since code.py 0.87, DEV-365), `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268), `noknok` (optional, code.py 0.89+: the manifest's field of that name) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved); `reason:"manifest_required"` without `manifest_url` (code.py 0.87+). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event).. code.py 0.81+ (DEV-356): on home WiFi only with the app controls on, else `accepted:false, error:"controls off"` and nothing changes |
 | `reboot` | — | `rebooting: true` | flushes settings, replies, resets 0.5 s later |
 | `report` | — | `state`, `strikes`, `alerts`, `boot`, `uptime`, `versions`, `board`, `product` (id), `crash{stage, type, message, at, count, uptime, mem_free, missing, boot}` or `null`, `park` (reason, while parked), `modules[{type, fw}]`, `mem_free`, `events[]`, `log[]` | code.py 0.84, DEV-212: data the app can share when a product stopped. WiFi name, password, IP addresses, setup code and module IDs are removed. `log` is empty while the app controls are off. The newest lines that fit into one reply (about 1.1 KB) |
 | `factory_reset` | — | `resetting: true` | **app control** (code.py 0.81+: only with `NOKNOK_APP_CONTROLS = 1`). Same wipe as the boot-hold gesture (both settings scopes too), then the setup hotspot; the only reset path for a product with nothing pressable |
@@ -324,9 +326,10 @@ app should not offer the ops then), `bad bus`, `bad address`, `unknown type`, `n
 (the address belongs to a noknok module), `no answer` (nothing answers there or its setup
 failed), `not found`, `not supported`, `bad value`; `detail` names the value / `"A 0x30"`.
 
-**App controls (code.py 0.81, DEV-356) - OFF by default.** Four things a phone could do to a running
-product need a check of who is asking, and that check does not exist yet (DEV-35). Until then they work
-only with `NOKNOK_APP_CONTROLS = 1` in the brain's `settings.toml` (a PC must see the drive, see README):
+**App controls (code.py 0.81, DEV-356).** Four things a phone could do to a running product need a check of
+who is asking. Since code.py 0.91 (DEV-35) they are **on for a paired brain** (only a paired phone's signed
+requests reach them on the home WiFi). On a brain without a paired phone they work only with
+`NOKNOK_APP_CONTROLS = 1` in the brain's `settings.toml` (bench; a PC must see the drive, see README):
 
 | Control | Op | With controls off |
 |---|---|---|
@@ -336,7 +339,69 @@ only with `NOKNOK_APP_CONTROLS = 1` in the brain's `settings.toml` (a PC must se
 | Console log | `log.get` | `unknown op`, not in `hello.ops` |
 
 A client shows its control area only when `hello.controls` is `true` (missing on brains before 0.81: treat as
-`false`). `reboot` and `settings.*` are not gated. With the setting on, anyone on the same WiFi can use the controls.
+`false`). `reboot` and `settings.*` are not gated. With the setting on and no paired phone, anyone on the same WiFi
+can use the controls.
+
+### Pairing and signed requests (code.py 0.91, noknok_pair 1.0.0, DEV-35, ADR-018 decision R)
+
+This is the internal contract of the noknok app (makers use the noknok app, not their own, Christopher 8 Oct 2026).
+Threat cases TM-08/09/10/13 in the DEV-164 threat model. Protection level: guests and neighbours on the home
+WiFi, not someone with USB access to the brain.
+
+| State | Rule |
+|---|---|
+| No paired phone (also every brain set up before 0.91) | open, as before |
+| Setup mode (hotspot up, or setup Bluetooth) | open: the setup code protects that link (DEV-398) |
+| Paired, on the home WiFi | every op except `hello` and `pair` needs a valid signature; the old form endpoints (`/connect`, `/roles/*`) answer HTTP 401 `{"error":"unauthorized","reason":"not_signed"}` |
+
+**`pair`** (setup mode only): args `phone` (8-32 chars `a-z 0-9 -`, chosen by the phone and kept), `name`
+(optional, max 32). Reply `phone`, `key` (64 hex = 32 random bytes), `boot`. Outside setup mode:
+`error:"pair_setup_only"`. Up to 4 phones; a new fifth one gets `pair_full`. The same `phone` again gets a new
+key and its old key stops working (a lost reply is fixed by asking again). One Store write (key `pair`), only here.
+**Factory reset forgets every phone** (`pair` is in `Conductor._RESET_KEYS`).
+
+**`hello.auth`**: `{"v": 1, "boot": "<16 hex>", "paired": true|false}`; `null` on a brain whose image lacks
+`noknok_pair`. `boot` is random and new at every start of the brain.
+
+**A signed request** carries its args as the JSON string `argj` (so the signature covers the exact bytes; a plain
+`args` next to it is ignored) and `auth`:
+
+```
+{"id": 7, "op": "settings.set", "argj": "{\"values\":{\"color\":\"#FF8040\"}}",
+ "auth": {"p": "<phone id>", "b": "<boot>", "c": <counter>, "m": "<64 hex>"}}
+m = HMAC-SHA256(key, "nk-rpc-v1" LF boot LF decimal(counter) LF op LF argj)
+```
+
+Golden vector: key = bytes 0..31, boot `0123456789abcdef`, counter 7, op `settings.set`,
+argj `{"values":{"color":"#FF8040"}}` -> `m = 5e86182c812bbdef5e7975f68ca4ec0705d73d7c4e47db3c79d0219033ce20b3`
+(brain `noknok_pair.sign`, app `Pairing.sign`, test in both repos).
+
+**Counter and replay, without writes (ADR-003):** within one boot the counter of each phone must go up; the brain
+keeps the last one in RAM only. A restart makes a new `boot`, so nothing signed before it works after it, and the
+phone starts again at 1. A normal request never writes to the brain's memory.
+
+**Refusals:** `{"ok": false, "error": "unauthorized", "reason": ...}`, the request did nothing, so the client may
+fix its state and send once more:
+
+| `reason` | Meaning | Client |
+|---|---|---|
+| `not_signed` | no `auth`, or `auth` without `argj` | `hello`, then sign if this phone holds a key |
+| `unknown_phone` | `p` is not paired | not paired: explain (set up again from this phone) |
+| `boot` (+ `boot`) | the brain restarted | take the new `boot`, counter 1, send again |
+| `counter` (+ `last`) | replay, or the counter is behind | continue from `last + 1`, send again |
+| `bad_signature` | wrong key (e.g. the brain was reset and paired again), changed args or op | not paired: explain |
+| `bad counter`, `bad argj` | malformed | bug |
+
+The key never appears in a log line, `status`, `report` or `log.get` (it is in the log filter).
+
+**Bench (no human, no debug hook, D-002):** `tools/rpc_call.py <host> pair` on the setup hotspot (or setup BLE)
+stores the key in `~/.noknok-pair/<device>.json` (mode 600, `NOKNOK_PAIR_DIR` overrides); later
+`tools/rpc_call.py <host> <op>` signs by itself (importable: `rpc_call.call(host, op, args)`). Bench brains set up
+by scripts that never call `pair` stay open, so the other bench scripts keep working unchanged.
+
+**Compatibility and release order:** an app before 1.24.0 cannot command a **paired** brain (it gets
+`unauthorized` on everything but `hello`). Brains only become paired when an app 1.24.0+ sets them up, so: release
+the app first, then the brain image. Old brains (no `pair` op) are set up by the new app exactly as before and stay open.
 All of them restart the brain except `log.get`; expect it back with `hello` after about 5-60 s (never after
 `factory_reset`: it then opens its setup hotspot). None of them is served while the brain updates its modules:
 `/rpc` starts after the update pass.
