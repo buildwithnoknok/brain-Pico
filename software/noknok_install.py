@@ -10,10 +10,13 @@
 #     .mpy), and only then flips ONE Store key ("pslot") to the new slot. The Store writes
 #     atomically, so after a power cut the brain runs the complete old product or the
 #     complete new one, never a mix. A failed required file throws the new slot away.
-#   - The record {"n": slot, "src": manifest_url or script_url, "fp": fingerprint} ties the
+#   - The record {"n": slot, "src": manifest_url, "fp": fingerprint} ties the
 #     slot to the product in the saved credentials: a slot whose src is not the product in
 #     wifi.json is not run (a new setup, a factory reset or a cut between the flip and the
 #     credentials save then downloads the product the credentials name).
+#   - DEV-365 (ADR-015, level I2): every files[] entry must have size and sha256, also from a
+#     maker's own source. An entry without them is refused before any file is downloaded. A
+#     product set up long ago with a script_url only keeps running from /data/product.py.
 #   - DEV-367: "boards" in the record = the fixed addresses of the manifest's third-party boards
 #     ({"30": "soldered_pir"}). noknok_thirdparty.attach() names a board without an ID from it.
 #   - Only reviewed sources (D1, decided 4 Dec 2026): raw files of the public poc repo's main
@@ -30,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -117,13 +120,6 @@ def dest_problem(dest):
 
 # -- plans: what to install ---------------------------------------------------------------
 
-def plan_single(script_url):
-    """An app that sends only script_url (before DEV-120): product.py alone, no hash."""
-    if not url_ok(script_url):
-        raise InstallError("source not allowed: %s" % script_url)
-    return [{"dest": PRODUCT, "url": script_url, "required": True}]
-
-
 def manifest_boards(m):
     """DEV-367: {"30": "soldered_pir"} from the third-party entries with a fixed `address` in
     modules_required / modules_optional. A bad entry is left out: it never stops an install."""
@@ -173,11 +169,14 @@ def plan_manifest(m):
         if not url_ok(url):
             raise InstallError("%s: source not allowed" % dest)
         size, sha = f.get("size"), f.get("sha256")
-        if size is not None and (not isinstance(size, int) or size < 0):
+        for k, v in (("size", size), ("sha256", sha)):     # DEV-365: both are required
+            if v is None:
+                raise InstallError("%s: no %s in the manifest" % (dest, k))
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             raise InstallError("%s: bad size" % dest)
-        if sha is not None and (not isinstance(sha, str) or len(sha) != 64):
+        if not isinstance(sha, str) or len(sha) != 64:
             raise InstallError("%s: bad sha256" % dest)
-        total += size or 0
+        total += size
         out.append({"dest": dest, "url": url, "size": size, "sha256": sha,
                     "required": True if dest == PRODUCT else f.get("required", True) is not False})
     if PRODUCT not in seen:
@@ -312,17 +311,20 @@ def _check_file(path, dest, log):
     return None
 
 
+def _fs_reason(err):
+    """Why the drive took no file: read-only (EROFS) only when it is (DEV-243)."""
+    if err.args and err.args[0] == 30:
+        return "filesystem read-only (drive visible to a PC? see settings.toml)"
+    return "cannot write: %r" % (err,)
+
+
 def _fetch_one(session, e, folder, log, timeout=30):
     """Download one plan entry into `folder`, verified. (ok, reason)."""
     dest = e["dest"]
     path = folder + "/" + dest
     tmp = path + ".tmp"
-    want_sha = e.get("sha256")
-    h = None
-    if want_sha:
-        h = _sha256()
     for attempt in range(1, 4):
-        got, expected = 0, None
+        got, expected, h = 0, None, _sha256()
         try:
             resp = session.get(e["url"], timeout=timeout)
             try:
@@ -332,15 +334,12 @@ def _fetch_one(session, e, folder, log, timeout=30):
                     expected = int(resp.headers.get("content-length"))
                 except Exception:
                     pass
-                if h is not None and attempt > 1:
-                    h = _sha256()
                 with nk.writable():
                     with open(tmp, "wb") as fh:
                         for chunk in resp.iter_content(chunk_size=CHUNK):
                             fh.write(chunk)
                             got += len(chunk)
-                            if h is not None:
-                                h.update(chunk)
+                            h.update(chunk)
                             if got > MAX_TOTAL:
                                 raise InstallError("larger than %d bytes" % MAX_TOTAL)
                         fh.flush()
@@ -366,10 +365,10 @@ def _fetch_one(session, e, folder, log, timeout=30):
             log("[install] %s attempt %d: %r" % (dest, attempt, err))
             import time
             time.sleep(2)
-    if e.get("size") is not None and got != e["size"]:
+    if got != e["size"]:
         nk.remove(tmp)
         return False, "size %d, manifest says %d" % (got, e["size"])
-    if h is not None and _hex(h.digest()) != want_sha.lower():
+    if _hex(h.digest()) != e["sha256"].lower():
         nk.remove(tmp)
         return False, "sha256 does not match the manifest"
     why = _check_file(tmp, dest, log)
@@ -390,13 +389,13 @@ def install(session, plan, src, log=print):
     folder = SLOTS[n]
     try:
         _wipe(folder)
-    except OSError:
-        return False, "filesystem read-only"
+    except OSError as err:
+        return False, _fs_reason(err)
     for e in plan:
         try:
             ok, why = _fetch_one(session, e, folder, log)
-        except OSError:
-            ok, why = False, "filesystem read-only"
+        except OSError as err:
+            ok, why = False, _fs_reason(err)
         if not ok:
             if e["required"]:
                 log("[install] REFUSED %s: %s" % (e["dest"], why))

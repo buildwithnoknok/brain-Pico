@@ -26,7 +26,7 @@ over I2C.
 | `noknok_clock.py` | **Wall clock for products** (DEV-296): time zones, EU / US summer time and the periodic NTP re-sync. Imported only by products (and `noknok_feeds`) that use it, never by `noknok.py` or code.py; ships as `.mpy` (2.5 KB). See [Wall clock](#wall-clock-noknok_clock-codepy-072-dev-296). |
 | `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers (wrappers around `noknok_clock`). Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (6.6 KB). See [Data feeds](#data-feeds-noknok_feeds). |
 | `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Since 1.1.0 also `same_as_file()`: a parked brain compares the published `product.py` with the one on disk, read-only (DEV-199). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
-| `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size, sha256, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
+| `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size and sha256 required in the manifest since 1.2.0 / DEV-365, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
 | `trio_demo.py` | Light & Sound Controller demo — uses all three I2C modules. |
 | `noknok_setup_roles.py` | One-time role-assignment wizard. |
@@ -54,7 +54,7 @@ the running brain via `sys.modules`: `/rpc` ops with `noknok_rpc.dispatcher().re
 
 ## Provisioning (PoC Step 1 — done)
 
-First boot: Pico starts a WiFi AP `noknok-setup-xxxx` and serves a captive-portal setup page. `xxxx` is the brain's short id, the same 4 hex digits as its network name
+First boot: Pico starts a WiFi AP `noknok-setup-xxxx` and serves a page that points to the noknok app. `xxxx` is the brain's short id, the same 4 hex digits as its network name
 (`noknok-a324` -> `noknok-setup-a324`, code.py 0.45, DEV-260), so two brains in setup mode never share a
 hotspot name. Brains before 0.45 broadcast plain `noknok-setup`; the app accepts both.
 The user (or the noknok app) enters their home WiFi; the Pico saves it, hard-resets into WiFi
@@ -407,11 +407,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   sidecar so a module parked after a power cut is rescued with no internet.
 
 Earlier features:
-- The app sends `ssid`, `password` and **`script_url`** (the `provision` op since app 1.5.4;
-  the browser form posts the same to `192.168.4.1/connect`). The Pico
-  downloads whatever product `script_url` points to, so the brain is **product-agnostic** —
-  a new product is just a new manifest + script, no firmware change. (`SCRIPT_URL` remains a
-  fallback default.)
+- The app sends `ssid`, `password` and **`manifest_url`** (the `provision` op; app 1.16.0 or newer since
+  code.py 0.87, DEV-365). The Pico installs whatever product that manifest describes, every file checked
+  against its `size` and `sha256`, so the brain is **product-agnostic**: a new product is just a new
+  manifest + files, no firmware change. There is no built-in fallback product.
 - **URL-decodes** the form fields (the app sends `application/x-www-form-urlencoded`).
 - **Retries the WiFi join 3×** on both the provisioning and direct-boot paths — the Pico W
   radio often fails the first join after AP mode with "Unknown failure 205", then succeeds.
@@ -821,7 +820,7 @@ compiled — `noknok.py` 184 KB → `noknok.mpy` 45 KB — so it loads with a fr
    Write `.py` files **without a BOM** — CircuitPython errors on a leading byte-order mark.
 2. **Power-cycle** the Pico (the radio is not reset by a soft reboot; a power cycle also returns
    the I2C modules to their `0x7F` staging address).
-3. Join `noknok-setup-xxxx`, open the setup page (or use the noknok app), enter WiFi credentials.
+3. Join `noknok-setup-xxxx`, use the noknok app: choose a product and enter the WiFi credentials.
 4. Watch the live serial console, or — to have `log.txt` written on the Pico — first create an
    empty file named `debug_log` in its root (that marker is the only thing that turns on flash
    logging; the field default is off). Read it over the REPL — the drive is hidden on a

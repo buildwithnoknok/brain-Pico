@@ -60,7 +60,8 @@ portal setup page). This is the app ↔ brain contract.
 ## Endpoints
 
 ### `GET /`
-Serves the HTML WiFi-setup page. Captive-portal probe paths
+Serves a page that says to open the noknok app (code.py 0.87+; before, a WiFi form that installed a
+built-in fallback product). Captive-portal probe paths
 (`/hotspot-detect.html`, `/generate_204`, `/ncsi.txt`, `/connecttest.txt`, …) also
 return this page so the OS shows a "Sign in to network" prompt.
 
@@ -98,9 +99,19 @@ blocking detect.
 **Product sources (DEV-120, code.py 0.65+).** `script_url` and `manifest_url` must be raw files of
 the reviewed poc repo (`https://raw.githubusercontent.com/buildwithnoknok/poc/main/`); a maker's own
 source is added in the brain's `settings.toml` (`NOKNOK_DEV_SOURCES = "https://raw.githubusercontent.com/<you>/"`,
-comma separated). Anything else: `provision` / `/connect` answer `accepted: false`,
+comma separated), and its manifest needs hashes like every other. Anything else: `provision` / `/connect` answer `accepted: false`,
 `reason: "source_not_allowed"`, `url`, and nothing changes. Installed products live in `/data/p0` or
-`/data/p1` (Store `pslot` = `{n, src, fp}`); legacy single-file products stay `/data/product.py`.
+`/data/p1` (Store `pslot` = `{n, src, fp}`).
+
+**Only checked files are installed (DEV-365, code.py 0.87+, [ADR-015](https://noknokdev.atlassian.net/wiki/spaces/SD/pages/145883137) level I2).**
+- `manifest_url` is required. Without it `provision` answers `accepted: false`, `reason: "manifest_required"` and
+  nothing changes, in setup and for a product switch. **Oldest app that can install a product: 1.16.0** (older
+  apps send only `script_url`).
+- Every `files[]` entry needs `size` and `sha256`, also optional files and files from a maker's own source. If one is
+  missing, no file is downloaded, the old product keeps running, and the event is
+  `[CFG] install REFUSED - <file>: no sha256 in the manifest`.
+- A brain set up earlier with a `script_url` only keeps running its `/data/product.py`. It is never downloaded
+  again: if that file is lost the brain offers setup (event `[CFG] install REFUSED - no manifest_url ...`).
 
 ### `POST /connect`
 Final step: hand the Pico its home-WiFi credentials (plus the chosen product's
@@ -115,15 +126,16 @@ is saved and the hotspot comes back.
 |-------|-------|
 | `ssid` | home WiFi name (required) |
 | `password` | home WiFi password |
-| `script_url` | raw URL of the product's `product.py` (from the manifest's `files[]`) |
-| `manifest_url` | optional (app 1.16.0+, code.py 0.65+, DEV-120): raw URL of the product manifest. The brain then reads `files[]` itself and installs every file into a slot, all or nothing, checked against `size` + `sha256`. Without it only `script_url` is installed (as before). |
+| `script_url` | raw URL of the product's `product.py` (from the manifest's `files[]`); only names the product (`hello.product.script`), nothing is installed from it since code.py 0.87 |
+| `manifest_url` | **required since code.py 0.87** (DEV-365; app 1.16.0+, code.py 0.65+): raw URL of the product manifest. The brain then reads `files[]` itself and installs every file into a slot, all or nothing, checked against `size` + `sha256`. |
 | `module_firmware` | optional JSON string: the manifest's `module_firmware{}` block (floors, e.g. `{"buzzer":{"min":"3.3.1"}}`), persisted with the credentials (Store + `/data/wifi.json`) for the headless OTA check |
 
 | `force` | optional, any value: skip the "is this network visible?" check (hidden network) |
 
 **Response:** the "Connecting..." HTML page (the Pico acts on the credentials after the
-page is delivered), or the setup form again with "Your device cannot see the network ..."
-when the network is not visible (DEV-100). The app uses the `provision` op instead (JSON,
+page is delivered), or the setup page with "Your device cannot see the network ..."
+when the network is not visible (DEV-100), or the page with `manifest_required` / the source message when the
+product is refused. The app uses the `provision` op instead (JSON,
 with `join_id`).
 
 **What happens after the reset**, in order — this is where firmware is actually
@@ -135,7 +147,7 @@ handled, because it is the first point at which the Pico has internet:
    rising notes, then the same wipe as the
    `factory_reset` op, then reboot into the setup AP. Otherwise the boot
    continues. Skipped on a factory-fresh device (nothing to reset).
-1. Join home WiFi, download `product.py` if missing.
+1. Join home WiFi, install the product from its manifest if missing.
 2. If a firmware check completed less than 24 h ago (time kept in
    `microcontroller.nvm`), skip to step 4 with the cache as the only image
    source — no GitHub requests this boot.
@@ -244,7 +256,7 @@ home LAN), which is why the *app controls* are off by default (code.py 0.81); pa
 | `mem` | — | `mem_free`, `mem_alloc`, `uptime` (s), `strikes`, `link` (code.py 0.53+) | code.py 0.47, DEV-187: about 320 bytes, no events/modules/I2C. `status` (1.9-2.3 KB) can stall about 10 s and be cut under concurrent traffic (DEV-175); watchers poll `mem` |
 | `roles.assign` | `role_id`, `module_type`, `exclude[]` | `uid`, `type`, `saved` / `timeout` | = `/roles/assign`; blocks ≤ 20 s |
 | `wifi.scan` | — | `available`, `networks[{ssid,rssi,open}]` (strongest first, deduplicated, own hotspot left out, max 25) | code.py 0.22+, DEV-100. `available:false` = no list (scan failed): let the user type the name. code.py 0.25+ (DEV-130): on the hotspot this is the list scanned just BEFORE the hotspot started (`live:false`, `age_s`), never a live scan (a scan with the AP up can hang the brain); asking again returns the same list; since code.py 0.28 (DEV-136) the brain scans only once per boot, so a hotspot restart after a failed join keeps that list. On home WiFi `live:true` (fresh scan) |
-| `provision` | `ssid`, `password`, `script_url`, `manifest_url` (optional, code.py 0.65+, DEV-120), `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event).. code.py 0.81+ (DEV-356): on home WiFi only with the app controls on, else `accepted:false, error:"controls off"` and nothing changes |
+| `provision` | `ssid`, `password`, `script_url`, `manifest_url` (required since code.py 0.87, DEV-365), `module_firmware`, `product_id`, `config_defaults`, `force`, `join_id` (optional, code.py 0.30+), `requires` (optional list, code.py 0.49+, DEV-268) | any case: `accepted:false, reason:"brain_lacks", missing[], capabilities[]` when the brain lacks a `requires` entry (nothing joined, switched or saved); `reason:"manifest_required"` without `manifest_url` (code.py 0.87+). setup: `accepted`, `mode`, `join_id`, `uptime`; or `accepted:false`, `reason:"network_not_found"`, `networks[]`. Switch: `accepted`, `mode`, `rebooting` | on the AP = `/connect` (see *Transport* for the join feedback, DEV-100); on home WiFi = **product switch**: the network stays (a different `ssid` is refused — use setup mode), the request is parked, the brain reboots, downloads + compiles the new script **before** touching anything, and only on success replaces `product.py`, saves the new product and installs its `config_defaults`. A bad URL / dead uplink keeps product, settings and firmware as they were (`[CFG] product switch FAILED` event).. code.py 0.81+ (DEV-356): on home WiFi only with the app controls on, else `accepted:false, error:"controls off"` and nothing changes |
 | `reboot` | — | `rebooting: true` | flushes settings, replies, resets 0.5 s later |
 | `report` | — | `state`, `strikes`, `alerts`, `boot`, `uptime`, `versions`, `board`, `product` (id), `crash{stage, type, message, at, count, uptime, mem_free, missing, boot}` or `null`, `park` (reason, while parked), `modules[{type, fw}]`, `mem_free`, `events[]`, `log[]` | code.py 0.84, DEV-212: data the app can share when a product stopped. WiFi name, password, IP addresses, setup code and module IDs are removed. `log` is empty while the app controls are off. The newest lines that fit into one reply (about 1.1 KB) |
 | `factory_reset` | — | `resetting: true` | **app control** (code.py 0.81+: only with `NOKNOK_APP_CONTROLS = 1`). Same wipe as the boot-hold gesture (both settings scopes too), then the setup hotspot; the only reset path for a product with nothing pressable |

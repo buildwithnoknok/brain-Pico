@@ -344,7 +344,8 @@ ns["_hotspot_up"], ns["_ble"] = False, object()
 ns["wifi"].radio.ap_active = False
 ns["_scan_cache"] = None
 ns["pending"]["ready"] = False
-r = ns["_do_provision"]("HomeNet", "pw", None, None, None)
+r = ns["_do_provision"]("HomeNet", "pw", None, None, None,
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("BLE-only setup mode: provision accepted as setup (mode setup)",
       r.get("accepted") is True and r.get("mode") == "setup" and ns["pending"]["ready"], r)
 ns["pending"]["ready"] = False

@@ -148,18 +148,18 @@ i_fresh = main_src.find("supervisor.reload()")
 check("... after the power-on reload (that run takes nothing)", 0 < i_fresh < i_hold)
 
 # ── every TLS / hand-over path frees it first ────────────────────────────────
-for fn in ("check_and_flash_modules", "download_and_save_script", "run_product",
+for fn in ("check_and_flash_modules", "install_product", "run_product",
            "run_ap_provisioning", "safe_idle", "rescue_offline"):
     m = re.search(r'\ndef %s\([^)]*\):\n    """.*?"""\n(.*?)\n' % fn, src, re.S)
     first = m.group(1).strip() if m else ""
     check("%s frees the block first" % fn, first.startswith("_free_tls_room()"), first[:60])
 
 # The OTA pass's session and the product download's session come after the free.
-for fn in ("check_and_flash_modules", "download_and_save_script"):
+for fn in ("check_and_flash_modules", "install_product"):
     body = src[src.index("\ndef %s(" % fn):]
     body = body[:body.index("\ndef ", 5)]
     check("%s: free before adafruit_requests.Session" % fn,
-          0 < body.find("_free_tls_room()") < body.find("adafruit_requests.Session("))
+          0 < body.find("_free_tls_room()") < max(body.find("adafruit_requests.Session("), body.find("_session()")))
 
 # The OTA pass really runs with the block freed (behaviour, not only source order).
 nk._board = Board("rp2350")

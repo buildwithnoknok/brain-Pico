@@ -4,6 +4,18 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.87, noknok_install 1.2.0, noknok_fetch 1.3.0 - 2026-12-23
+
+- DEV-365 - **The brain installs only files it can check (ADR-015, level I2).** Every `files[]` entry of a product
+  manifest needs `size` and `sha256`; if one is missing nothing is downloaded, the old product keeps running and the event
+  names the file. `provision` and `/connect` without `manifest_url` are refused with `manifest_required`. Removed: the
+  single-file download by `script_url`, the built-in fallback product (`SCRIPT_URL`) and the WiFi form of the setup page
+  (the page now points to the app). The same rule holds for a maker's own source (`NOKNOK_DEV_SOURCES`). A brain set up
+  earlier with a `script_url` only keeps running its product, but does not look for a newer one when parked; set it up
+  again to get updates. A drive error during an install is now reported with its real reason. All 24 catalog products have both
+  fields. Host-tested only, not run on a brain yet. **Breaking: yes, for apps before 1.16.0** (oldest app that can
+  install a product).
+
 ## code.py 0.86 - 2026-12-23
 
 - DEV-412 - **`status {"live": true}` lists the modules that are there now.** Without it `modules` is the list from

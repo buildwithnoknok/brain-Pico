@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.87 (Sue): DEV-365 - a product installs only from its manifest, and every files[] entry needs size and sha256
+#   (ADR-015, level I2). `provision` and /connect without `manifest_url` answer `manifest_required`; the single-file
+#   download, the built-in fallback SCRIPT_URL and the WiFi form of the setup page are gone. A brain set up long ago
+#   with a script_url only keeps running its /data/product.py, but is never re-fetched.
 # v0.86 (Sue): DEV-412 - `status {"live": true}`: `modules` lists only the modules that answer NOW (one I2C scan
 #   per bus; a USB module that has gone is left out) and the reply carries `live: true`. The list without it is the
 #   one from the last start or search, so a module pulled out since was still listed and the app let a product switch
@@ -664,7 +668,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.86"
+CODE_VERSION = "0.87"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -860,13 +864,6 @@ def log_new_boot():
 AP_SSID_PREFIX = "noknok-setup"
 AP_SSID     = AP_SSID_PREFIX + "-" + rpc.device_name()[len("noknok-"):]
 AP_PASSWORD = ""   # Open network
-
-# FALLBACK script, used only when the saved credentials carry no script_url
-# (the app always sends the chosen product's script_url from its manifest in
-# the public poc repo). DEV-265: the public poc product "Button Light" (runs on
-# any single LED Button). Keep it pointing at a file that exists: the check
-# tools/test_fallback_url.py fails when it does not return HTTP 200.
-SCRIPT_URL = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/button_light.py"
 
 # Field-written files live in /data (DEV-18): their directory entries share a
 # block with each other, not with code.py / noknok.py / lib. Brains provisioned
@@ -1177,22 +1174,10 @@ HTML_SETUP = """\
 <title>noknok setup</title>
 <style>
 body{font-family:sans-serif;max-width:360px;margin:48px auto;padding:24px;color:#222}
-h1{margin:0 0 4px}p{margin:0 0 24px;color:#666;font-size:14px}
-label{font-size:13px;font-weight:600;display:block;margin-bottom:4px}
-input{width:100%;padding:10px;margin-bottom:16px;border:1px solid #ccc;
-      border-radius:6px;box-sizing:border-box;font-size:15px}
-button{width:100%;padding:12px;background:#0066ff;color:#fff;border:none;
-       border-radius:6px;font-size:16px;cursor:pointer}
 </style></head><body>
 <h1>noknok setup</h1>
-<p>Connect to your home WiFi network.</p>
-<form method="POST" action="/connect">
-<label>Network name</label>
-<input type="text" name="ssid" placeholder="Your WiFi name" required>
-<label>Password</label>
-<input type="password" name="password" placeholder="WiFi password">
-<button type="submit">Connect</button>
-</form></body></html>"""
+<p>Open the noknok app to set up this device: choose a product there and follow the steps.</p>
+</body></html>"""
 
 HTML_SUCCESS = """\
 <!DOCTYPE html><html><head>
@@ -1420,151 +1405,7 @@ def _timeout_means_auth(ssid, reasons):
             return n.get("rssi", -127) >= AUTH_GUESS_RSSI
     return False
 
-# ── Script download ────────────────────────────────────────────────────────────
-
-DOWNLOAD_CHUNK = 1024
-
-def _remove_quiet(path):
-    try:
-        with nk.writable():
-            os.remove(path)
-    except OSError:
-        pass
-
-def _stream_to_tmp(response, tmp):
-    """Write the HTTP body to `tmp` in DOWNLOAD_CHUNK pieces (DEV-139), never
-    holding it whole. Returns (ok, bytes_written, content_length_or_None, err);
-    err is "readonly" when the filesystem is read-only (EROFS, DEV-243), "cannot
-    write: <error>" when the file cannot be opened for another reason (full drive,
-    missing folder), else the network error text. Always closes the response."""
-    expected = None
-    try:
-        expected = int(response.headers.get("content-length"))
-    except Exception:
-        pass
-    got = 0
-    opened = False
-    try:
-        nk.ensure_dir(tmp)
-        with nk.writable():
-            with open(tmp, "wb") as fh:
-                opened = True
-                for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK):
-                    fh.write(chunk)
-                    got += len(chunk)
-                fh.flush()
-            try:
-                os.sync()
-            except Exception:
-                pass
-        return True, got, expected, None
-    except OSError as e:
-        if not opened:
-            if e.args and e.args[0] == 30:          # EROFS: drive visible to a PC
-                return False, got, expected, "readonly"
-            return False, got, expected, "cannot write: %r" % (e,)   # DEV-243 1.3
-        _remove_quiet(tmp)
-        return False, got, expected, "download interrupted: %r" % (e,)
-    finally:
-        try:
-            response.close()
-        except Exception:
-            pass
-
-def download_and_save_script(script_url=None):
-    """Download product script from GitHub and save as product.py.
-    Uses adafruit_connection_manager so DNS and the SSL context are set up
-    correctly for the radio. Retries a few times since DNS can need a moment
-    to settle after a fresh WiFi join."""
-    _free_tls_room()                     # DEV-331: TLS / product get the block
-
-    # Resolve the URL and log WHERE it came from. This is the key diagnostic:
-    # it tells us whether the app-supplied script_url actually arrived in
-    # wifi.json, or whether we silently fell back to the hardcoded PoC URL.
-    if script_url:
-        url = script_url
-        log(f"[download] script_url source: wifi.json (app-supplied)")
-    else:
-        url = SCRIPT_URL
-        log(f"[download] script_url source: fallback SCRIPT_URL (none in wifi.json)")
-    log(f"[download] resolved url: {url}")
-
-    # Give the network stack a moment to settle DNS after connecting
-    time.sleep(2)
-    log(f"[wifi] DNS server: {wifi.radio.ipv4_dns}  gateway: {wifi.radio.ipv4_gateway}")
-
-    # Build the session via the connection manager (correct DNS + SSL setup)
-    pool    = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
-    context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
-    session = adafruit_requests.Session(pool, context)
-
-    tmp = PRODUCT_SCRIPT_FILE + ".tmp"
-    for attempt in range(1, 4):  # up to 3 tries
-        log(f"[download] Attempt {attempt}: fetching {url}")
-        try:
-            gc.collect()
-            response = session.get(url, timeout=30)
-
-            if response.status_code != 200:
-                log(f"[download] HTTP {response.status_code}")
-                response.close()
-                return False
-
-            # DEV-139: stream to <file>.tmp in 1 KB pieces. response.text needed
-            # the whole script TWICE in one block each (bytes + str, 36 KB for
-            # Smart Lamp Maxi); after setup the heap is fragmented and that
-            # failed on every boot ("allocating 36027 bytes").
-            ok, got, expected, err = _stream_to_tmp(response, tmp)
-            if not ok:
-                if err == "readonly":
-                    log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — filesystem "
-                        "read-only (drive visible to a PC? see settings.toml)")
-                    return False
-                if err.startswith("cannot write"):     # DEV-243: the real reason, no retry
-                    log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — {err}")
-                    return False
-                raise OSError(err)                      # network error: retry
-            if expected is not None and got != expected:
-                _remove_quiet(tmp)
-                raise OSError("truncated: %d of %d bytes" % (got, expected))
-
-            # Compile before it replaces the running copy: a half-served
-            # download must never take a working product down (DEV-18). Read
-            # back from the file; if memory is too tight for that, the size
-            # check above stands in and run_product()'s three strikes judge it.
-            gc.collect()
-            try:
-                with open(tmp, "r") as fh:
-                    compile(fh.read(), PRODUCT_SCRIPT_FILE, "exec")
-            except SyntaxError as e:
-                log(f"[download] REFUSED — {PRODUCT_SCRIPT_FILE} does not compile: {e}")
-                _remove_quiet(tmp)
-                return False
-            except MemoryError:
-                log("[download] compile check skipped (not enough memory now) — "
-                    "size verified, the product start will judge it (DEV-139)")
-            except NameError:
-                pass   # build without compile(); exec() will judge it
-            gc.collect()
-
-            try:
-                with nk.writable():
-                    os.rename(tmp, PRODUCT_SCRIPT_FILE)   # replaces the old copy
-            except OSError as e:
-                why = ("filesystem read-only (drive visible to a PC? see settings.toml)"
-                       if e.args and e.args[0] == 30 else "rename failed: %r" % (e,))
-                log(f"[download] CANNOT save {PRODUCT_SCRIPT_FILE} — {why}")   # DEV-243
-                return False
-
-            log(f"[download] SUCCESS — saved {PRODUCT_SCRIPT_FILE} ({got} bytes) from {url}")
-            return True
-
-        except Exception as e:
-            log(f"[download] Attempt {attempt} error: {e}")
-            time.sleep(2)  # wait and retry — usually DNS settling
-
-    log(f"[download] FAILED — all attempts exhausted for {url}")
-    return False
+# ── Product install ────────────────────────────────────────────────────────────
 
 def _session():
     pool    = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
@@ -1585,14 +1426,15 @@ def _read_manifest(ni, session, manifest_url):
             time.sleep(2)
     return None
 
-def install_product(script_url, manifest_url=None):
-    """DEV-120: install the product. With a manifest_url (apps since DEV-120) every
-    files[] entry of the manifest goes into the free slot and the slot flips only when all
-    required files are in and checked (noknok_install). Without one (older apps) the
-    single product.py path of download_and_save_script() as before. True on success."""
-    if not manifest_url:
-        return download_and_save_script(script_url)
+def install_product(manifest_url):
+    """DEV-120: install the product. Every files[] entry of the manifest goes into the free
+    slot and the slot flips only when all required files are in and checked against the
+    manifest's size and sha256 (noknok_install). DEV-365: there is no other way in; a product
+    known only by its script_url cannot be checked and is not installed. True on success."""
     _free_tls_room()                     # DEV-331: TLS / install get the block
+    if not manifest_url:
+        event("[CFG] install REFUSED - no manifest_url (set the product up again with the app)")
+        return False
     import noknok_install as ni          # setup / switch boots only
     log(f"[install] manifest {manifest_url}")
     time.sleep(2)                        # let DNS settle after the join
@@ -2133,8 +1975,11 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         log(f"[cfg] product {product_id or '?'} needs {missing}: this brain lacks it - refused")
         return {"accepted": False, "reason": "brain_lacks", "missing": missing,
                 "capabilities": _capabilities()}
-    if manifest_url is not None and not isinstance(manifest_url, str):
-        manifest_url = None
+    if not manifest_url or not isinstance(manifest_url, str):
+        # DEV-365: size and sha256 of every file come from the manifest; without it the
+        # product cannot be checked. Apps before 1.16.0 send only script_url.
+        log(f"[cfg] product {product_id or '?'} without manifest_url - refused")
+        return {"accepted": False, "reason": "manifest_required"}
     bad = _bad_source(script_url, manifest_url)      # DEV-120 (D1): reviewed sources only
     if bad:
         log(f"[cfg] product source not allowed: {bad}")
@@ -2171,7 +2016,7 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         pending["ssid"]            = ssid
         pending["password"]        = password or ""
         pending["script_url"]      = script_url or ""
-        pending["manifest_url"]    = manifest_url or None
+        pending["manifest_url"]    = manifest_url
         pending["module_firmware"] = module_firmware
         pending["product_id"]      = product_id
         pending["config_defaults"] = config_defaults
@@ -2197,9 +2042,8 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     # in the credentials and installs its defaults. A bad URL or a dead uplink
     # leaves the customer with the product, settings and firmware they had.
     req = {"script_url": script_url, "module_firmware": module_firmware,
-           "product_id": product_id, "config_defaults": config_defaults}
-    if manifest_url:
-        req["manifest_url"] = manifest_url
+           "product_id": product_id, "config_defaults": config_defaults,
+           "manifest_url": manifest_url}
     if not nk.store().set(SWITCH_STORE_KEY, req):
         return {"ok": False, "error": "cannot save (store write failed)"}
     event(f"[CFG] product switch requested -> {product_id or script_url.rsplit('/', 1)[-1]}")
@@ -2283,7 +2127,7 @@ def register_routes(server):
                   if form else "")
 
         if not ssid:
-            # No network name entered — show the form again
+            # No network name: not a request of the app
             return Response(request, HTML_SETUP, content_type="text/html")
 
         # Optional: the manifest's module_firmware{} block (JSON string). Persisted
@@ -2310,15 +2154,18 @@ def register_routes(server):
         res = _do_provision(ssid, pw, url, module_firmware, pid or None, config_defaults,
                             bool(form.get("force")) if form else False,
                             manifest_url=murl or None)
-        if res.get("reason") == "source_not_allowed":
-            msg = '<p style="color:#c00">This product comes from a source the device does not trust.</p>'
-            return Response(request, HTML_SETUP.replace("<form", msg + "<form", 1),
+        msg = {"source_not_allowed": "This product comes from a source the device does not trust.",
+               "manifest_required": "This version of the app is too old for the device. Update the "
+                                    "noknok app, then try again. (manifest_required)",
+               }.get(res.get("reason"))
+        if msg:
+            return Response(request, HTML_SETUP.replace("<p>", '<p style="color:#c00">%s</p><p>' % msg, 1),
                             content_type="text/html")
         if res.get("accepted") is False:
             msg = ('<p style="color:#c00">Your device cannot see the network "%s". '
                    'Check the name, or move the device closer to the router.</p>'
                    % ssid.replace("<", "&lt;"))
-            return Response(request, HTML_SETUP.replace("<form", msg + "<form", 1),
+            return Response(request, HTML_SETUP.replace("<p>", msg + "<p>", 1),
                             content_type="text/html")
         return Response(request, HTML_SUCCESS % AP_SSID, content_type="text/html")
 
@@ -4215,45 +4062,14 @@ def _park_pump(network):
 
 
 def _park_refetch(creds):
-    """A different product.py published upstream? Then save and try it (strikes reset,
-    reload). DEV-199: compare first, streamed against the file on disk - an unchanged
-    script writes nothing (ADR-003) and neither copy is ever held whole in RAM.
-    Runs only while no Conductor exists (DEV-32: a download after a Conductor existed
-    can hang)."""
+    """A changed product published upstream? Then install and try it (strikes reset, reload).
+    Runs only while no Conductor exists (DEV-32: a download after a Conductor existed can
+    hang). DEV-365: a product set up with a script_url only has nothing to check a download
+    against, so it stays as it is."""
     if creds.get("manifest_url"):
         _park_refetch_manifest(creds["manifest_url"])
-        return
-    try:
-        from noknok_fetch import same_as_file          # parked boots only
-        url = creds.get("script_url") or SCRIPT_URL
-        time.sleep(2)                                  # let DNS settle after the join
-        pool    = adafruit_connection_manager.get_radio_socketpool(wifi.radio)
-        context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
-        session = adafruit_requests.Session(pool, context)
-        same = None
-        for attempt in range(1, 4):
-            try:
-                gc.collect()
-                same = same_as_file(session, url, product_script_path())
-                break
-            except Exception as e:
-                log(f"[crash] re-fetch attempt {attempt}: {e!r}")
-                time.sleep(2)
-        try:                          # drop the open TLS connection before a download
-            adafruit_connection_manager.connection_manager_close_all(pool)
-        except Exception:
-            pass
-        if same is None:
-            log("[crash] could not read the published product.py — staying parked")
-        elif same:
-            log("[crash] published product.py is identical — staying parked")
-        elif download_and_save_script(creds.get("script_url")):
-            log("[crash] a different product.py was published — trying it")
-            event("[CRASH] fresh product.py fetched, strikes reset")
-            _set_crash_count(0)
-            supervisor.reload()
-    except Exception as e:
-        log(f"[crash] re-fetch skipped: {e!r}")
+    else:
+        log("[crash] product was set up without a manifest - no re-fetch, staying parked")
 
 
 def _park_refetch_manifest(manifest_url):
@@ -4618,7 +4434,7 @@ def _main():
         if isinstance(switch, dict) and switch.get("script_url"):
             _need_tls_run("product switch pending")      # DEV-335: download in a TLS run
             nk.store().delete(SWITCH_STORE_KEY)          # one attempt per request
-            if install_product(switch["script_url"], switch.get("manifest_url")):
+            if install_product(switch.get("manifest_url")):
                 # Only now does the brain "become" the new product.
                 save_wifi_credentials(creds["ssid"], creds.get("password") or "",
                                       switch["script_url"], switch.get("module_firmware"),
@@ -4654,8 +4470,9 @@ def _main():
             run_product(connected=True)
         else:
             log("[boot] product.py missing — will download")
-            _need_tls_run("product download")            # DEV-335: download in a TLS run
-            if install_product(creds.get("script_url"), creds.get("manifest_url")):
+            if creds.get("manifest_url"):
+                _need_tls_run("product download")        # DEV-335: download in a TLS run
+            if install_product(creds.get("manifest_url")):
                 log("[boot] download OK — reloading to run product.py")
                 supervisor.reload()
             log("[boot] download failed — no product to run; offering setup "

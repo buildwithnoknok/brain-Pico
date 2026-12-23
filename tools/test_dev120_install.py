@@ -20,6 +20,7 @@
 # Run from the repo root:   python -I tools/test_dev120_install.py
 
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -200,9 +201,28 @@ check("NOKNOK_DEV_SOURCES adds a maker's own source",
 del os.environ["NOKNOK_DEV_SOURCES"]
 check("...and is gone without the setting",
       not ni.url_ok("https://raw.githubusercontent.com/ada/poc/dev/p.py"))
-check("script_url only (older app) -> product.py, no hash",
-      ni.plan_single(POC + "scripts/x.py")[0] == {"dest": "product.py", "url": POC + "scripts/x.py",
-                                                  "required": True})
+print("\nDEV-365: size and sha256 are required")
+for dest in ("product.py", "helper.py", "stops.json"):
+    for k in ("sha256", "size"):
+        for how in ("missing", "null"):
+            m = manifest(entry("product.py", PRODUCT), entry("helper.py", HELPER),
+                         entry("stops.json", DATA, required=False))
+            e = [x for x in m["files"] if x["dest"] == dest][0]
+            if how == "missing":
+                del e[k]
+            else:
+                e[k] = None
+            check("%s without %s (%s) -> refused" % (dest, k, how),
+                  refused(m, "%s: no %s in the manifest" % (dest, k)))
+check("size true / text -> refused",
+      refused(manifest(entry("product.py", PRODUCT, size=True)), "bad size")
+      and refused(manifest(entry("product.py", PRODUCT, size="26")), "bad size"))
+MAKER = "https://raw.githubusercontent.com/ada/poc/dev/product.py"
+os.environ["NOKNOK_DEV_SOURCES"] = "https://raw.githubusercontent.com/ada/poc/"
+check("a maker's source: with hashes fine, without refused",
+      len(ni.plan_manifest(manifest(entry("product.py", PRODUCT, url=MAKER)))) == 1
+      and refused(manifest(entry("product.py", PRODUCT, url=MAKER, sha256=None)), "no sha256"))
+del os.environ["NOKNOK_DEV_SOURCES"]
 
 print("\ninstall")
 SRC_A = POC + "manifests/a.json"
@@ -265,11 +285,11 @@ refused_install("required helper 404 -> refused, old slot runs, new slot emptied
 refused_install("wrong sha256 -> refused",
                 served(("product.py", PRODUCT), ("helper.py", HELPER + b"#evil\n")),
                 ni.plan_manifest(manifest(entry("product.py", PRODUCT),
-                                          entry("helper.py", HELPER, size=None))), "sha256")
-refused_install("wrong size (no hash) -> refused",
+                                          entry("helper.py", HELPER, size=len(HELPER) + 6))), "sha256")
+refused_install("wrong size -> refused",
                 served(("product.py", PRODUCT), ("helper.py", HELPER)),
                 ni.plan_manifest(manifest(entry("product.py", PRODUCT),
-                                          entry("helper.py", HELPER, sha256=None, size=3))), "size")
+                                          entry("helper.py", HELPER, size=3))), "size")
 BAD = b"def broken(:\n"
 refused_install("helper does not compile -> refused",
                 served(("product.py", PRODUCT), ("helper.py", BAD)),
@@ -290,6 +310,16 @@ ok, why = ni.install(Session(served(("product.py", PRODUCT))),
 check("optional file 404 -> installed without it (p1)",
       ok and ni.record()["n"] == 1 and slot_files(1) == ["product.py"] and "stops.json" not in slot_files(1)
       and any("optional stops.json" in m for m in logs), why)
+
+# DEV-243: the drive takes no file: the real reason, "read-only" only for EROFS
+real_rename = os.rename
+for errno, part in ((30, "read-only"), (28, "28")):
+    def no_rename(a, b, errno=errno):
+        raise OSError(errno, "x")
+    os.rename = no_rename
+    refused_install("rename fails with errno %d -> old slot runs, reason says %r" % (errno, part),
+                    served(("product.py", PRODUCT2), ("helper.py", HELPER)), plan2, part)
+    os.rename = real_rename
 
 print("\npower cut in the middle of an install")
 before = dict(ni.record())
@@ -331,7 +361,8 @@ res = ns["_do_provision"]("Home", "pw", POC + "scripts/p.py", None, "x", None, T
                           None, None, "https://evil.example/m.json")
 check("provision with a foreign manifest_url -> source_not_allowed",
       res.get("reason") == "source_not_allowed" and res.get("url") == "https://evil.example/m.json", res)
-res = ns["_do_provision"]("Home", "pw", "https://evil.example/p.py", None, "x", None, True)
+res = ns["_do_provision"]("Home", "pw", "https://evil.example/p.py", None, "x", None, True,
+                          None, None, SRC_B)
 check("provision with a foreign script_url -> source_not_allowed",
       res.get("reason") == "source_not_allowed", res)
 res = ns["_do_provision"]("Home", "pw", POC + "scripts/p.py", None, "x", None, True,
@@ -339,8 +370,57 @@ res = ns["_do_provision"]("Home", "pw", POC + "scripts/p.py", None, "x", None, T
 check("provision with poc sources -> accepted, manifest_url kept for the join",
       res.get("accepted") and ns["pending"]["manifest_url"] == SRC_B, res)
 check("switch and first boot install through install_product",
-      src.count("install_product(switch[\"script_url\"], switch.get(\"manifest_url\"))") == 1
-      and src.count("install_product(creds.get(\"script_url\"), creds.get(\"manifest_url\"))") == 1)
+      src.count("install_product(switch.get(\"manifest_url\"))") == 1
+      and src.count("install_product(creds.get(\"manifest_url\"))") == 1)
+
+print("\nDEV-365: no manifest, no install (code.py 0.87)")
+store = nk.store()
+for ap in (True, False):                # setup hotspot, then a running product on the home WiFi
+    ns["wifi"].radio.ap_active = ap
+    ns["pending"]["ready"] = False
+    store.delete(ns["SWITCH_STORE_KEY"])
+    for name, murl in (("script_url only", None), ("empty manifest_url", ""), ("not text", 7)):
+        res = ns["_do_provision"]("Home", "pw", POC + "scripts/p.py", None, "x", None, True,
+                                  None, None, murl)
+        check("%s, %s -> manifest_required, nothing changes" % ("setup" if ap else "switch", name),
+              res == {"accepted": False, "reason": "manifest_required"} and not ns["pending"]["ready"]
+              and store.get(ns["SWITCH_STORE_KEY"]) is None, res)
+ns["wifi"].radio.ap_active = True
+
+legacy = root + "/product.py"
+with open(legacy, "wb") as fh:
+    fh.write(PRODUCT)
+ns["PRODUCT_SCRIPT_FILE"] = legacy
+old_creds = {"ssid": "Home", "script_url": POC + "scripts/p.py"}
+check("a product set up with a script_url only still runs from /data/product.py",
+      ns["product_script_path"](old_creds) == legacy)
+logs.clear()
+ns["supervisor"] = types.SimpleNamespace(reload=lambda: logs.append("RELOAD"))
+ns["_park_refetch"](old_creds)
+check("  ...parked: no re-fetch, no restart, file untouched",
+      "RELOAD" not in logs and open(legacy, "rb").read() == PRODUCT
+      and any("without a manifest" in m for m in logs), logs)
+logs.clear()
+ns["_free_tls_room"] = lambda: None
+check("  ...nothing to install it from -> refused with an event",
+      ns["install_product"](None) is False and any("install REFUSED - no manifest_url" in m for m in logs), logs)
+nohash = manifest(entry("product.py", PRODUCT, sha256=None))
+asked = []
+
+
+class _S(Session):
+    def get(self, url, timeout=None):
+        asked.append(url)
+        return Response(json.dumps(nohash).encode())
+
+
+ns["_session"] = lambda: (_S(), None)
+ns["time"] = types.SimpleNamespace(sleep=lambda s: None)
+before = dict(ni.record())
+logs.clear()
+check("a published manifest without sha256 -> event, only the manifest was read, old slot stays",
+      ns["install_product"](SRC_B) is False and asked == [SRC_B] and ni.record() == before
+      and "[CFG] install REFUSED - product.py: no sha256 in the manifest" in logs, (asked, logs))
 check("noknok_install is imported only where it is used (no boot cost)",
       not any(l.startswith(("import noknok_install", "from noknok_install")) for l in src.splitlines()))
 

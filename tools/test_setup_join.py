@@ -178,7 +178,8 @@ pending = ns["pending"]
 def provision(ssid, force=False):
     pending["ready"] = False
     pending.pop("join_id", None)
-    return ns["_do_provision"](ssid, "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "lamp", None, force)
+    return ns["_do_provision"](ssid, "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "lamp", None, force,
+                               manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 
 Radio.scan_fails = False
 Radio.scan = [Net("Home", -50)]
@@ -331,7 +332,8 @@ before_ap()
 def provision_with(join_id):
     pending["ready"] = False
     return ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "lamp", None,
-                               False, join_id)
+                               False, join_id,
+                               manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 
 sys.modules["microcontroller"].cpu = types.SimpleNamespace(uid=b"\x01\x02")
 Radio.connected = False

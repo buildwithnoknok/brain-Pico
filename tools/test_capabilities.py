@@ -117,19 +117,23 @@ print("\nDEV-268: provision checks requires")
 ns["pending"].clear()
 pins = dict(PICOHUB, usb=None)
 r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "multicolor-lamp-16x-v1",
-                        requires=["usb_host"])
+                        requires=["usb_host"],
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("setup AP, needs usb_host, brain has none -> brain_lacks, missing [usb_host]",
       r.get("accepted") is False and r.get("reason") == "brain_lacks"
       and r.get("missing") == ["usb_host"], r)
 check("... credentials NOT handed to the join loop", not ns["pending"].get("ready"), ns["pending"])
-r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1", requires=[])
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1", requires=[],
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("setup AP, requires [] -> accepted (setup)", r.get("accepted") is True and r["mode"] == "setup", r)
 ns["pending"].clear()
-r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1")
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "button-light-v1",
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("older app (no requires) -> accepted, no check", r.get("accepted") is True, r)
 ns["pending"].clear()
 pins = dict(PICOHUB)
-r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "x-v1", requires=["usb_host", "ble"])
+r = ns["_do_provision"]("Home", "pw", "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "x-v1", requires=["usb_host", "ble"],
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("needs usb_host + ble, brain has usb_host -> missing [ble] only",
       r.get("reason") == "brain_lacks" and r.get("missing") == ["ble"], r)
 
@@ -139,7 +143,8 @@ ns["load_wifi_credentials"] = lambda: {"ssid": "Home"}
 ns["nk"].store = lambda: types.SimpleNamespace(set=lambda k, v: saved.append(k) or True)
 pins = dict(PICOHUB, usb=None)
 r = ns["_do_provision"](None, None, "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py", None, "multicolor-lamp-16x-v1",
-                        requires=["usb_host"])
+                        requires=["usb_host"],
+                       manifest_url="https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json")
 check("home WiFi product switch, brain lacks usb_host -> refused, no switch parked",
       r.get("reason") == "brain_lacks" and not saved, (r, saved))
 

@@ -81,8 +81,8 @@ def mode_off(host):
     for op in ("factory_reset", "modules.search", "log.get"):
         check("%s does not exist" % op, op not in h["ops"] and
               rpc(host, op)[0].get("error") == "unknown op: " + op)
-    r = rpc(host, "provision", product_id="bench-controls-off", script_url="https://raw."
-            "githubusercontent.com/buildwithnoknok/poc/main/scripts/bench_does_not_exist.py")[0]
+    r = rpc(host, "provision", product_id="bench-controls-off", manifest_url="https://raw."
+            "githubusercontent.com/buildwithnoknok/poc/main/manifests/bench_does_not_exist.json")[0]
     check("product switch refused", r["ok"] is False and r.get("error") == "controls off", r)
     time.sleep(5)
     h2 = rpc(host, "hello")[0]

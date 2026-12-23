@@ -58,6 +58,7 @@ SRC = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read()
 PASSWORD = 'Geheim"Wort\\77'
 POP = "918273"
 GOOD_URL = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/p.py"
+GOOD_MANIFEST = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/p.json"
 fails = 0
 
 
@@ -138,7 +139,7 @@ for label, env in (("key missing", {}), ("= 0", {"NOKNOK_APP_CONTROLS": 0}),
     check("hello.controls false, ops not listed",
           h["ok"] and h["controls"] is False and not set(NEW_OPS) & set(h["ops"]), h)
     check("ops answer unknown op", all(b.call(op)["error"] == "unknown op: " + op for op in NEW_OPS))
-    r = b.call("provision", script_url=GOOD_URL, product_id="other-v1")
+    r = b.call("provision", script_url=GOOD_URL, manifest_url=GOOD_MANIFEST, product_id="other-v1")
     check("product switch refused: controls off",
           r["ok"] is False and r["accepted"] is False and r["error"] == "controls off", r)
     b.after_reply()
@@ -149,7 +150,7 @@ for label, env in (("key missing", {}), ("= 0", {"NOKNOK_APP_CONTROLS": 0}),
 b = brain()
 sys.modules["wifi"].radio.ap_active = True
 b.ns["_scan_cache"] = None
-r = b.call("provision", ssid="Home", password=PASSWORD, script_url=GOOD_URL)
+r = b.call("provision", ssid="Home", password=PASSWORD, script_url=GOOD_URL, manifest_url=GOOD_MANIFEST)
 check("off: first setup on the hotspot still works", r["ok"] and r["mode"] == "setup", r)
 sys.modules["wifi"].radio.ap_active = False
 r = b.call("reboot")
@@ -186,7 +187,7 @@ check("... then wipes everything and restarts",
       and b.did == ["files", "reset"], (b.did, list(b.store.d)))
 
 b = brain(**ON)
-r = b.call("provision", script_url=GOOD_URL, product_id="other-v1")
+r = b.call("provision", script_url=GOOD_URL, manifest_url=GOOD_MANIFEST, product_id="other-v1")
 b.after_reply()
 check("product switch accepted, request saved, restart",
       r["ok"] and r["mode"] == "switch" and b.store.d["switch"]["product_id"] == "other-v1"
