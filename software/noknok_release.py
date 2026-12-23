@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# noknok_release.py - DEV-395: the noknok release this brain is on, and what a release contains.
+#
+# A release is one tested set: the brain image, CircuitPython and the firmware of every module. One
+# file, release.json, lists every part (format: Ecosystem software/release-record.md).
+#
+#   rec  = load(data)                   check and read a release record
+#   rows = collect(c, rec)              the modules that are there, as rows
+#   todo = differs(rec, rows, brain)    the parts that are not at the release; [] = nothing to do
+#   finish(rec, rows, brain)            LAST step of an install: stores the release number, and
+#                                       refuses while a part still differs
+#   product_problem(need, have)         can a product with this `noknok` field run here?
+#
+# Nothing here downloads or installs (DEV-396). check_signature() is the one place for the signature
+# check and does NOT check anything yet (DEV-397): do not install from a record before it does.
+#
+# Imported only where a product or a release is installed, never on a normal start (ADR-016).
+
+import json
+import noknok as nk
+
+__version__ = "1.0.0"
+
+FORMAT = 1
+MAX_RECORD = 8 * 1024           # a 7 KB manifest once failed to download for lack of memory
+KEY = "release"                 # Store; not in Conductor._RESET_KEYS: a factory reset keeps the parts
+UNKNOWN = "unknown"
+
+
+class ReleaseError(Exception):
+    pass
+
+
+# -- version numbers ----------------------------------------------------------------------
+
+def vtuple(v, least=2):
+    """"2.1" -> (2, 1, 0), "2.1.3" -> (2, 1, 3). None if it is not a version number."""
+    if not isinstance(v, str):
+        return None
+    p = v.split(".")
+    if not least <= len(p) <= 3:
+        return None
+    for x in p:
+        if not 1 <= len(x) <= 4 or any(ch not in "0123456789" for ch in x):
+            return None
+    return tuple([int(x) for x in p] + [0] * (3 - len(p)))
+
+
+def installed():
+    """The release number this brain is on, or "unknown" (never brought to a release)."""
+    v = nk.store().get(KEY)
+    return v if vtuple(v, 3) else UNKNOWN
+
+
+def product_problem(need, have):
+    """None = a product with the manifest field `noknok` = `need` runs on release `have`, else
+    (code, text). No field = no demand. Same major, and at least the release it names."""
+    if need is None:
+        return None
+    n = vtuple(need)
+    if n is None:
+        return "release_bad", "the product's noknok field is not a release number: %r" % (need,)
+    h = vtuple(have, 3)
+    if h is None:
+        return "release_unknown", ("the product needs noknok %s and this brain does not know its "
+                                   "release: update the brain first" % need)
+    if n[0] != h[0]:
+        return "release_major", ("the product is made for noknok %d.x and this brain is on %s"
+                                 % (n[0], have))
+    if h < n:
+        return "release_too_old", ("the product needs noknok %s and this brain is on %s: update "
+                                   "the brain first" % (need, have))
+    return None
+
+
+# -- the record ---------------------------------------------------------------------------
+
+def check_signature(data, sig):
+    """DEV-397 builds the check here (kind "release", ADR-018): raise ReleaseError if `sig` is not
+    valid for `data`, return True if it is. Until then nothing is checked, hence False."""
+    return False
+
+
+def _part(name, e, layout):
+    if not isinstance(e, dict):
+        raise ReleaseError("%s: not an entry" % name)
+    if vtuple(e.get("version")) is None:
+        raise ReleaseError("%s: bad version" % name)
+    size = e.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        raise ReleaseError("%s: bad size" % name)
+    for k, n in (("sha256", 64), ("crc32", 8)):
+        v = e.get(k)
+        if k == "crc32" and not layout:
+            continue                                # only modules and bootloaders use it
+        if not isinstance(v, str) or len(v) != n or any(ch not in "0123456789abcdef" for ch in v):
+            raise ReleaseError("%s: bad %s" % (name, k))
+    if not isinstance(e.get("url"), str) or not e["url"].startswith("https://"):
+        raise ReleaseError("%s: bad url" % name)
+    if layout:
+        lay = e.get("layout", 0)
+        if lay is None and e.get("bus") == "usb":
+            return                                  # USB apps: one flash layout so far
+        if not isinstance(lay, int) or isinstance(lay, bool) or lay <= 0:
+            raise ReleaseError("%s: bad layout" % name)
+
+
+def load(data, sig=None):
+    """The record in `data` (the bytes of release.json) as a dict, every entry checked. Raises
+    ReleaseError. rec["signed"] says whether the signature was checked."""
+    if len(data) > MAX_RECORD:
+        raise ReleaseError("record larger than %d bytes" % MAX_RECORD)
+    signed = check_signature(data, sig) is True     # before the content is looked at
+    try:
+        rec = json.loads(bytes(data).decode("utf-8"))
+    except ValueError:
+        raise ReleaseError("record is not JSON")
+    if not isinstance(rec, dict) or rec.get("format") != FORMAT:
+        raise ReleaseError("record format is not %d" % FORMAT)
+    if vtuple(rec.get("noknok"), 3) is None:
+        raise ReleaseError("bad release number")
+    if vtuple(rec.get("circuitpython"), 3) is None:
+        raise ReleaseError("bad CircuitPython version")
+    for group in ("brain", "bootloaders", "modules"):
+        g = rec.get(group)
+        if not isinstance(g, dict):
+            raise ReleaseError("no %s list" % group)
+        for name in g:
+            _part("%s %s" % (group, name), g[name], group != "brain")
+    for name in rec["modules"]:
+        if rec["modules"][name].get("bus") not in ("i2c", "usb"):
+            raise ReleaseError("modules %s: bad bus" % name)
+    rec["signed"] = signed
+    return rec
+
+
+def module_specs(rec):
+    """{type: spec} in the shape firmware_report(), update_all() and the cache take."""
+    return rec["modules"]
+
+
+def stage1_specs(rec):
+    """{layout: spec} in the shape of noknok_main._resolve_stage1()."""
+    out = {}
+    for chip in rec["bootloaders"]:
+        s = dict(rec["bootloaders"][chip])
+        s["chip"] = chip
+        out[s["layout"]] = s
+    return out
+
+
+# -- what differs -------------------------------------------------------------------------
+
+def platform():
+    """This brain's key in the record's `brain` list, or None (no image for this board)."""
+    b = getattr(nk, "_board", None)
+    s = b.summary() if b is not None else {}
+    if s.get("family") == "esp32s3":
+        return "esp32s3"
+    return "pico2w" if s.get("id") == "raspberry_pi_pico2_w" else None
+
+
+def collect(c, rec, read_layout=False):
+    """One row per module that is there: firmware_report() with the strict flash-layout gate, plus
+    the bootloader version when it is known. read_layout=True asks a module for an unknown layout
+    (slow, it visits its bootloader)."""
+    rows = c.firmware_report(module_specs(rec), read_layout=read_layout, strict_layout=True)
+    for r in rows:
+        m = c.by_uid(r["uid"]) if r.get("uid") else None
+        r["bootloader"] = getattr(m, "bootloader", None)
+    return rows
+
+
+def _row(part, name, have, want, uid=None, blocked=None):
+    return {"part": part, "name": name, "uid": uid, "installed": have, "release": want,
+            "blocked": blocked}
+
+
+def differs(rec, rows, brain):
+    """The parts that are not at release `rec`, brain image last (the install order). `brain` =
+    {"platform", "version", "circuitpython"}. A row with "blocked" (plain text) must not be
+    installed. A part NEWER than the release is left alone: within a major everything is backward
+    compatible, and a downgrade is never done here. Modules that are not there are not judged."""
+    out, boots = [], stage1_specs(rec)
+    for r in rows:
+        bl = r.get("bootloader")
+        spec = boots.get(bl[4]) if bl and len(bl) > 4 else None
+        if spec and tuple(bl[1:4]) < vtuple(spec["version"]):
+            out.append(_row("bootloader", r["type"], "%d.%d.%d" % tuple(bl[1:4]), spec["version"],
+                            r.get("uid")))
+        spec = rec["modules"].get(r["type"])
+        if spec is None:
+            out.append(_row("module", r["type"], r.get("installed"), None, r.get("uid"),
+                            "this module type is not in release %s" % rec["noknok"]))
+            continue
+        have = vtuple(r.get("installed"))
+        want = vtuple(spec["version"])
+        if have is not None and have >= want:
+            continue
+        why = r.get("blocked")
+        if not why and not r.get("needs_update"):
+            why = r.get("reason") or "cannot be updated"
+        if r.get("bus") == "i2c" and r.get("layout_installed") is None and not r.get("layout_read"):
+            why = "flash layout not known yet"
+        if not why and r.get("bus") == "i2c" and r.get("layout_installed") != spec["layout"]:
+            why = "flash layout %s, image is layout %s" % (r.get("layout_installed"), spec["layout"])
+        out.append(_row("module", r["type"], r.get("installed"), spec["version"], r.get("uid"), why))
+    e = rec["brain"].get(brain.get("platform"))
+    if e is None:
+        out.append(_row("brain", brain.get("platform"), brain.get("version"), None, None,
+                        "release %s has no image for this brain" % rec["noknok"]))
+    else:
+        have, cp = vtuple(brain.get("version")), vtuple(brain.get("circuitpython"))
+        if have is None or have < vtuple(e["version"]) or cp is None \
+                or cp < vtuple(rec["circuitpython"]):
+            out.append(_row("brain", brain["platform"], brain.get("version"), e["version"]))
+    return out
+
+
+def finish(rec, rows, brain):
+    """Store the release number: the LAST step, with `rows` read again after the install. Returns
+    [] when stored, else the parts that still differ (the old number stays). OSError if the Store
+    did not take it."""
+    left = differs(rec, rows, brain)
+    if left:
+        return left
+    old = installed()
+    if old != rec["noknok"] and not nk.store().set(KEY, rec["noknok"]):
+        nk.store().stage(KEY, old)                  # RAM must not claim what flash does not hold
+        raise OSError("release number not saved")
+    return []

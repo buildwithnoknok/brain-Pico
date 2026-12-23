@@ -1,0 +1,102 @@
+{
+ "format": 1,
+ "noknok": "2.0.0",
+ "circuitpython": "11.0.0",
+ "brain": {
+  "esp32s3": {
+   "version": "0.90",
+   "size": 1700000,
+   "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+   "url": "https://github.com/buildwithnoknok/brain-Pico/releases/download/brain-0.90/noknok-brain-0.90-esp32s3.bin"
+  },
+  "pico2w": {
+   "version": "0.90",
+   "size": 1700000,
+   "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+   "url": "https://github.com/buildwithnoknok/brain-Pico/releases/download/brain-0.90/noknok-brain-0.90-pico2w.bin"
+  }
+ },
+ "bootloaders": {
+  "CH32V003": {
+   "version": "1.2.0",
+   "layout": 2,
+   "size": 2984,
+   "crc32": "5b0f52d3",
+   "sha256": "b4c909fb8df8a0ba9cf346cc75bf003482acd8dded0435433b3c327e214b3dcd",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-bootloader/a98d79015d962ef89b09ea647d930e16f139fba1/firmware/bin/noknok_stage1.bin"
+  },
+  "CH32V203": {
+   "version": "2.1.0",
+   "layout": 4,
+   "size": 5892,
+   "crc32": "473f5642",
+   "sha256": "58c5b8f8688a3839afa9fae7c93d1cbd6970a45582f9020bcf35a57524399676",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-USB-bootloader/e26416b1d2ba3f88256e7c3994100f4dfb58635d/firmware/bin/noknok_usb_stage1.bin"
+  }
+ },
+ "modules": {
+  "buzzer": {
+   "bus": "i2c",
+   "version": "3.6.0",
+   "layout": 2,
+   "size": 3048,
+   "crc32": "7a9ab395",
+   "sha256": "4451f38ccf154effc922d7486ea6834159c728050ce3760431257b75b4e01de8",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-buzzer/78039cf3a39d7d52e0babb7ecfe74298df8f938a/firmware/bin/buzzer_firmware.bin"
+  },
+  "display": {
+   "bus": "i2c",
+   "version": "0.8.0",
+   "layout": 2,
+   "size": 5700,
+   "crc32": "a6eba900",
+   "sha256": "22a6641cf5c3a844129f7e8c03fdffa5a79c91db3d7a6be20c9face6e320252f",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-1.42-display/fe6fd4ece4c96dc1604efcc744cd7843d40bf193/firmware/bin/display_firmware.bin"
+  },
+  "knob": {
+   "bus": "i2c",
+   "version": "2.4.0",
+   "layout": 2,
+   "size": 2764,
+   "crc32": "94bb1c7d",
+   "sha256": "6a8d9eb01627e02398663f067e1d3e0e591ac87ba154811dd725b3b367240bb5",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-knob/5187b7c934715cae51d62ce19e2dd316ee7b2c7b/firmware/bin/knob_firmware.bin"
+  },
+  "led_button": {
+   "bus": "i2c",
+   "version": "2.5.0",
+   "layout": 2,
+   "size": 3200,
+   "crc32": "9f52fed7",
+   "sha256": "8af4fc09547f3c23397d3995abcd87f03fa8fd3a75cd62d7f3b05fb857acda31",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-ledbutton/8a69ea89d3ea9fbfacf867df5fc72e16f1f03688/firmware/bin/keyboard_firmware.bin"
+  },
+  "picohub": {
+   "bus": "i2c",
+   "version": "0.4.1",
+   "layout": 3,
+   "size": 17640,
+   "crc32": "a04c3d52",
+   "sha256": "8a712f0c47c4b38c806aa084b36e3ba2892bffdbb2067b60fe32553e40efa22f",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-I2C-picohub-MOD-0011/0d44e3036996c939d8ca5d20bbe39e90edd1739a/firmware/bin/picohub.bin"
+  },
+  "usb_leds": {
+   "bus": "usb",
+   "version": "1.9.0",
+   "layout": null,
+   "size": 6780,
+   "crc32": "59cb8360",
+   "sha256": "2bed7af84938f1bc1b579fcd50f2e8a6318f0315774124f4f4d1ba2fbed0771c",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-usb-led/81f20cc82fbc36a077640d1e154d8f4d33535756/firmware/bin/noknok_leds.bin"
+  },
+  "usb_leds_16x": {
+   "bus": "usb",
+   "version": "2.3.0",
+   "layout": null,
+   "size": 8840,
+   "crc32": "a563909a",
+   "sha256": "46e5bf056bee955bee8407af523aff98c8ae15129ef547e4a55fc52d8eb35d99",
+   "url": "https://raw.githubusercontent.com/buildwithnoknok/module-usb-led-16x/c2d568508d5e6bd5dede7cde9e19983b33b73969/firmware/bin/noknok_leds.bin"
+  }
+ }
+}

@@ -30,7 +30,7 @@ $ErrorActionPreference = "Stop"
 $src = Join-Path $PSScriptRoot "..\software"
 
 # The libraries code.py and products import. Add new library files here.
-$libs = @("noknok.py", "noknok_board.py", "noknok_rpc.py", "noknok_usb.py", "module_flasher.py", "noknok_fetch.py", "noknok_feeds.py", "noknok_clock.py", "noknok_install.py",
+$libs = @("noknok.py", "noknok_board.py", "noknok_rpc.py", "noknok_usb.py", "module_flasher.py", "noknok_fetch.py", "noknok_feeds.py", "noknok_clock.py", "noknok_install.py", "noknok_release.py",
           # DEV-283: the body of code.py (code.py itself is a stub that imports it)
           "noknok_main.py", "noknok_controls.py", "noknok_fit.py", "noknok_signal.py", "noknok_alerts.py",
           # DEV-248: third-party boards library (core + drivers), imported by products that use it

@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.89 (Sam): DEV-395 - noknok releases: `hello` has `release` (the number stored by noknok_release.finish(), or
+#   "unknown"). A product manifest may name the release it needs (`noknok`): on an older or unknown brain, or one of
+#   another major, the install is refused with the reason; `provision` refuses at once when the app sends `noknok`.
 # v0.88 (Sam): DEV-408 - a brain whose saves are refused although its drive is hidden (boot.py did not hide it at
 #   the last hard reset) restarts itself once per power-on (nvm[26]) and carries on with the pending switch,
 #   update check or download; still refused = alert E5. Tested at every start with an empty write window.
@@ -671,7 +674,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.88"
+CODE_VERSION = "0.89"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1447,7 +1450,7 @@ def install_product(manifest_url):
         event("[CFG] %s install FAILED - manifest unavailable" % _download_code())
         return False
     try:
-        plan = ni.plan_manifest(m)
+        plan = ni.plan_manifest(m, manifest_url)
     except ni.InstallError as e:
         log(f"[install] REFUSED: {e}")
         event(f"[CFG] install REFUSED - {e}")
@@ -1488,6 +1491,12 @@ def _device_state():
         return "halted"                  # DEV-389: a needed module cannot run the product
     return "provisioned"
 
+def _release():
+    """DEV-395: the noknok release this brain was brought to, "unknown" before the first one.
+    Key and writer: noknok_release (not imported here, ADR-016)."""
+    v = nk.store().get("release")
+    return v if isinstance(v, str) and v else "unknown"
+
 def _h_hello(args, msg):
     """Who am I, what am I running, can you reach me later. Open op.
     DEV-141: args.ack = the join_id the app just got back from provision ->
@@ -1515,6 +1524,7 @@ def _h_hello(args, msg):
                      "noknok_usb": usb_v,
                      "rpc": rpc.__version__,
                      "circuitpython": sys.version.split(" on ")[0]},
+        "release": _release(),            # DEV-395
         "online": bool(wifi.radio.connected),
         "ap": bool(wifi.radio.ap_active),
         "config": _config_status(),     # DEV-74: pins in use + problems (app: "setup incomplete")
@@ -1962,7 +1972,7 @@ def _h_wifi_scan(args, msg):
 
 def _do_provision(ssid, password, script_url, module_firmware, product_id,
                   config_defaults=None, force=False, join_id=None, requires=None,
-                  manifest_url=None):
+                  manifest_url=None, noknok=None):
     """Two situations, one op:
     - On the setup AP: hand the credentials to run_ap_provisioning()'s loop,
       which stops the AP, verifies the join, saves and hard-resets (as today).
@@ -1987,6 +1997,13 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     if bad:
         log(f"[cfg] product source not allowed: {bad}")
         return {"accepted": False, "reason": "source_not_allowed", "url": bad}
+    if noknok is not None:                           # DEV-395; the install checks it again
+        import noknok_install as ni
+        why = ni.release_problem(noknok, manifest_url)
+        if why:
+            log(f"[cfg] product {product_id or '?'} refused: {why[1]}")
+            return {"accepted": False, "reason": why[0], "needs": noknok,
+                    "release": _release(), "detail": why[1]}
     # Setup mode = hotspot up, or (DEV-324) setup mode with BLE only (NOKNOK_HOTSPOT = 0).
     if wifi.radio.ap_active or _hotspot_up is not None:
         if not ssid:
@@ -2098,7 +2115,8 @@ def register_ops():
     d.register("provision", lambda a, m: _do_provision(
         a.get("ssid"), a.get("password"), a.get("script_url"),
         a.get("module_firmware"), a.get("product_id"), a.get("config_defaults"),
-        bool(a.get("force")), a.get("join_id"), a.get("requires"), a.get("manifest_url")))
+        bool(a.get("force")), a.get("join_id"), a.get("requires"), a.get("manifest_url"),
+        a.get("noknok")))
     d.register("wifi.scan", _h_wifi_scan)          # DEV-100
     import noknok_tp_rpc                          # DEV-249/283: thirdparty.* ops (.mpy)
     noknok_tp_rpc.register(d, nk, rpc, log, event)
@@ -3914,7 +3932,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_fetch", "noknok_fit", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_fetch", "noknok_fit", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4146,7 +4164,7 @@ def _park_refetch_manifest(manifest_url):
         if m is None:
             log("[crash] could not read the published manifest — staying parked")
             return
-        plan = ni.plan_manifest(m)
+        plan = ni.plan_manifest(m, manifest_url)
         del m
         rec = ni.record() or {}
         if rec.get("src") == manifest_url and rec.get("fp") == ni.fingerprint(plan):

@@ -4,6 +4,19 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.89, noknok_release 1.0.0 (new), noknok_install 1.3.0 - 2026-12-23
+
+- DEV-395 - **noknok releases, first part.** A release is one tested set of brain image and module firmware, listed in
+  one file (`release.json`, format: Ecosystem `software/release-record.md`). New `noknok_release.py` reads and checks a
+  record, lists exactly the parts that differ from it and stores the release number last (Store key `release`, kept by a
+  factory reset). A module with another or unknown flash layout is listed as blocked. `hello` has the new field
+  `release`: the number, or `unknown`. A product manifest can name the oldest release it runs on (`noknok`): an older
+  brain, one of another major or one with an unknown release refuses the install with the reason, and `provision` answers
+  `release_too_old` / `release_major` / `release_unknown` / `release_bad` when the app sends the field. Manifests without
+  it install as before. **Nothing is installed from a record yet, and its signature is not checked yet** (`signed` is
+  false); module versions still come from each `firmware/index.json`. Host-tested only, not run on a brain yet. Host
+  test: `tools/test_dev395_release.py`. Breaking: no.
+
 ## code.py 0.88, noknok 1.51 - 2026-12-23
 
 - DEV-408 - **A brain that cannot save because a computer owns its drive restarts itself once and carries on.** Only

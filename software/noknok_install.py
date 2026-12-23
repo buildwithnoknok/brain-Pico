@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -147,9 +147,23 @@ def manifest_optional(m):
     return sorted(types("modules_optional") - types("modules_required"))[:MAX_BOARDS]
 
 
-def plan_manifest(m):
+def release_problem(need, src=None):
+    """DEV-395: None, or (code, text) when this brain's noknok release does not fit the manifest's
+    `noknok` field. A manifest from a maker's own source (NOKNOK_DEV_SOURCES) is not checked: on
+    the bench a product may need parts that are not released yet."""
+    if need is None or (isinstance(src, str) and not src.startswith(POC_MAIN)):
+        return None
+    import noknok_release as nr
+    return nr.product_problem(need, nr.installed())
+
+
+def plan_manifest(m, src=None):
     """The install plan from a product manifest's files[]. Raises InstallError. The product.py
-    entry also carries the manifest's fixed board addresses ("boards", DEV-367)."""
+    entry also carries the manifest's fixed board addresses ("boards", DEV-367). `src` = the
+    manifest's URL. DEV-395: refused when the product needs another noknok release."""
+    bad = release_problem(m.get("noknok") if isinstance(m, dict) else None, src)
+    if bad:
+        raise InstallError(bad[1])
     files = m.get("files") if isinstance(m, dict) else None
     if not isinstance(files, list) or not files:
         raise InstallError("manifest has no files")
