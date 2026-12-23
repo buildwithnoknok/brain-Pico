@@ -660,7 +660,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.84"
+CODE_VERSION = "0.85"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1393,9 +1393,28 @@ def _join_reason(err):
         return "auth"
     if "no network" in e or "not found" in e:
         return "not_found"
-    if "timeout" in e or "timed out" in e:
+    if "timeout" in e or "timed out" in e or e.endswith("unknown failure 1"):
+        # DEV-411: "Unknown failure 1" = CircuitPython's join deadline ran out
+        # (WIFI_RADIO_ERROR_UNSPECIFIED). The Pico 2 W radio reports a wrong
+        # password this way: it never says "Authentication failure".
         return "timeout"
     return "other"
+
+# DEV-411: weakest signal (dBm) at which a join that only times out is taken as
+# a wrong password. Below it, a weak link is as likely as a typo.
+AUTH_GUESS_RSSI = -75
+
+def _timeout_means_auth(ssid, reasons):
+    """DEV-411: True when every join attempt timed out on a network the boot
+    scan saw with a good signal. On the Pico 2 W that is how a wrong password
+    shows (the ESP32-S3 says "Authentication failure" itself). A network the
+    scan did not see (hidden, forced) or a weak one keeps the reason timeout."""
+    if not reasons or any(r != "timeout" for r in reasons):
+        return False
+    for n in _scan_cache or ():
+        if n.get("ssid") == ssid:
+            return n.get("rssi", -127) >= AUTH_GUESS_RSSI
+    return False
 
 # ── Script download ────────────────────────────────────────────────────────────
 
@@ -2568,6 +2587,8 @@ def run_ap_provisioning():
         # re-entering credentials in the app.
         joined = False
         reason = None
+        reasons = []
+        detail = None
         attempts = 0
         for attempt in range(1, 4):
             attempts = attempt
@@ -2577,8 +2598,14 @@ def run_ap_provisioning():
                 joined = True
                 break
             reason = _join_reason(_wifi_error)
+            detail = _wifi_error
+            reasons.append(reason)
             if reason == "auth":
                 break               # a wrong password does not get better (DEV-100)
+            if attempt >= 2 and _timeout_means_auth(ssid, reasons):
+                reason = "auth"     # DEV-411: Pico 2 W wrong password = time-outs only
+                detail = "%s (timed out twice on a strong network: wrong password?)" % detail
+                break
             if attempt < 3:
                 time.sleep(3)
 
@@ -2614,7 +2641,7 @@ def run_ap_provisioning():
             # the CYW43 radio in a state where AP mode no longer works.
             log(f"[ap] WiFi join failed ({reason}, {attempts} attempt(s)) — "
                 "restarting hotspot for retry")
-            _join_failed(ssid, reason, attempts, _wifi_error)
+            _join_failed(ssid, reason, attempts, detail)
             pending["ready"] = False
             time.sleep(1)
             # loop back to top -> start_ap again

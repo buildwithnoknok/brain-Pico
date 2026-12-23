@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.85 - 2026-12-23
+
+- DEV-411 - **A wrong WiFi password during setup now gets the password text on the Pico 2 W.** CircuitPython on the
+  Pico 2 W never says "Authentication failure": with a wrong password the join just runs out of time and raises
+  `Unknown failure 1`. That is now read as a time-out. When two attempts time out on a network the boot scan saw at
+  -75 dBm or better, the brain reports `setup.last_join.reason = auth` (code E2) and stops after 2 attempts instead of 3,
+  so the customer waits about 33 s instead of 51 s. A weak or hidden network keeps `timeout`. The ESP32-S3 is unchanged:
+  it reports the wrong password itself. Breaking: no.
+
 ## code.py 0.84 + noknok 1.50 + noknok_rpc 0.7.4 - 2026-12-21
 
 - DEV-212 - **Alerts with stable codes, and a parked product that says why.** New `noknok_alerts.py`; codes and fields are

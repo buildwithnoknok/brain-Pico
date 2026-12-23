@@ -40,7 +40,9 @@ portal setup page). This is the app ↔ brain contract.
   and saves the credentials only after a successful join. On failure nothing is saved,
   the device plays its alert, and `noknok-setup-xxxx` comes back with `hello` →
   `setup.last_join {join_id, ok:false, reason}`: `auth` (wrong password), `not_found`,
-  `timeout`, `other`, or `not_saved` (drive open to a PC). RAM only: a power cut
+  `timeout`, `other`, or `not_saved` (drive open to a PC). The Pico 2 W never reports a
+  wrong password itself, the join only times out; so two time-outs on a network the boot
+  scan saw at -75 dBm or better are reported as `auth` (`detail` says so, DEV-411). RAM only: a power cut
   forgets it (the app sees the uptime go backwards and says "restarted"). The brain cannot
   report success (it is gone from the hotspot), so the app treats "no failure within
   ~90 s" as success until DEV-70 can confirm on the home network.

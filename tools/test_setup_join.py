@@ -290,9 +290,25 @@ cases = [("ConnectionError: Authentication failure", "auth"),
          ("ConnectionError: No network with that ssid", "not_found"),
          ("TimeoutError: timed out", "timeout"),
          ("ConnectionError: Unknown failure 205", "other"),
+         ("ConnectionError: Unknown failure 1", "timeout"),     # DEV-411 (Pico 2 W)
+         ("ConnectionError: Unknown failure 15", "other"),
          (None, "other")]
 for err, want in cases:
     check("%-44r -> %s" % (err, want), jr(err) == want, jr(err))
+
+print("\nDEV-411: time-outs on a strong network = wrong password (Pico 2 W)")
+tma = ns["_timeout_means_auth"]
+saved_cache = ns["_scan_cache"]
+ns["_scan_cache"] = [{"ssid": "Home", "rssi": -55, "open": False},
+                     {"ssid": "Far", "rssi": -82, "open": False}]
+check("two time-outs, strong network -> auth", tma("Home", ["timeout", "timeout"]) is True)
+check("one 205 among them -> not auth", tma("Home", ["other", "timeout"]) is False)
+check("weak network (-82 dBm) -> not auth", tma("Far", ["timeout", "timeout"]) is False)
+check("network not in the scan (hidden/forced) -> not auth", tma("Gone", ["timeout", "timeout"]) is False)
+check("no attempts -> not auth", tma("Home", []) is False)
+ns["_scan_cache"] = None
+check("no scan at all -> not auth", tma("Home", ["timeout", "timeout"]) is False)
+ns["_scan_cache"] = saved_cache
 
 print("\na failed join is remembered and signalled")
 alerts = []
