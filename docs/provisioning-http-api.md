@@ -473,7 +473,7 @@ Customer wording lives in the app and on the public troubleshooting page, not he
 | E2 | wifi_auth | brain | setup join `auth` | alert |
 | E3 | no_internet | brain | joined, but DNS or the download host unreachable | alert + event |
 | E4 | download_failed | brain | product, index or firmware download failed | alert + event |
-| E5 | save_failed | brain | `not_saved`, filesystem read-only | alert + event |
+| E5 | save_failed | brain | `not_saved`, filesystem read-only; since code.py 0.88 also: saving still refused after the brain restarted once for it (`detail` = the reason) | alert + event |
 | E6 | product_parked | brain | three crash strikes (`park.reason` says why) | alert + event |
 | E7 | wifi_join_failed | brain | setup join `timeout` / `other` | alert |
 | E10 | module_missing | brain | a module or board of the saved set did not answer; the product runs | alert + event |

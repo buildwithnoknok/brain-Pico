@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.88 (Sam): DEV-408 - a brain whose saves are refused although its drive is hidden (boot.py did not hide it at
+#   the last hard reset) restarts itself once per power-on (nvm[26]) and carries on with the pending switch,
+#   update check or download; still refused = alert E5. Tested at every start with an empty write window.
 # v0.87 (Sue): DEV-365 - a product installs only from its manifest, and every files[] entry needs size and sha256
 #   (ADR-015, level I2). `provision` and /connect without `manifest_url` answer `manifest_required`; the single-file
 #   download, the built-in fallback SCRIPT_URL and the WiFi form of the setup page are gone. A brain set up long ago
@@ -668,7 +671,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.87"
+CODE_VERSION = "0.88"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -3348,8 +3351,64 @@ def _software_reset():
     except Exception:
         return False
 
+# ── Writes refused although the drive is hidden (DEV-408) ─────────────────────
+# Only boot.py can hide the CIRCUITPY drive, and it runs only after a HARD reset. If it did
+# not run or stopped early at the last one (safe mode, a file or setting that came later), a
+# USB host may own the drive: every save is refused until the next hard reset, also after soft
+# reloads. So the brain makes that reset itself, ONCE per power-on: the marker stays set until
+# a real power-on, because the USB host can take the drive again after a check that was fine.
+WFIX_NVM_INDEX = 26                  # one byte: 0x5C = restarted for it, 0x5D = also reported
+WFIX_DONE      = 0x5C
+WFIX_REPORTED  = 0x5D
+_fs_fault = None                     # why saving is impossible (alert E5), None = fine
+
+def _wfix_clear():
+    try:
+        if microcontroller.nvm[WFIX_NVM_INDEX] in (WFIX_DONE, WFIX_REPORTED):
+            microcontroller.nvm[WFIX_NVM_INDEX] = 0
+    except Exception:
+        pass
+
+def _heal_writes(probe=False, before=None):
+    """Restart once if the last save was refused. probe=True: open and close an empty write
+    window first (nothing is written). before(): runs right before the restart, to keep a
+    pending job. Returns True when saving works or the drive is visible on purpose."""
+    global _fs_fault
+    if nk.usb_drive_visible():           # maker mode: the PC owns the drive
+        return True
+    if probe:
+        with nk.writable():
+            pass
+    _fs_fault = nk.fs_refused
+    if _fs_fault is None:
+        return True
+    try:
+        mark = microcontroller.nvm[WFIX_NVM_INDEX]
+        if mark not in (WFIX_DONE, WFIX_REPORTED):
+            microcontroller.nvm[WFIX_NVM_INDEX] = WFIX_DONE
+            if microcontroller.nvm[WFIX_NVM_INDEX] == WFIX_DONE:     # no marker, no restart
+                if before is not None:
+                    before()
+                event("[FS] saving refused (%s) - restarting once" % _fs_fault)
+                _release_conductor()
+                time.sleep(0.5)
+                nk.hard_reset()          # radio off first (DEV-172)
+        elif mark == WFIX_DONE:
+            microcontroller.nvm[WFIX_NVM_INDEX] = WFIX_REPORTED
+            event("[FS] E5 saving still refused after a restart (%s)" % _fs_fault)
+    except Exception as e:
+        log(f"[fs] self-heal skipped ({e!r})")
+    return False
+
+def _ota_check_again():
+    """Forget today's update check: its downloads could not be saved (DEV-408)."""
+    microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
+
 def _download_code():
-    """After a failed download: E3 when the internet cannot be reached, else E4."""
+    """After a failed download: E5 when it could not be saved, E3 when the internet cannot
+    be reached, else E4."""
+    if nk.fs_refused:
+        return "E5"
     try:
         socketpool.SocketPool(wifi.radio).getaddrinfo("raw.githubusercontent.com", 443)
         return "E4"
@@ -3369,6 +3428,8 @@ def _alert_rows():
         import noknok_fit
         want[noknok_fit.HALT_CODES[_fit["reason"]]] = ",".join(
             r["type"] for r in _fit["too_old"] + _fit["stuck"])
+    if _fs_fault:
+        want["E5"] = _fs_fault           # DEV-408
     if _last_join and not _last_join.get("ok"):
         want[al.join_code(_last_join.get("reason"))] = _last_join.get("reason") or ""
     problems = (_config_status() or {}).get("problems")
@@ -4330,6 +4391,7 @@ def _main():
         try:                             # DEV-154: a real replug grants fresh safe-mode restarts
             if microcontroller.cpu.reset_reason == microcontroller.ResetReason.POWER_ON:
                 _sm_clear()
+                _wfix_clear()            # DEV-408
         except Exception:
             pass
         fast = _fast_boot_wanted()       # DEV-388: no reload on the fast path
@@ -4366,6 +4428,8 @@ def _main():
         "writable in short windows only" if not nk.usb_drive_visible()
         else "owned by the PC",
         nk.store().backend))
+    if not _heal_writes(probe=True):     # DEV-408: the line above is the setting, this is the test
+        log("[fs] but saving is REFUSED: %s" % _fs_fault)
     nk.clean_tmp()
     _report_pin_config()                 # DEV-74: pins come only from settings.toml
 
@@ -4444,6 +4508,7 @@ def _main():
                 _set_crash_count(0)              # DEV-212: the strikes were the old product's
                 event("[CFG] product switched -> %s" % switch["script_url"].rsplit("/", 1)[-1])
             else:
+                _heal_writes(before=lambda: nk.store().set(SWITCH_STORE_KEY, switch))   # DEV-408
                 event("[CFG] %s product switch FAILED (download) — keeping the current product"
                       % _download_code())
                 _field_alerts.append("product switch failed")
@@ -4456,6 +4521,7 @@ def _main():
                 check_and_flash_modules(creds.get("module_firmware"))
             except Exception as e:
                 log(f"[fw] check_and_flash_modules error (ignored): {e!r}")
+            _heal_writes(before=_ota_check_again)    # DEV-408: before the due flag goes
             if nk.store().get(OTA_DUE_KEY):
                 nk.store().delete(OTA_DUE_KEY)   # DEV-388: this boot's check ran
             _release_conductor()
@@ -4475,6 +4541,7 @@ def _main():
             if install_product(creds.get("manifest_url")):
                 log("[boot] download OK — reloading to run product.py")
                 supervisor.reload()
+            _heal_writes()                       # DEV-408: the next start downloads again
             log("[boot] download failed — no product to run; offering setup "
                 "(credentials kept, retried on next boot)")
             run_ap_provisioning()

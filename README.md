@@ -174,6 +174,10 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
    downloaded product. If saves fail, read `boot_out.txt` — `fail-open` names the reason.
    (2 Oct 2026: an old `boot.py` that only knew `noknok.py` failed open on an `.mpy` brain
    exactly like this.)
+   `boot_out.txt` is only rewritten when `boot.py` runs: in CircuitPython safe mode it still shows the
+   text of an **earlier** start. `supervisor.runtime.safe_mode_reason` tells the truth.
+   Since code.py 0.88 (DEV-408) a brain that should hide its drive but finds saving refused restarts
+   once per power-on, then reports alert `E5`.
 
 **Maker / bench mode** (`NOKNOK_USB_DRIVE = 1`): the drive is visible and a PC may write
 it; the program then cannot write the filesystem (the Store still works), and provisioning

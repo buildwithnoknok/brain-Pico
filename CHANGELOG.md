@@ -4,6 +4,19 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.88, noknok 1.51 - 2026-12-23
+
+- DEV-408 - **A brain that cannot save because a computer owns its drive restarts itself once and carries on.** Only
+  `boot.py` can hide the drive, and only at a hard reset. When it did not run or stopped early at the last one, every save
+  failed with "Cannot remount path when visible via USB" until someone restarted the brain; seen once on an ESP32-S3.
+  Each start now tests saving with an empty write window, and an install, switch or update check that could not be saved
+  is tested again. If saving is refused the brain hard-resets once per power-on (marker `nvm[26]`) and keeps the pending
+  work. Still refused: alert `E5` with the reason, no further restart. Failed downloads that could not be saved are
+  reported as `E5`, not `E4`. The start log says when saving is really refused; before it only repeated the setting.
+  `noknok.fs_refused` holds the reason; `tools/pico.py put` prints it with the safe-mode state. A brain in CircuitPython
+  safe mode runs no `code.py`, so that case stays with `safemode.py`. Host-tested only, not run on a brain yet. Host test:
+  `tools/test_dev408_refused_writes.py`. Breaking: no.
+
 ## code.py 0.87, noknok_install 1.2.0, noknok_fetch 1.3.0 - 2026-12-23
 
 - DEV-365 - **The brain installs only files it can check (ADR-015, level I2).** Every `files[]` entry of a product

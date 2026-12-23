@@ -176,7 +176,7 @@ class Pico:
                           "try:\n"
                           "    if storage.getmount('/').readonly:\n"
                           "        storage.remount('/', readonly=False); _rw = True\n"
-                          "except Exception as e: print('remount:', e)\n", echo=True)
+                          "except Exception as e:\n import supervisor; print('remount:', e, '(a hard reset hides the drive again; safe mode:', supervisor.runtime.safe_mode_reason, 'usb:', supervisor.runtime.usb_connected, ')')\n", echo=True)
             # parent directories (lib/adafruit_httpserver/...) — create if missing
             parts = remote.strip('/').split('/')[:-1]
             for i in range(len(parts)):
