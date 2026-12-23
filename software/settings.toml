@@ -42,6 +42,13 @@ NOKNOK_MDNS = 1
 # on the same WiFi can do these things.
 NOKNOK_APP_CONTROLS = 0
 
+# ── Signed products only (DEV-397) ───────────────────────────────────────────
+# 1 = the brain installs only products and module firmware signed by noknok.
+# 0 = off (default): no signature is asked for. Keep 0 until the products in
+# the noknok catalog are signed; with 1 the brain refuses all of them today.
+# Your own products (NOKNOK_DEV_SOURCES) never need a signature.
+NOKNOK_REQUIRE_SIGNED = 0
+
 # ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────
 # 0 = hidden from PCs; the program may save settings (shipped default).
 # 1 = visible; a PC may edit files, the program cannot write (maker/bench).

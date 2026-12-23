@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.90, noknok_signed 1.0.0 (new), noknok_sigverify (new), noknok_release 1.1.0, noknok_install 1.4.0, noknok_fetch 1.4.0 - 2026-12-23
+
+- DEV-397 - **signed products and releases, switched off.** With `NOKNOK_REQUIRE_SIGNED = 1` in `settings.toml` the brain
+  installs a product only with a good signature (`<manifest>.sig`), refuses an older version of the installed product,
+  and takes module firmware only from the signed release record, no longer from `firmware/index.json`. During setup the
+  customer can approve one unsigned product (`provision` `approve_unsigned`). A maker's own source needs no signature.
+  Default `0`: nothing is asked for and everything installs as before. No public keys are built in yet. `hello` has the
+  new field `signed_only`. Signing tool and order for switching it on: `tools/signing/README.md`. Breaking: no.
+
 ## code.py 0.89, noknok_release 1.0.0 (new), noknok_install 1.3.0 - 2026-12-23
 
 - DEV-395 - **noknok releases, first part.** A release is one tested set of brain image and module firmware, listed in

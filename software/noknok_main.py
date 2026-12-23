@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.90 (Sam): DEV-397 - signed products and releases (ADR-018), switched by NOKNOK_REQUIRE_SIGNED in settings.toml,
+#   default 0 = as before. With 1: a product installs only with a good signature (noknok_signed), an older version of
+#   it is refused, module firmware comes only from a signed release record, and the customer may approve one unsigned
+#   product during setup (`provision` `approve_unsigned`). `hello` has `signed_only`.
 # v0.89 (Sam): DEV-395 - noknok releases: `hello` has `release` (the number stored by noknok_release.finish(), or
 #   "unknown"). A product manifest may name the release it needs (`noknok`): on an older or unknown brain, or one of
 #   another major, the install is refused with the reason; `provision` refuses at once when the app sends `noknok`.
@@ -674,7 +678,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.89"
+CODE_VERSION = "0.90"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1419,14 +1423,16 @@ def _session():
     return adafruit_requests.Session(pool, context), pool
 
 def _read_manifest(ni, session, manifest_url):
-    """The product manifest, or None (logged). Retries network errors, not refusals."""
+    """The product manifest; None = not reachable, False = refused (both logged). Retries network
+    errors, not refusals."""
     for attempt in range(1, 4):
         try:
             gc.collect()
             return ni.fetch_manifest(session, manifest_url)
         except ni.InstallError as e:
             log(f"[install] manifest refused: {e}")
-            return None
+            event(f"[CFG] install REFUSED - {e}")
+            return False
         except Exception as e:
             log(f"[install] manifest attempt {attempt}: {e!r}")
             time.sleep(2)
@@ -1448,6 +1454,8 @@ def install_product(manifest_url):
     m = _read_manifest(ni, session, manifest_url)
     if m is None:
         event("[CFG] %s install FAILED - manifest unavailable" % _download_code())
+        return False
+    if m is False:
         return False
     try:
         plan = ni.plan_manifest(m, manifest_url)
@@ -1497,6 +1505,10 @@ def _release():
     v = nk.store().get("release")
     return v if isinstance(v, str) and v else "unknown"
 
+def _signed_only():
+    """DEV-397: does this brain refuse unsigned products and releases? Same rule as noknok_signed.required()."""
+    return str(nk.env("NOKNOK_REQUIRE_SIGNED", "0")).strip() not in ("", "0")
+
 def _h_hello(args, msg):
     """Who am I, what am I running, can you reach me later. Open op.
     DEV-141: args.ack = the join_id the app just got back from provision ->
@@ -1535,6 +1547,7 @@ def _h_hello(args, msg):
         "setup": {"last_join": _last_join, "received": _received_join,
                   "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
         "carrier": "wifi",
+        "signed_only": _signed_only(),    # DEV-397: unsigned products are refused
         "controls": _controls_on(),       # DEV-356: reset / switch / search / log offered
         "alerts": [r["code"] for r in _alert_rows()],   # DEV-212: codes, [] = nothing to report
         "boot": {"reason": _boot_reason()},
@@ -1972,7 +1985,7 @@ def _h_wifi_scan(args, msg):
 
 def _do_provision(ssid, password, script_url, module_firmware, product_id,
                   config_defaults=None, force=False, join_id=None, requires=None,
-                  manifest_url=None, noknok=None):
+                  manifest_url=None, noknok=None, approve_unsigned=None):
     """Two situations, one op:
     - On the setup AP: hand the credentials to run_ap_provisioning()'s loop,
       which stops the AP, verifies the join, saves and hard-resets (as today).
@@ -1997,6 +2010,15 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     if bad:
         log(f"[cfg] product source not allowed: {bad}")
         return {"accepted": False, "reason": "source_not_allowed", "url": bad}
+    in_setup = wifi.radio.ap_active or _hotspot_up is not None
+    if approve_unsigned is not None:
+        # DEV-397 (ADR-018 U): sha256 of the one manifest the customer accepts without a signature.
+        # Only in setup mode: on the home WiFi the brain cannot tell yet who asks (DEV-35).
+        why = (None if in_setup else "approval_not_allowed") if (
+            isinstance(approve_unsigned, str) and len(approve_unsigned) == 64) else "approval_bad"
+        if why:
+            log(f"[cfg] approval of an unsigned product refused: {why}")
+            return {"accepted": False, "reason": why}
     if noknok is not None:                           # DEV-395; the install checks it again
         import noknok_install as ni
         why = ni.release_problem(noknok, manifest_url)
@@ -2005,7 +2027,7 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
             return {"accepted": False, "reason": why[0], "needs": noknok,
                     "release": _release(), "detail": why[1]}
     # Setup mode = hotspot up, or (DEV-324) setup mode with BLE only (NOKNOK_HOTSPOT = 0).
-    if wifi.radio.ap_active or _hotspot_up is not None:
+    if in_setup:
         if not ssid:
             return {"ok": False, "error": "ssid required"}
         # DEV-100: refuse at once, hotspot kept, when the network is not even
@@ -2031,6 +2053,10 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
             _join_seq += 1
             join_id = "%s-%d" % (_JOIN_BOOT, _join_seq)
         _received_join = join_id
+        # DEV-397: every setup starts without an approval, so an old one never outlives it.
+        ok = approve_unsigned.lower() if approve_unsigned else None
+        if nk.store().get("unsigned_ok") != ok:      # key: noknok_signed.APPROVED
+            nk.store().set("unsigned_ok", ok)
         pending["acked"]           = False
         pending["join_id"]         = join_id
         pending["ssid"]            = ssid
@@ -2116,7 +2142,7 @@ def register_ops():
         a.get("ssid"), a.get("password"), a.get("script_url"),
         a.get("module_firmware"), a.get("product_id"), a.get("config_defaults"),
         bool(a.get("force")), a.get("join_id"), a.get("requires"), a.get("manifest_url"),
-        a.get("noknok")))
+        a.get("noknok"), a.get("approve_unsigned")))
     d.register("wifi.scan", _h_wifi_scan)          # DEV-100
     import noknok_tp_rpc                          # DEV-249/283: thirdparty.* ops (.mpy)
     noknok_tp_rpc.register(d, nk, rpc, log, event)
@@ -2660,6 +2686,25 @@ def _download_json(session, url, timeout=20):
         resp.close()
 
 
+def _firmware_from_release(session, module_firmware):
+    """DEV-397: what _resolve_module_firmware() answers on a brain that takes only signed parts:
+    the module firmware and bootloaders of the INSTALLED release, from its signed record. Without a
+    known release, a record or a good signature nothing is updated."""
+    if _release() == "unknown":
+        log("[fw] signed parts only, and no release installed yet — no firmware will be installed")
+        return {}, None
+    import noknok_release as nr
+    try:
+        rec = nr.fetch(session, _release())
+        if not rec["signed"]:
+            raise nr.ReleaseError("not signed")
+    except Exception as e:
+        log(f"[fw] release record not used ({e!r}) — no firmware will be installed")
+        return {}, None
+    specs = nr.module_specs(rec)
+    return {t: specs[t] for t in module_firmware or {} if t in specs}, nr.stage1_specs(rec)
+
+
 def _resolve_module_firmware(session, module_firmware):
     """Turn the manifest's floors into concrete firmware to install.
 
@@ -2675,6 +2720,8 @@ def _resolve_module_firmware(session, module_firmware):
 
     Every failure here is a safe no-op: a type we cannot resolve is simply left
     out, so firmware_report() sees no required version and flashes nothing."""
+    if _signed_only():                   # DEV-397: index.json on main is not signed
+        return _firmware_from_release(session, module_firmware)
     # Boot-time budget. This runs on every connected boot, before the product
     # starts, so a slow or absent uplink must cost seconds, not the sum of every
     # timeout. If the registry itself is not reachable quickly, the whole pass is
@@ -3713,7 +3760,8 @@ def check_and_flash_modules(module_firmware):
     for mtype, spec in to_cache:
         cached = _cache_meta(mtype)
         if cached and cached.get("version") == spec.get("version") \
-                  and cached.get("crc32") == spec.get("crc32"):
+                  and cached.get("crc32") == spec.get("crc32") \
+                  and spec.get("sha256") in (None, cached.get("sha256")):
             # DEV-289: the sidecar says "current", but is the FILE intact? A .bin
             # damaged after its sidecar was written (bit-rot, a bad write) was
             # refused at flash time on every boot and never fetched again, so the
@@ -3932,7 +3980,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_fetch", "noknok_fit", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4161,7 +4209,7 @@ def _park_refetch_manifest(manifest_url):
         time.sleep(2)                                  # let DNS settle after the join
         session, _pool = _session()
         m = _read_manifest(ni, session, manifest_url)
-        if m is None:
+        if not m:
             log("[crash] could not read the published manifest — staying parked")
             return
         plan = ni.plan_manifest(m, manifest_url)

@@ -22,3 +22,7 @@ soak_client.log
 
 # DEV-38 brain image output (tools/image/build_brain_uf2.py)
 build/
+
+# DEV-397: private keys never go into a repository
+*.pem
+*.key

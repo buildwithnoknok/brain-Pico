@@ -18,7 +18,7 @@ import json
 import os
 import noknok as nk
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 
 def largest_free_block(limit=65536):
@@ -82,6 +82,10 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
     want_crc = spec.get("crc32")
     if isinstance(want_crc, str):
         want_crc = int(want_crc, 16)
+    want_sha, sha = spec.get("sha256"), None         # DEV-397: parts of a signed release record
+    if want_sha:
+        import hashlib
+        sha = hashlib.new("sha256")
     resp = session.get(url, timeout=timeout)
     try:
         if resp.status_code != 200:
@@ -95,6 +99,8 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
                         fh.write(chunk)
                         n += len(chunk)
                         crc = _crc32_update(chunk, crc)
+                        if sha:
+                            sha.update(chunk)
                     fh.flush()
                 if n < 256:          # a real app image is KBs; this size means an error
                     raise ValueError("image too small (%d bytes) - not a firmware binary" % n)
@@ -102,14 +108,18 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
                     raise ValueError("image size %d != declared %d" % (n, int(want_size)))
                 if want_crc is not None and crc != int(want_crc):
                     raise ValueError("image crc32 %08x != declared %08x" % (crc, int(want_crc)))
+                if sha and "".join("%02x" % b for b in sha.digest()) != want_sha:
+                    raise ValueError("image sha256 does not match the release record")
                 try:
                     os.sync()
                 except Exception:
                     pass
                 os.rename(tmp, bin_path)            # replaces the old image
-                nk.write_atomic(meta_path, json.dumps(
-                    {"version": spec.get("version"), "layout": spec.get("layout"),
-                     "size": n, "crc32": "%08x" % crc}))
+                meta = {"version": spec.get("version"), "layout": spec.get("layout"),
+                        "size": n, "crc32": "%08x" % crc}
+                if sha:
+                    meta["sha256"] = want_sha
+                nk.write_atomic(meta_path, json.dumps(meta))
             except BaseException:
                 nk.remove(tmp)
                 raise

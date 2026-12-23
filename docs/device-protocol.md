@@ -140,7 +140,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 
 | op | Purpose |
 |----|---------|
-| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked` / `halted`), product, component versions, noknok release (or `unknown`), pin configuration, last setup-join result, op list. Open and cheap: call it first |
+| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked` / `halted`), product, component versions, noknok release (or `unknown`), `signed_only` (true = unsigned products are refused, code.py 0.90+), pin configuration, last setup-join result, op list. Open and cheap: call it first |
 | `status` | State, crash strikes, Store backend, free memory, IP, modules (incl. third-party boards, `thirdparty: true`), power-manager status (PicoHub only), recent events, link counters |
 | `mem` | Tiny reply (about 100 bytes: `mem_free`, `mem_alloc`, `uptime`, `strikes`) for bench watchers; use it instead of `status` under load (code.py 0.47, DEV-187) |
 | `settings.get` / `settings.set` / `settings.reset` | Read, merge, reset to defaults; `scope` is `product` (default) or `device` |

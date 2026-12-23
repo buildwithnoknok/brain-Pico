@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # bench_sigverify.py - DEV-164 spike, BRAIN side (run later on a free rig).
-# Copy nk_sigverify.py (or its .mpy) and this file to the brain, then in the
+# Copy noknok_sigverify.py (or its .mpy) and this file to the brain, then in the
 # REPL:  import bench_sigverify
 # Prints: which SHA-512 is used, verify time (5 runs), heap before/after,
 # and the smallest free heap seen while verifying (sampled by gc around it).
@@ -13,7 +13,7 @@ import gc, time, hashlib
 gc.collect()
 free0 = gc.mem_free()
 t0 = time.monotonic_ns()
-import nk_sigverify as nv
+import noknok_sigverify as nv
 t_import = (time.monotonic_ns() - t0) // 1000000
 gc.collect()
 free_import = gc.mem_free()

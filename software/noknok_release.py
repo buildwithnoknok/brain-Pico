@@ -6,31 +6,36 @@
 # A release is one tested set: the brain image, CircuitPython and the firmware of every module. One
 # file, release.json, lists every part (format: Ecosystem software/release-record.md).
 #
-#   rec  = load(data)                   check and read a release record
+#   rec  = fetch(session, "2.1.0")       download, check and read a release record
+#   rec  = load(data, sig)              the same for bytes that are already here
 #   rows = collect(c, rec)              the modules that are there, as rows
 #   todo = differs(rec, rows, brain)    the parts that are not at the release; [] = nothing to do
 #   finish(rec, rows, brain)            LAST step of an install: stores the release number, and
 #                                       refuses while a part still differs
 #   product_problem(need, have)         can a product with this `noknok` field run here?
 #
-# Nothing here downloads or installs (DEV-396). check_signature() is the one place for the signature
-# check and does NOT check anything yet (DEV-397): do not install from a record before it does.
+# Nothing here installs (DEV-396). The signature is checked in check_signature(), and only on a brain
+# that asks for signatures (NOKNOK_REQUIRE_SIGNED, noknok_signed.py): see rec["signed"].
 #
 # Imported only where a product or a release is installed, never on a normal start (ADR-016).
 
 import json
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 FORMAT = 1
 MAX_RECORD = 8 * 1024           # a 7 KB manifest once failed to download for lack of memory
+RECORD_URL = "https://raw.githubusercontent.com/buildwithnoknok/Ecosystem/main/software/releases/%s/release.json"
 KEY = "release"                 # Store; not in Conductor._RESET_KEYS: a factory reset keeps the parts
 UNKNOWN = "unknown"
 
 
 class ReleaseError(Exception):
-    pass
+    """str() = the reason; .code = its short name when it has one."""
+    def __init__(self, text, code=None):
+        super().__init__(text)
+        self.code = code
 
 
 # -- version numbers ----------------------------------------------------------------------
@@ -78,9 +83,40 @@ def product_problem(need, have):
 # -- the record ---------------------------------------------------------------------------
 
 def check_signature(data, sig):
-    """DEV-397 builds the check here (kind "release", ADR-018): raise ReleaseError if `sig` is not
-    valid for `data`, return True if it is. Until then nothing is checked, hence False."""
-    return False
+    """DEV-397: True if `sig` (bytes of release.json.sig) is a good release signature, ReleaseError
+    if not. False = this brain does not ask for signatures (NOKNOK_REQUIRE_SIGNED = 0): not checked."""
+    import noknok_signed as ns
+    if not ns.required():
+        return False
+    try:
+        return ns.check(data, sig, "release")
+    except ns.SignError as e:
+        raise ReleaseError("release record refused: %s (%s)" % (e.args[1], e.args[0]), e.args[0])
+
+
+def fetch(session, number):
+    """Download and check the record of release `number`. ReleaseError when it is refused: not signed
+    (see check_signature), not the release asked for, older than the installed one, another major."""
+    import noknok_signed as ns
+    want, have = vtuple(number, 3), vtuple(installed(), 3)
+    if want is None:
+        raise ReleaseError("bad release number")
+    if have and want < have:
+        raise ReleaseError("release %s is older than the installed %s" % (number, installed()), "version_old")
+    if have and want[0] != have[0]:
+        raise ReleaseError("release %s is another major than %s" % (number, installed()), "release_major")
+    url = RECORD_URL % number
+    data = ns.get(session, url, MAX_RECORD)
+    if data is None:
+        raise ReleaseError("release %s is not published" % number)
+    sig = None
+    if ns.required():
+        ns.update_keys(session)
+        sig = ns.get(session, url + ".sig", ns.MAX_SIG)
+    rec = load(data, sig)
+    if rec["noknok"] != number:                     # an old signed record served as a new one
+        raise ReleaseError("asked for release %s, got %s" % (number, rec["noknok"]), "version_old")
+    return rec
 
 
 def _part(name, e, layout):

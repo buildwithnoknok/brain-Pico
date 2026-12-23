@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# nk_sigverify.py - DEV-164 SPIKE (not production code): Ed25519 signature
+# noknok_sigverify.py - DEV-397 (from the DEV-164 spike): Ed25519 signature
 # VERIFY only (RFC 8032), pure Python, written for CircuitPython (big ints,
 # hashlib.new("sha256") only). Nothing here is secret: it holds no keys.
 #
@@ -9,7 +9,7 @@
 #   verify(pub32, sig64, msg) -> True/False   plain Ed25519 over msg
 #   verify_file(pub32, sig64, kind, data)      noknok envelope (see below)
 #
-# noknok envelope (proposal, ADR draft DEV-164):
+# noknok envelope (ADR-018):
 #   msg = b"noknok-sig-v1\0" + kind + b"\0" + sha256(file bytes)
 #   kind = b"product" | b"release" | b"keys"
 #   - the file is hashed natively (hashlib, C), so a 16 KB manifest costs
@@ -18,7 +18,7 @@
 #     product manifest (domain separation).
 #
 # Speed notes: verification needs SHA-512, which CircuitPython's hashlib
-# does not offer (to check per port), so a small pure-Python SHA-512 is
+# does not offer (checked on both brains), so a small pure-Python SHA-512 is
 # included and used only if hashlib.new("sha512") fails. The point
 # arithmetic uses extended coordinates and one joint double-and-add
 # (Straus/Shamir) for [S]B - [k]A, then compares the encoding with R

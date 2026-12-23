@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -56,7 +56,10 @@ _BUILTINS = ("os sys time gc json math random struct re array binascii hashlib c
 
 
 class InstallError(Exception):
-    pass
+    """str() = the reason; .code = its short name when it has one (DEV-397)."""
+    def __init__(self, text, code=None):
+        super().__init__(text)
+        self.code = code
 
 
 # -- sources and names --------------------------------------------------------------------
@@ -157,13 +160,42 @@ def release_problem(need, src=None):
     return nr.product_problem(need, nr.installed())
 
 
+def _signed_only(src):
+    """noknok_signed when a manifest from `src` must be signed on this brain, else None (DEV-397)."""
+    if str(nk.env("NOKNOK_REQUIRE_SIGNED", "0")).strip() in ("", "0") \
+            or (isinstance(src, str) and not src.startswith(POC_MAIN)):
+        return None                              # off, or a maker's own source
+    import noknok_signed
+    return noknok_signed
+
+
+def _version(v):
+    try:
+        return tuple(int(x) for x in v.split("."))
+    except (AttributeError, ValueError):
+        return None
+
+
+def _check_not_older(pid, ver, src):
+    """DEV-397: an old signed version of the installed product is refused (it may have a known
+    fault). A factory reset forgets the installed version."""
+    rec = record() or {}
+    if not pid or rec.get("id") != pid or not _signed_only(src):
+        return
+    have, new = _version(rec.get("ver")), _version(ver)
+    if have and (new is None or new < have):
+        raise InstallError("version %s is older than the installed %s" % (ver, rec["ver"]), "version_old")
+
+
 def plan_manifest(m, src=None):
     """The install plan from a product manifest's files[]. Raises InstallError. The product.py
     entry also carries the manifest's fixed board addresses ("boards", DEV-367). `src` = the
     manifest's URL. DEV-395: refused when the product needs another noknok release."""
     bad = release_problem(m.get("noknok") if isinstance(m, dict) else None, src)
     if bad:
-        raise InstallError(bad[1])
+        raise InstallError(bad[1], bad[0])
+    pid, ver = m.get("id") if isinstance(m, dict) else None, m.get("version") if isinstance(m, dict) else None
+    _check_not_older(pid, ver, src)
     files = m.get("files") if isinstance(m, dict) else None
     if not isinstance(files, list) or not files:
         raise InstallError("manifest has no files")
@@ -203,10 +235,12 @@ def plan_manifest(m, src=None):
             if e["dest"] == PRODUCT:
                 e["boards"] = boards
     opt = manifest_optional(m)
-    if opt:
-        for e in out:
-            if e["dest"] == PRODUCT:
+    for e in out:
+        if e["dest"] == PRODUCT:
+            if opt:
                 e["opt"] = opt
+            if isinstance(pid, str) and _version(ver):
+                e["id"], e["ver"] = pid[:48], ver       # for _check_not_older()
     return out
 
 
@@ -248,6 +282,12 @@ def fetch_manifest(session, url, timeout=30):
             resp.close()
         except Exception:
             pass
+    ns = _signed_only(url)
+    if ns is not None and not ns.approved(buf):          # DEV-397: before the content is looked at
+        try:
+            ns.fetch_and_check(session, url, buf, "product")
+        except ns.SignError as e:
+            raise InstallError("the product is refused: %s (%s)" % (e.args[1], e.args[0]), e.args[0])
     try:
         return json.loads(bytes(buf).decode("utf-8"))
     except ValueError as e:
@@ -425,6 +465,8 @@ def install(session, plan, src, log=print):
             new["boards"] = e["boards"]
         if e.get("opt"):
             new["opt"] = e["opt"]
+        if e.get("id"):
+            new["id"], new["ver"] = e["id"], e["ver"]
     nk.store().set(SLOT_KEY, new)
     log("[install] product %s now runs from %s" % (src.rsplit("/", 1)[-1], folder))
     return True, None
