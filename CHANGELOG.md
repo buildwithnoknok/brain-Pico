@@ -4,6 +4,24 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.94, noknok 1.54, noknok_secret 1.0.0 (new) - 2026-12-23
+
+- DEV-398 - **setup code**: `NOKNOK_SETUP_CODE` in `settings.toml` (8 to 63 letters or digits) is the password of the setup
+  hotspot (WPA2 only) and the code for setup over Bluetooth. The brain keeps a copy, so a lost `settings.toml` does not open
+  the hotspot. A factory reset keeps it, `NOKNOK_SETUP_CODE = ""` removes it. Without a code the hotspot stays open, as before;
+  `hello.setup.protected` says which.
+- DEV-398 - the saved **WiFi password is encrypted** with a key from the chip's own ID (new `noknok_secret.py`), in `wifi.json`
+  and in the Store copy. A brain set up before is converted at its first start; a power cut during that is safe. This hides
+  the password from copied files, dumps and logs. It does not protect against someone with USB access or a hostile product,
+  and old flash sectors may still hold the text a file had before.
+- DEV-398 - **module search as soon as setup mode is up**, while the setup pages and Bluetooth keep answering. Result:
+  `hello.setup.search` (`null` / `searching` / `done` / `failed`), then `status.modules`. New op `setup.search` searches again.
+  During a search `roles.assign` answers `timeout` at once.
+- Bench: `tools/bench/setup_code.py` puts the shared bench setup code on a brain without showing it.
+- Host-tested only (`tools/test_dev398_setup_security.py`), not run on a brain yet. **Breaking: no without a setup code.**
+  With one, the app must be able to ask for it (DEV-346). **Going back** to brain software before 0.94 loses the WiFi: it
+  cannot read the encrypted password, so the brain must be set up again.
+
 ## code.py 0.93, noknok 1.53, noknok_orders 1.0.0 (new) - 2026-12-23
 
 - DEV-409 - **update orders.** The app orders a product update for now or for a later time (`updates.set`, `updates.get`).

@@ -14,6 +14,8 @@ try:
     c = json.load(open("/data/wifi.json"))
 except OSError:
     c = json.load(open("/wifi.json"))
+import noknok_secret
+c = noknok_secret.opened(c)          # DEV-398: the password is saved encrypted
 if not wifi.radio.connected:
     wifi.radio.connect(c["ssid"], c["password"], timeout=15)
 print("ip", wifi.radio.ipv4_address, "rpc", rpc.__version__)

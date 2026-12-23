@@ -1,6 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.94 (Sue): DEV-398 - setup security. The setup hotspot has a password (WPA2) and the setup Bluetooth the same code
+#   when the brain has a setup code (NOKNOK_SETUP_CODE, noknok_secret.py; without one the hotspot stays open, as
+#   before; hello.setup.protected says which). The saved WiFi password is encrypted with a key from the chip ID;
+#   an existing one is converted at the first start. Module search as soon as setup mode is up (hello.setup.search),
+#   again with the op `setup.search`, so the app can check the modules before the WiFi step.
 # v0.93 (Sam): DEV-409 - when an update is installed (noknok_orders): the app orders a product update for now or a later
 #   time (ops updates.get / updates.set), missed orders run once the date is known, 3 attempts. The automatic-updates
 #   switch: off also stops the daily module update. Automatic orders and the 6-month check run at night and only on a
@@ -669,6 +674,7 @@
 # precompiled .mpy (tools/build_mpy.ps1, DEV-38) avoids the on-device compile.
 import noknok as nk          # filesystem policy helpers (DEV-18) + settings.toml
 import noknok_rpc as rpc     # Device Protocol v1: dispatcher + /rpc carrier (DEV-34)
+import noknok_secret as sec   # WiFi password at rest + setup code (DEV-398)
 import gc
 import json
 import os
@@ -690,7 +696,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.93"
+CODE_VERSION = "0.94"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -907,7 +913,15 @@ def log_new_boot():
 # Older brains still broadcast plain "noknok-setup"; the app accepts both.
 AP_SSID_PREFIX = "noknok-setup"
 AP_SSID     = AP_SSID_PREFIX + "-" + rpc.device_name()[len("noknok-"):]
-AP_PASSWORD = ""   # Open network
+
+_code = False                    # DEV-398: the setup code, read once per start (False = not read yet)
+
+def _setup_code():
+    """This brain's setup code or None: hotspot password (WPA2) and Bluetooth code."""
+    global _code
+    if _code is False:
+        _code = sec.setup_code(nk.env, nk.store(), event)
+    return _code
 
 # Field-written files live in /data (DEV-18): their directory entries share a
 # block with each other, not with code.py / noknok.py / lib. Brains provisioned
@@ -1048,7 +1062,7 @@ def _missing_caps(requires):
 # takes a few seconds, so we create + enumerate it once on first use and reuse it.
 _conductor = None
 
-def get_conductor(rescue_get_image=None):
+def get_conductor(rescue_get_image=None, own_search=False):
     """Return a cached, enumerated Conductor, creating it on first use.
     The Conductor (noknok.py) self-configures its own I2C bus on the noknok
     standard pins, so no pins are passed here. Uses enumerate_all() (I2C + USB)
@@ -1065,6 +1079,8 @@ def get_conductor(rescue_get_image=None):
     actually fetch an image; the AP-time role endpoints call this with no network
     to GitHub and simply skip the rescue."""
     global _conductor
+    if _search == "searching" and not own_search:
+        return None                         # DEV-398: asked from inside the setup search
     if _conductor is None:
         try:
             from noknok import Conductor
@@ -1243,18 +1259,59 @@ def load_wifi_credentials():
     Three homes, first intact one wins: /data/wifi.json, the legacy root
     wifi.json, and the Store copy (FRAM: power-safe; nvm: usually there).
     If only the Store copy survived a bad power cut, the file is rewritten
-    from it so the next boot is normal — a setup-class write, once."""
-    for path in (WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE):
-        creds = nk.read_json(path)
-        if isinstance(creds, dict) and creds.get("ssid"):
-            nk.store().set(WIFI_STORE_KEY, creds)   # DEV-196: back-fill a missing copy (no-op if equal)
-            return creds
-    creds = nk.store().get(WIFI_STORE_KEY)
-    if isinstance(creds, dict) and creds.get("ssid"):
-        log("[storage] wifi.json missing — restored from the Store copy")
-        nk.write_json_atomic(WIFI_CREDENTIALS_FILE, creds)
+    from it so the next boot is normal — a setup-class write, once.
+    DEV-398: saved with the password encrypted (noknok_secret), returned readable. A plain
+    one (older brain software) is converted here."""
+    global _seal_tried, _legacy_checked
+    if not _legacy_checked:                  # a power cut between saving and the delete below
+        _legacy_checked = True
+        new = nk.read_json(WIFI_CREDENTIALS_FILE)
+        if isinstance(new, dict) and new.get("ssid") and nk.read_json(_LEGACY_WIFI_FILE):
+            nk.remove(_LEGACY_WIFI_FILE)
+    for path in (WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE, None):
+        saved = nk.read_json(path) if path else nk.store().get(WIFI_STORE_KEY)
+        if not isinstance(saved, dict) or not saved.get("ssid"):
+            continue
+        creds = sec.opened(saved)
+        if creds is None:
+            log("[storage] saved WiFi password is damaged or from another brain - not used")
+            continue
+        if sec.is_plain(saved):
+            if not _seal_tried:              # once per start: a read-only drive refuses every time
+                _seal_tried = True
+                _save_sealed(creds)
+        elif path is None:
+            log("[storage] wifi.json missing — restored from the Store copy")
+            nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
+        else:                                # DEV-196: back-fill a missing copy (no-op if equal)
+            _store_creds(saved)
         return creds
     return None
+
+_seal_tried = _legacy_checked = False
+
+def _store_creds(saved):
+    """The Store copy. Replacing a plain one also clears what is left of it behind the record."""
+    st = nk.store()
+    was_plain = sec.is_plain(st.get(WIFI_STORE_KEY))
+    ok = st.set(WIFI_STORE_KEY, saved)
+    if ok and was_plain and hasattr(st, "scrub"):
+        st.scrub()
+    return ok
+
+def _save_sealed(creds):
+    """Save with the password encrypted: Store copy first, then the file. A power cut in between
+    leaves one plain and one encrypted copy, both readable; the next start finishes."""
+    st = nk.store().get(WIFI_STORE_KEY)
+    # An encrypted copy of the same data is used again: no new write at every start of a brain
+    # whose drive is read-only.
+    same = isinstance(st, dict) and not sec.is_plain(st) and sec.opened(st) == creds
+    saved = st if same else sec.sealed(creds)
+    in_store = _store_creds(saved)
+    in_file = nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
+    if in_file:
+        nk.remove(_LEGACY_WIFI_FILE)         # it may still hold the password in plain text
+    return in_store, in_file
 
 def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
                           product_id=None, manifest_url=None):
@@ -1268,8 +1325,7 @@ def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
              "module_firmware": module_firmware, "product_id": product_id}
     if manifest_url:                         # DEV-120: the product installs from its manifest
         creds["manifest_url"] = manifest_url
-    in_store = nk.store().set(WIFI_STORE_KEY, creds)
-    in_file  = nk.write_json_atomic(WIFI_CREDENTIALS_FILE, creds)
+    in_store, in_file = _save_sealed(creds)      # DEV-398: password encrypted
     log("[storage] credentials saved (store=%s file=%s)" % (in_store, in_file)
         if (in_store or in_file) else
         "[storage] CANNOT save credentials — filesystem read-only and no Store "
@@ -1580,7 +1636,9 @@ def _h_hello(args, msg):
         # DEV-100: why the last setup join failed (RAM). DEV-141: received = the
         # join_id of the last accepted provision (app: "did it get my request?").
         "setup": {"last_join": _last_join, "received": _received_join,
-                  "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
+                  "routes": _setup_routes(),    # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
+                  # DEV-398: a setup code is needed; module search null / searching / done / failed
+                  "protected": _setup_code() is not None, "search": _search},
         "carrier": "wifi",
         "signed_only": _signed_only(),    # DEV-397: unsigned products are refused
         "switch_resets": _switch_resets(),   # DEV-409: a product switch deletes WiFi and settings
@@ -2197,9 +2255,9 @@ def _install_settings(config_defaults):
 
 def _log_secrets():
     """DEV-356: what log.get must never send, wherever it might turn up in a line."""
-    creds = nk.store().get(WIFI_STORE_KEY)
+    creds = load_wifi_credentials() or {}
     p = _pair()
-    return [creds.get("password") if isinstance(creds, dict) else None, pending.get("password"),
+    return [creds.get("password"), pending.get("password"), _setup_code(),
             nk.env("NOKNOK_BLE_POP"), nk.env("CIRCUITPY_WIFI_PASSWORD"),
             nk.env("CIRCUITPY_WEB_API_PASSWORD")] + (p.secrets() if p else [])   # DEV-35 keys
 
@@ -2211,6 +2269,7 @@ def register_ops():
         p.install(d, nk.store(), _in_setup, log)
     d.register("hello", _h_hello)
     d.register("status", _h_status)
+    d.register("setup.search", _h_setup_search)    # DEV-398
     d.register("report", _h_report)                # DEV-212
     d.register("mem", _h_mem)                      # DEV-187
     d.register("reboot", _h_reboot)
@@ -2491,15 +2550,42 @@ def _start_ble_setup():
         import noknok_ble
         if not noknok_ble.available():
             return                                   # Pico: no native BLE, hotspot only
-        pop = str(nk.env("NOKNOK_BLE_POP", "") or "").strip() or BLE_POP_DEFAULT
+        pop = _setup_code() or str(nk.env("NOKNOK_BLE_POP", "") or "").strip() or BLE_POP_DEFAULT
         _ble = noknok_ble.BleCarrier(rpc.dispatcher(), AP_SSID, log, pop=pop.encode())
         _ble.start()
         log("[ble] setup over Bluetooth LE as '%s' (noknok_ble %s, code %s)"
             % (AP_SSID, noknok_ble.__version__,
-               "default" if pop == BLE_POP_DEFAULT else "from settings"))
+               "default" if pop == BLE_POP_DEFAULT else "set"))
     except Exception as e:
         _ble = None
         log(f"[ble] setup carrier not started ({e!r}) - hotspot only")
+
+# DEV-398: the module search of setup mode. The first one starts as soon as the setup pages are up,
+# while the customer still joins the hotspot; the app asks for another one with `setup.search`.
+_search = None                   # None = not started, "searching", "done", "failed"
+_search_due = True
+
+def _setup_search():
+    global _search, _search_due
+    _search_due, _search = False, "searching"
+    nk.clear_active_set()                    # a full search, not only for the modules seen before
+    _release_conductor()
+    nk.search_hook = _serve_setup
+    try:
+        c = get_conductor(own_search=True)
+    finally:
+        nk.search_hook = None
+    _search = "failed" if c is None else "done"
+
+def _h_setup_search(args, msg):
+    """Search the modules again in setup mode, without a restart. The reply comes at once; the
+    result is `hello.setup.search`, then `status.modules`."""
+    global _search, _search_due
+    if not _in_setup():
+        raise rpc.RpcError("setup mode only")
+    if _search != "searching":
+        _search_due, _search = True, "searching"
+    return {"search": _search}
 
 def _serve_setup():
     """One service pass in setup mode: the HTTP /rpc carrier (+ deferred work)
@@ -2560,9 +2646,14 @@ def run_ap_provisioning():
                 log("[ap] NOKNOK_HOTSPOT = 0 ignored: Bluetooth LE setup is not running")
         _hotspot_up = _hotspot_wanted() or _ble is None
         if _hotspot_up:
-            wifi.radio.start_ap(ssid=AP_SSID, password=AP_PASSWORD)
+            code = _setup_code()
+            if code:                         # DEV-398: WPA2 only (the S3 would also offer WPA)
+                wifi.radio.start_ap(ssid=AP_SSID, password=code,
+                                    authmode=(wifi.AuthMode.WPA2, wifi.AuthMode.PSK))
+            else:
+                wifi.radio.start_ap(ssid=AP_SSID)
             ap_ip = str(wifi.radio.ipv4_address_ap)
-            log(f"[ap] Hotspot started: '{AP_SSID}' — http://{ap_ip}")
+            log(f"[ap] Hotspot started: '{AP_SSID}' ({'setup code needed' if code else 'open'}) — http://{ap_ip}")
 
             pool   = socketpool.SocketPool(wifi.radio)
             # One listener on port 80 (plain http://192.168.4.1 must work): the
@@ -2581,6 +2672,8 @@ def run_ap_provisioning():
         last_beat = time.monotonic()
         while not pending["ready"]:
             _serve_setup()                   # poll + deferred work (reboot etc.), HTTP + BLE
+            if _search_due:
+                _setup_search()              # DEV-398: pages and Bluetooth are served meanwhile
             now = time.monotonic()
             if now - last_beat > 5:
                 log("[ap] waiting for setup… (server alive)")
@@ -2651,6 +2744,8 @@ def run_ap_provisioning():
             # main() will then connect + download on the fresh boot.
             if save_wifi_credentials(ssid, pw, su, mf, pid, pending.get("manifest_url")):
                 _install_settings(pending["config_defaults"])
+                if _search is not None:      # DEV-398: a module plugged in after the setup search
+                    nk.clear_active_set()    # is found by a full search at the product's first start
                 log("[boot] Credentials saved — hardware reset into WiFi mode")
                 _ble_event("connected", ip=str(wifi.radio.ipv4_address),
                            device=rpc.device_name())

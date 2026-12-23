@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.53"   # 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.54"   # 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -337,6 +337,8 @@ def set_service_hook(fn):
     the app channel between module transactions."""
     global _service_hook
     _service_hook = fn
+
+search_hook = None      # DEV-398: called between the steps of an I2C search (setup mode serves the app)
 
 def _service():
     if _service_hook is not None:
@@ -1117,6 +1119,21 @@ class Store:
             except Exception as e:
                 _print("[store] write failed: %r" % (e,)); return False
         return True
+
+    def scrub(self):
+        """Clear the nvm bytes behind the record, where an older, longer one may have left text
+        (DEV-398: a WiFi password). The record itself is not touched."""
+        if self.backend != "nvm":
+            return
+        try:
+            import microcontroller
+            nvm = microcontroller.nvm
+            n = int.from_bytes(bytes(nvm[STORE_NVM_OFFSET + 8:STORE_NVM_OFFSET + 12]), "little")
+            at, end = STORE_NVM_OFFSET + 16 + n, STORE_NVM_OFFSET + self._cap()
+            if at < end and any(nvm[at:end]):
+                nvm[at:end] = bytes(end - at)
+        except Exception as e:
+            _print("[store] scrub failed: %r" % (e,))
 
     def wipe(self):
         """Factory reset: empty record."""
@@ -3068,6 +3085,8 @@ class Conductor:
                         no_resp_limit = self.NEWCOMER_GRACE_MS
 
             time.sleep(0.02)
+            if search_hook is not None:
+                search_hook()
 
         if learned:
             if expected:

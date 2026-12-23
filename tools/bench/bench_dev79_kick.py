@@ -13,6 +13,8 @@ import gc, json, time, wifi
 KICK, WATCH, ROUNDS = 0.5, 20, 5
 with open("/data/wifi.json") as f:
     c = json.load(f)
+import noknok_secret
+c = noknok_secret.opened(c)          # DEV-398: the password is saved encrypted
 ssid, pw = c["ssid"], c.get("password") or ""
 ok = 0
 for r in range(1, ROUNDS + 1):

@@ -123,7 +123,7 @@ setup carrier"](provisioning-http-api.md#ble-setup-carrier---esp32-s3-brains-onl
   (AES-256-CTR, encrypt-then-MAC with HMAC-SHA256 truncated to 16 bytes, counters strictly
   increasing per direction). The decrypted payload is an ordinary request or reply from
   section 2.
-- **Setup code (PoP):** the session key mixes in a setup code (`NOKNOK_BLE_POP`, default
+- **Setup code (PoP):** the session key mixes in a setup code (`NOKNOK_SETUP_CODE` since code.py 0.94, else `NOKNOK_BLE_POP`, default
   `4242` until per-device label codes exist). A wrong code shows as a bad first frame: the
   link is dropped and `session.start` is locked for 2, 4, 8 ... 60 s.
 - **Events:** the brain pushes encrypted lines without `id` for the Wi-Fi join result

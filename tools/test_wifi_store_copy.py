@@ -111,8 +111,10 @@ class FakeStore:
 
 files = {}
 written = []
+sec = ns["sec"]
 nk = ns["nk"]
 nk.read_json = lambda path, default=None: files.get(path, default)
+nk.remove = lambda *paths: [files.pop(p, None) for p in paths]
 nk.write_json_atomic = lambda path, obj: (written.append(path), files.__setitem__(path, obj)) and True
 fails = 0
 
@@ -127,10 +129,12 @@ def check(name, cond, extra=""):
 WIFI = ns["WIFI_CREDENTIALS_FILE"]
 KEY = ns["WIFI_STORE_KEY"]
 CREDS = {"ssid": "home", "password": "pw", "script_url": "https://x/p.py"}
+SAVED = sec.sealed(CREDS)            # DEV-398: the form in the file and the Store
 
 
 def run(file_creds, store_creds):
     files.clear(); written.clear(); logs.clear()
+    ns["_seal_tried"] = ns["_legacy_checked"] = False      # a new start
     if file_creds is not None:
         files[WIFI] = dict(file_creds)
     st = FakeStore({KEY: dict(store_creds)} if store_creds is not None else {})
@@ -139,15 +143,15 @@ def run(file_creds, store_creds):
 
 
 print("back-fill")
-got, st = run(CREDS, None)
-check("file + no Store copy: copy written once", got == CREDS and st.data.get(KEY) == CREDS and st.writes == 1)
-got, st2 = run(CREDS, CREDS)
+got, st = run(SAVED, None)
+check("file + no Store copy: copy written once", got == CREDS and st.data.get(KEY) == SAVED and st.writes == 1)
+got, st2 = run(SAVED, SAVED)
 check("file + equal Store copy: no Store write", got == CREDS and st2.writes == 0)
 other = dict(CREDS, ssid="old")
-got, st3 = run(CREDS, other)
-check("file + different Store copy: Store follows the file", got == CREDS and st3.data[KEY] == CREDS and st3.writes == 1)
+got, st3 = run(SAVED, other)
+check("file + different Store copy: Store follows the file", got == CREDS and st3.data[KEY] == SAVED and st3.writes == 1)
 print("restore (unchanged)")
-got, st4 = run(None, CREDS)
+got, st4 = run(None, SAVED)
 check("no file + Store copy: restored, file rewritten", got == CREDS and WIFI in written
       and any("restored from the Store copy" in l for l in logs), repr(logs))
 got, st5 = run(None, None)

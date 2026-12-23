@@ -15,6 +15,8 @@ STOP_DHCP = False
 HOLD_S = 60
 with open("/data/wifi.json") as f:
     c = json.load(f)
+import noknok_secret
+c = noknok_secret.opened(c)          # DEV-398: the password is saved encrypted
 print("CircuitPython wifi.radio has stop_dhcp_ap:", hasattr(wifi.radio, "stop_dhcp_ap"))
 wifi.radio.start_ap(ssid="noknok-dev113", password="dev113test")
 print("AP up:", wifi.radio.ap_active, wifi.radio.ipv4_address_ap)

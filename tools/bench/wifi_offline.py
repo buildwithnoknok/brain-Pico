@@ -17,6 +17,7 @@ print("keys:", sorted(d.keys()))
 d["ssid"] = "bench-offline-does-not-exist"
 if "password" in d:
     d["password"] = ""
+d.pop("pw", None)                    # DEV-398: the encrypted form
 json.dump(d, open(dst, "w"))
 print("written %s: ssid=%s script_url=%s product_id=%s"
       % (dst, d["ssid"], d.get("script_url"), d.get("product_id")))

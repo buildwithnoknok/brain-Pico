@@ -156,7 +156,8 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
 3. **Stable module addresses.** Enumeration gives a known module its previous address, so
    the state record only changes when hardware changes — it used to be rewritten on most
    power-ons because modules were numbered in arrival order.
-4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json`, `product.py`
+4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password encrypted
+   since code.py 0.94, `noknok_secret.py`: hidden, but not safe from someone with USB access), `product.py`
    (compiled before it replaces the running copy), the firmware cache, and a copy of the
    roles. Those are moments the customer is holding the phone and the app says *keep it
    plugged in*. `/data`'s directory entries live in their own block, so a cut there can
@@ -228,7 +229,8 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_SWITCH_RESETS` | `0` = a product switch keeps WiFi (default) · `1` = it is a factory reset (DEV-409). Keep `0` until the app tells the customer |
 | `NOKNOK_TEST_KEY` | none · public test key, 64 hex digits. **Bench brains only:** the brain then also accepts everything signed with that key |
 | `NOKNOK_BLE` | `1` = offer setup over Bluetooth LE next to the hotspot (default; only brains with native BLE, ESP32-S3) · `0` = off | setup mode (`docs/provisioning-http-api.md`, BLE section) |
-| `NOKNOK_BLE_POP` | setup code for the BLE session (default `4242` until per-device label codes exist) | setup mode, BLE |
+| `NOKNOK_SETUP_CODE` | none = open setup hotspot · 8 to 63 letters or digits = password of the setup hotspot (WPA2) and code for setup over Bluetooth (DEV-398, code.py 0.94). A copy stays in the Store, also after a factory reset; `""` removes it | setup mode |
+| `NOKNOK_BLE_POP` | setup code for Bluetooth only, used when there is no `NOKNOK_SETUP_CODE` (default `4242`) | setup mode, BLE |
 | `NOKNOK_HOTSPOT` | `1` = setup hotspot (default) · `0` = TEST switch: setup over BLE only; ignored (hotspot starts) when BLE is off or did not start | setup mode (DEV-324) |
 | `NOKNOK_FRAM` | `1` = probe the I2C FRAM at 0x50 and use it as the Store if a chip answers. Unset or anything else = nvm only, the bus is not touched (default since 1.14) | `noknok.store()` |
 | `NOKNOK_WATCHDOG` | `0` = off (default, shipped brains) · `1` = advanced/bench: 8 s hardware watchdog while the product runs, plus the `bench.wifi_drop` op - read the watchdog section below first | `code.py` |

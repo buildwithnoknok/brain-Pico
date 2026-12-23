@@ -55,6 +55,13 @@ NOKNOK_REQUIRE_SIGNED = 0
 # 0 = off (default): WiFi stays. Keep 0 until the app tells the customer.
 NOKNOK_SWITCH_RESETS = 0
 
+# ── Setup code (DEV-398) ──────────────────────────────────────────────────
+# Password of the setup hotspot, and the code for setup over Bluetooth: 8 to 63
+# letters or digits. The app asks for it. Without this line the setup hotspot is
+# open. The brain keeps a copy, a factory reset does not delete it;
+# NOKNOK_SETUP_CODE = "" removes it.
+# NOKNOK_SETUP_CODE = "..."
+
 # ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────
 # 0 = hidden from PCs; the program may save settings (shipped default).
 # 1 = visible; a PC may edit files, the program cannot write (maker/bench).
