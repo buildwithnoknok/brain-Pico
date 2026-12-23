@@ -1,6 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.93 (Sam): DEV-409 - when an update is installed (noknok_orders): the app orders a product update for now or a later
+#   time (ops updates.get / updates.set), missed orders run once the date is known, 3 attempts. The automatic-updates
+#   switch: off also stops the daily module update. Automatic orders and the 6-month check run at night and only on a
+#   brain with its software in the image (D-050, no such brain yet). NOKNOK_SWITCH_RESETS = 1: a product switch is a
+#   factory reset (default 0 until the app says so, DEV-400); `hello.switch_resets` tells the app.
 # v0.92 (Sam): DEV-397 - a paired phone may approve one unsigned product for a product switch on the home WiFi
 #   (signed `provision` with `approve_unsigned`). It counts for that switch and replaces the old approval only once the
 #   new product is installed. An unpaired brain still takes approvals only during setup.
@@ -685,7 +690,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.92"
+CODE_VERSION = "0.93"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1578,6 +1583,7 @@ def _h_hello(args, msg):
                   "routes": _setup_routes()},   # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
         "carrier": "wifi",
         "signed_only": _signed_only(),    # DEV-397: unsigned products are refused
+        "switch_resets": _switch_resets(),   # DEV-409: a product switch deletes WiFi and settings
         "controls": _controls_on(),       # DEV-356: reset / switch / search / log offered
         "auth": _pair().hello_info() if _pair() else None,   # DEV-35: boot value + paired
         "alerts": [r["code"] for r in _alert_rows()],   # DEV-212: codes, [] = nothing to report
@@ -1811,6 +1817,26 @@ def _h_factory_reset(args, msg):
     rpc.defer(lambda: nk.factory_reset(delay=0.5))
     return {"resetting": True}
 
+def _h_updates_get(args, msg):
+    """DEV-409: the update orders and the automatic-updates switch (noknok_orders.report)."""
+    import noknok_orders as no
+    return no.report()
+
+def _h_updates_set(args, msg):
+    """DEV-409: order, cancel or time an update; switch automatic updates on or off."""
+    global _orders_next
+    import noknok_orders as no
+    bad, now_due = no.change(args)
+    if bad:
+        raise rpc.RpcError(bad)
+    _orders_next = 0.0
+    out = no.report()
+    if now_due:
+        event("[FW] update ordered by the app - restarting")
+        rpc.defer(_orders_restart)
+        out["rebooting"] = True
+    return out
+
 def _do_roles_assign(role_id, module_type, exclude):
     """Detect which module the customer touches and (if role_id) save the
     role in one go. Blocks up to ~20 s. Returns the reply dict."""
@@ -2014,6 +2040,11 @@ def _h_wifi_scan(args, msg):
         r["age_s"] = int(time.monotonic() - _scan_at)
     return r
 
+def _switch_resets():
+    """DEV-409: is a product switch a factory reset (decided, ADR-019 C8)? Off by default until the
+    app warns that WiFi and settings are deleted (DEV-400)."""
+    return str(nk.env("NOKNOK_SWITCH_RESETS", "0")).strip() == "1"
+
 def _do_provision(ssid, password, script_url, module_firmware, product_id,
                   config_defaults=None, force=False, join_id=None, requires=None,
                   manifest_url=None, noknok=None, approve_unsigned=None):
@@ -2108,6 +2139,10 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         log("[cfg] product switch refused: app controls are off (NOKNOK_APP_CONTROLS)")
         return {"ok": False, "accepted": False, "error": "controls off",
                 "detail": "set NOKNOK_APP_CONTROLS = 1 in the brain's settings.toml"}
+    if _switch_resets():                 # DEV-409: the app sets the new product up afterwards
+        event("[RESET] product switch -> %s: factory reset" % (product_id or "?"))
+        rpc.defer(lambda: nk.factory_reset(delay=0.5))
+        return {"accepted": True, "mode": "reset", "resetting": True}
     creds = load_wifi_credentials() or {}
     if ssid and ssid != creds.get("ssid"):
         return {"ok": False, "error": "network change needs setup mode",
@@ -2141,6 +2176,9 @@ def _install_switch(switch):
     and may still need its own approval for a repair."""
     if not install_product(switch.get("manifest_url"), switch.get("approve")):
         return False
+    rec = nk.store().get("orders")                   # DEV-409: the order was for the old product
+    if isinstance(rec, dict) and rec.get("product"):
+        nk.store().set("orders", {k: v for k, v in rec.items() if k != "product"})
     if nk.store().get("unsigned_ok") != switch.get("approve"):      # key: noknok_signed.APPROVED
         nk.store().set("unsigned_ok", switch.get("approve"))
     return True
@@ -2178,6 +2216,8 @@ def register_ops():
     d.register("reboot", _h_reboot)
     if _controls_on():                             # DEV-356: off = these ops do not exist
         d.register("factory_reset", _h_factory_reset)
+        d.register("updates.get", _h_updates_get)  # DEV-409
+        d.register("updates.set", _h_updates_set)
         import noknok_controls                     # modules.search, log.get
         noknok_controls.register(d, nk, rpc, log, event, lambda: (_log_ring, _log_total),
                                  _log_secrets, _JOIN_BOOT, LOG_RING_CHARS)
@@ -3209,9 +3249,11 @@ def _mark_ota_checked():
 
 def _ota_check_due():
     """True unless a completed check is on record less than the interval ago."""
+    last = _last_ota_check()
+    if last is not None and nk.store().get("auto_update") == 0:
+        return False                     # DEV-409: switched off. None = after setup or asked for
     if not _rtc_synced:
         return True
-    last = _last_ota_check()
     if last is None:
         return True
     return (time.time() - last) >= OTA_CHECK_INTERVAL_S
@@ -3690,6 +3732,110 @@ def _sm_report():
     except Exception as e:
         log(f"[safe] report skipped ({e!r})")
 
+# -- Update orders (DEV-409, noknok_orders.py) ------------------------------------------------
+_orders_next = 0.0                       # monotonic time of the next look
+_orders_pick = os.urandom(1)[0]          # this start's random minute of the night
+
+def _orders_due():
+    rec = nk.store().get("orders")
+    return isinstance(rec, dict) and any(
+        isinstance(rec.get(k), dict) and rec[k].get("due") for k in ("release", "product"))
+
+def _orders_tick():
+    """Has the time of an update order come? Then restart: the boot installs it. Never raises."""
+    global _orders_next
+    if time.monotonic() < _orders_next:
+        return
+    _orders_next = time.monotonic() + 60
+    if not _rtc_synced:
+        return
+    try:
+        rec = nk.store().get("orders")
+        if not (isinstance(rec, dict) and (rec.get("release") or rec.get("product"))) and not nk.own_image():
+            _orders_next += 6 * 3600     # nothing ordered, and nothing automatic on this brain
+            return
+        import noknok_orders as no
+        busy = nk.in_use() or (rpc.last_request() and time.monotonic() - rpc.last_request() < 600)
+        restart, wait = no.tick(int(time.time()), busy, _orders_pick)
+        _orders_next = time.monotonic() + wait
+        if restart:
+            log("[fw] an update order is due - restarting to install it")
+            rpc.defer(_orders_restart)
+    except Exception as e:
+        log(f"[fw] update orders skipped: {e!r}")
+    finally:
+        sys.modules.pop("noknok_orders", None)
+
+def _orders_restart():
+    nk.flush_settings()
+    _release_conductor()
+    supervisor.reload()
+
+def _update_product(creds, to):
+    """Install the published version of the installed product. (ok, reason, creds). Settings, roles
+    and WiFi stay. `to`: the version ordered, None = the newest."""
+    import noknok_install as ni
+    import noknok_orders as no
+    url = creds.get("manifest_url")
+    if not url:
+        return False, "the product was set up without a manifest", creds
+    time.sleep(2)                        # let DNS settle after the join
+    session, _pool = _session()
+    m = _read_manifest(ni, session, url)
+    if not m:
+        return False, "the manifest was refused or not reachable", creds
+    try:
+        plan = ni.plan_manifest(m, url)
+    except ni.InstallError as e:
+        return False, str(e), creds
+    ver, pid, floors = m.get("version"), m.get("id"), m.get("module_firmware")
+    del m
+    if creds.get("product_id") and pid != creds["product_id"]:
+        return False, "the manifest is for another product (%s)" % pid, creds
+    if to and (no.version(ver) or ()) < no.version(to):
+        return False, "version %s is not published yet (found %s)" % (to, ver), creds
+    rec = ni.record() or {}
+    if rec.get("src") == url and rec.get("fp") == ni.fingerprint(plan):
+        return True, "version %s was already installed" % ver, creds
+    ok, why = ni.install(session, plan, url, log)
+    if not ok:
+        return False, why, creds
+    if floors != creds.get("module_firmware"):       # the new version may need newer modules
+        save_wifi_credentials(creds["ssid"], creds.get("password") or "", creds.get("script_url"),
+                              floors, creds.get("product_id"), url)
+        creds = load_wifi_credentials() or creds
+    _ota_check_again()                   # so this boot looks at the modules, whatever the switch says
+    _set_crash_count(0)
+    return True, "version %s" % ver, creds
+
+def _run_orders(creds):
+    """The boot with a due order: install it. Returns the (maybe changed) credentials."""
+    if not _orders_due():
+        return creds
+    _need_tls_run("update ordered")
+    import noknok_orders as no
+    now = int(time.time()) if _rtc_synced else 0
+    for what in no.due():
+        o = no.begin(what, now)
+        if o is None:
+            event("[FW] %s update order dropped" % what)
+            _field_alerts.append("update failed")
+            continue
+        try:
+            if what == "product":
+                ok, why, creds = _update_product(creds, o["to"])
+            elif no.release_installer():
+                ok, why = no.release_installer().install_release(o["to"], log)
+            else:
+                ok, why = False, "release updates are not supported yet"
+        except Exception as e:           # a bug here must never end code.py
+            ok, why = False, "update error %r" % (e,)
+        res = no.end(what, ok, why, now)
+        event("[FW] %s update %s: %s" % (what, res, why))
+        if res == "dropped":
+            _field_alerts.append("update failed")
+    return creds
+
 service_tasks = []   # DEV-296: cheap checks a library adds (noknok_clock appends its re-sync tick)
 
 def _service():
@@ -3712,6 +3858,7 @@ def _service():
         if n:
             _set_crash_count(0)
             event("[CRASH] product ran %d s - strike count %d back to 0" % (CRASH_STABLE_S, n))
+    _orders_tick()                       # DEV-409
     for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
         f()
 
@@ -4050,7 +4197,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4255,6 +4402,7 @@ def _park_pump(network):
             rpc.service()
         except Exception as e:
             network = _park_offline(e)
+        _orders_tick()                   # DEV-409: a parked brain takes its order too
     return network
 
 
@@ -4383,7 +4531,7 @@ def _fast_boot_wanted():
         sw = st.get(SWITCH_STORE_KEY)
         if isinstance(sw, dict) and sw.get("script_url"):
             return False
-        if st.get(OTA_DUE_KEY):
+        if st.get(OTA_DUE_KEY) or _orders_due():
             return False
         return True
     except Exception:
@@ -4588,7 +4736,7 @@ def _main():
         supervisor.reload()
 
     if (_tls_run or not product_script_exists() or nk.store().get(OTA_DUE_KEY)
-            or nk.store().get(SWITCH_STORE_KEY)):
+            or nk.store().get(SWITCH_STORE_KEY) or _orders_due()):
         set_signal("busy")               # DEV-390: an install or update comes next, do not unplug
 
     # Direct-boot WiFi join can be flaky right after a hardware reset (the
@@ -4605,7 +4753,8 @@ def _main():
 
     if product_script_exists() and _crash_count() >= CRASH_MAX:
         # DEV-212: a pending product switch or module update goes first, it may be the fix.
-        due = connected and (nk.store().get(OTA_DUE_KEY) or nk.store().get(SWITCH_STORE_KEY))
+        due = connected and (nk.store().get(OTA_DUE_KEY) or nk.store().get(SWITCH_STORE_KEY)
+                             or _orders_due())
         heal = _take_heal()
         if not due:
             if heal and connected:
@@ -4648,6 +4797,7 @@ def _main():
                 event("[CFG] %s product switch FAILED (download) — keeping the current product"
                       % _download_code())
                 _field_alerts.append("product switch failed")
+        creds = _run_orders(creds)               # DEV-409
 
         if product_script_exists():
             # Bring connected modules up to current firmware BEFORE handing off
@@ -4690,6 +4840,9 @@ def _main():
                 # DEV-405: the check cannot run offline; drop it so the next boots take the
                 # fast path. It is set again after the next join when the check is due.
                 nk.store().delete(OTA_DUE_KEY)
+            if _orders_due():            # DEV-409: try again an hour after the next join
+                import noknok_orders
+                noknok_orders.later()
             _reload_for_clean_heap()     # DEV-335: a TLS run never runs the product
             _back_to_fast_boot()         # DEV-389: rescue and hardware check happen there
             rescue_offline()

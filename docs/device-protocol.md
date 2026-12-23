@@ -140,7 +140,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 
 | op | Purpose |
 |----|---------|
-| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked` / `halted`), product, component versions, noknok release (or `unknown`), `signed_only` (true = unsigned products are refused, code.py 0.90+), pin configuration, last setup-join result, op list. Open and cheap: call it first |
+| `hello` | Device id, name, state (`unprovisioned` / `provisioned` / `parked` / `halted`), product, component versions, noknok release (or `unknown`), `signed_only` (true = unsigned products are refused, code.py 0.90+), `switch_resets` (true = a product switch deletes WiFi and settings, code.py 0.93+; missing = it does not), pin configuration, last setup-join result, op list. Open and cheap: call it first |
 | `status` | State, crash strikes, Store backend, free memory, IP, modules (incl. third-party boards, `thirdparty: true`), power-manager status (PicoHub only), recent events, link counters |
 | `mem` | Tiny reply (about 100 bytes: `mem_free`, `mem_alloc`, `uptime`, `strikes`) for bench watchers; use it instead of `status` under load (code.py 0.47, DEV-187) |
 | `settings.get` / `settings.set` / `settings.reset` | Read, merge, reset to defaults; `scope` is `product` (default) or `device` |
@@ -149,6 +149,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 | `provision` | On the hotspot: hand over home-WiFi credentials and the product. On home WiFi: switch product (downloads and compiles before replacing anything) |
 | `reboot` | Flush settings and reset |
 | `factory_reset` (app control) | Wipe everything including both settings scopes, open the setup hotspot |
+| `updates.get` / `updates.set` (app control) | Order a product update for now or later, cancel it, switch automatic updates on or off (code.py 0.93, DEV-409) |
 | `modules.search` (app control) | Forget the saved module list and restart into a full module search |
 | `modules.update` | Only while `halted`: run one online module update, then check again |
 | `log.get` (app control) | The console log from RAM, in pages, passwords masked |

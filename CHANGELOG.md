@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.93, noknok 1.53, noknok_orders 1.0.0 (new) - 2026-12-23
+
+- DEV-409 - **update orders.** The app orders a product update for now or for a later time (`updates.set`, `updates.get`).
+  An order missed because the brain was unplugged runs once the date is known. Three failed attempts end it. The brain
+  installs the version it finds at the product's own address; WiFi, settings and roles stay.
+- DEV-409 - **automatic-updates switch**, on by default. Off also stops the daily module update. Automatic orders and a
+  check every 6 months run only at night (02:00 to 05:00 local time, random start), only while the product is not in use,
+  and only on a brain whose software is part of the image. No such brain exists yet, so nothing changes today.
+  Products can call `noknok.in_use(seconds)`.
+- DEV-409 - a **factory reset** now also deletes a pending product switch, the approval of an unsigned product, crash data,
+  the hand-set clock and all update orders, and switches automatic updates on. Module history stays.
+- DEV-409 - `NOKNOK_SWITCH_RESETS = 1` makes a product switch a factory reset. Default 0 until the app warns the customer;
+  `hello.switch_resets` tells the app. Breaking: no while the setting is 0.
+
 ## code.py 0.92, noknok_install 1.4.1, noknok_signed 1.0.1 - 2026-12-23
 
 - DEV-397 - a **paired phone** (DEV-35) may approve one unsigned product for a product switch on the home WiFi

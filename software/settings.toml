@@ -49,6 +49,12 @@ NOKNOK_APP_CONTROLS = 0
 # Your own products (NOKNOK_DEV_SOURCES) never need a signature.
 NOKNOK_REQUIRE_SIGNED = 0
 
+# ── Changing the product (DEV-409) ───────────────────────────────────────────
+# 1 = changing the product in the app is a factory reset: WiFi and settings are
+# deleted and the new product is set up from the start.
+# 0 = off (default): WiFi stays. Keep 0 until the app tells the customer.
+NOKNOK_SWITCH_RESETS = 0
+
 # ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────
 # 0 = hidden from PCs; the program may save settings (shipped default).
 # 1 = visible; a PC may edit files, the program cannot write (maker/bench).

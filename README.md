@@ -29,6 +29,7 @@ over I2C.
 | `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size and sha256 required in the manifest since 1.2.0 / DEV-365, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
 | `noknok_release.py` | Install-time only (DEV-395): reads a [release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md), lists the parts that differ from it, stores the release number last, and checks a product's `noknok` field. Installs nothing itself. Ships as `.mpy`. |
 | `noknok_signed.py` | Install-time only (DEV-397): is this product manifest or release record signed by noknok? Holds the public keys (empty until the real keys are made). Used only with `NOKNOK_REQUIRE_SIGNED = 1`. Ships as `.mpy`. |
+| `noknok_orders.py` | Loaded only when needed (DEV-409): when an update is installed. Orders with a time, the automatic-updates switch, the 6-month check. Ships as `.mpy`. |
 | `noknok_sigverify.py` | Install-time only (DEV-397): the Ed25519 check itself, no keys inside. Ships as `.mpy`. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
 | `trio_demo.py` | Light & Sound Controller demo — uses all three I2C modules. |
@@ -224,6 +225,7 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_MDNS` | `1` = advertise `noknok-XXXX.local` (default) · `0` = off | `code.py` app channel |
 | `NOKNOK_APP_CONTROLS` | `0` = off (default) · `1` = apps and tools on the home network may factory-reset the brain, switch its product, start a new module search and read the console log. Since code.py 0.91 (DEV-35) a brain with a paired phone has them on anyway (only signed requests of a paired phone reach them); this switch is for unpaired bench brains, where with `1` anyone on the same WiFi can. Needed for poc `tools/dev_install.py`. Details: `docs/provisioning-http-api.md`, *App controls* (code.py 0.81, DEV-356) | `code.py`, `noknok_controls.py` |
 | `NOKNOK_REQUIRE_SIGNED` | `0` = off (default) · `1` = install only products and module firmware signed by noknok (DEV-397). Keep `0` until the catalog products are signed: with `1` the brain refuses all of them today. See `tools/signing/README.md` |
+| `NOKNOK_SWITCH_RESETS` | `0` = a product switch keeps WiFi (default) · `1` = it is a factory reset (DEV-409). Keep `0` until the app tells the customer |
 | `NOKNOK_TEST_KEY` | none · public test key, 64 hex digits. **Bench brains only:** the brain then also accepts everything signed with that key |
 | `NOKNOK_BLE` | `1` = offer setup over Bluetooth LE next to the hotspot (default; only brains with native BLE, ESP32-S3) · `0` = off | setup mode (`docs/provisioning-http-api.md`, BLE section) |
 | `NOKNOK_BLE_POP` | setup code for the BLE session (default `4242` until per-device label codes exist) | setup mode, BLE |
