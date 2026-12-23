@@ -67,7 +67,7 @@ class BlDev:
     def write(self, ep, data, timeout=None):
         d = bytes(data)
         self.writes.append(d)
-        if d[0] in (0x01, 0x02):
+        if d[0] in (0x01, 0x02, 0x03):          # 0x03 STATUS: answered by every bootloader
             self.q += bytes((0, 0))
         elif d[0] == 0x04:
             self.q += bytes((2, 0))
@@ -227,7 +227,8 @@ nu.UsbModuleFlasher().flash(uimg, serial=S, confirm_app=False)
 w = d.writes
 chunks = [c for c in w if c[0] == 0x02]
 crc = zlib.crc32(IMG) & 0xFFFFFFFF
-check("ERASE, then every byte in 32-byte WRITE chunks", w[0] == b"\x01"
+# DEV-385: one STATUS (0x03) syncs the USB data toggle before the first command.
+check("STATUS sync, ERASE, then every byte in 32-byte WRITE chunks", w[:2] == [b"\x03", b"\x01"]
       and b"".join(c[2:] for c in chunks) == IMG)
 check("VERIFY 0x04 carries the image CRC32 (from known_crc32)",
       any(c == b"\x04" + crc.to_bytes(4, "little") for c in w))

@@ -89,6 +89,8 @@ class BlDev:
             self.q += bytes(self.version)
         elif c in (0x01, 0x02):
             self.q += bytes((0, 0))
+        elif c == 0x03:                         # STATUS: every bootloader answers [state, err]
+            self.q += bytes((0, 0))
         elif c == 0x04:
             self.q += bytes((2, 0))             # app VERIFY ok -> READY
         elif c == 0x06:
@@ -125,8 +127,11 @@ f = nu.UsbModuleFlasher()
 
 d = BlDev(S)
 BUS[:] = [d]
-check("get_version -> (1,2,0,0,4), one 0xB1", f.get_version(S) == (1, 2, 0, 0, 4)
-      and d.writes == [b"\xB1"])
+# DEV-385: every find of a bootloader first sends one STATUS (0x03) to sync the
+# USB data toggle, so the first real command is never lost. SYNC = that write.
+SYNC = b"\x03"
+check("get_version -> (1,2,0,0,4), one 0xB1 (after the DEV-385 sync)",
+      f.get_version(S) == (1, 2, 0, 0, 4) and d.writes == [SYNC, b"\xB1"])
 d = BlDev(S, empty_first=1)
 BUS[:] = [d]
 check("first 0xB1 unanswered -> retried, still read", f.get_version(S) == (1, 2, 0, 0, 4)
@@ -149,8 +154,8 @@ d = BlDev(S)
 BUS[:] = [d]
 f.flash_stage1(img, serial=S)
 w = d.writes
-check("flash_stage1: ERASE first", w[0] == b"\x01")
-chunks = w[1:-2]
+check("flash_stage1: one STATUS sync, then ERASE first", w[0] == SYNC and w[1] == b"\x01")
+chunks = w[2:-2]
 check("  ...WRITE x175 (32-byte chunks, 0x02 n data)", len(chunks) == 175
       and all(c[0] == 0x02 and c[1] == len(c) - 2 for c in chunks)
       and b"".join(c[2:] for c in chunks) == img)
@@ -171,11 +176,11 @@ d.q = bytes((1, 2, 0, 0, 4))                        # a late 0xB1 answer still q
 BUS[:] = [d]
 f.flash(b"\xAA" * 64, serial=S, confirm_app=False)
 check("app flash drains a late 0xB1 reply before ERASE (status not misread)",
-      d.writes[0] == b"\x01" and d.writes[-2][0] == 0x04)
+      d.writes[:2] == [SYNC, b"\x01"] and d.writes[-2][0] == 0x04)
 d = BlDev(S)
 BUS[:] = [d]
 f.boot_only(S)
-check("boot_only -> just BOOT", d.writes == [b"\x05"])
+check("boot_only -> just BOOT (after the sync)", d.writes == [SYNC, b"\x05"])
 
 # =============================================================================
 # Part 2 - Conductor + noknok_main with a simulated V203 module

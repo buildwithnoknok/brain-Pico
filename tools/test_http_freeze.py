@@ -478,12 +478,17 @@ check("all slots taken (2 idle kept + 1 busy), a new client -> oldest idle close
 RESET = b'{"id": 9, "op": "factory_reset", "args": {}}'
 REQ_RESET = HEAD_KA.replace(b"Content-Length: %d" % len(BODY),
                             b"Content-Length: %d" % len(RESET)) + RESET
-a = Client([(0, REQ_KA), (0.3, REQ_RESET)])
+a = Client([(0, REQ_KA)])
 b = Client([(0, REQ_KA)])
 filler = Client([(9.0, HEAD)])
 late = Client([(0, HEAD + BODY)])
-srv, h = fresh_server([(0, a), (0.05, b), (0.1, filler), (0.3, late)])
-polls(srv, 80)
+srv, h = fresh_server([(0, a), (0.05, b), (0.1, filler)])
+polls(srv, 30)
+# DEV-414: both are waiting before the next pass starts. These were two timers of 0.3 s; on
+# a busy host the new client could win, and then the request really was not sent yet.
+a.script.append((0, REQ_RESET))
+srv._sock.queue.append((0, late))
+polls(srv, 50)
 check("DEV-413: request already sent on a kept connection survives a new client",
       RESET in h and not a.closed and late.sent and b.closed,
       (len(h), a.closed, b.closed, bool(late.sent)))
