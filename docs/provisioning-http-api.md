@@ -1,8 +1,7 @@
 # noknok Pico — Provisioning HTTP API
 
 The reference for the HTTP API the Pico brain exposes during provisioning. It is
-served by `software/code.py` and consumed by the noknok app (and by the captive-
-portal setup page). This is the app ↔ brain contract.
+served by `software/code.py` and consumed by the noknok app. This is the app ↔ brain contract.
 
 > **Open.** Provisioning is open (Architecture Open Decision #9 resolved): this doc
 > lives with the provisioning code in the public `brain-Pico` repo (MIT). Only the
@@ -48,8 +47,8 @@ portal setup page). This is the app ↔ brain contract.
   ~90 s" as success until DEV-70 can confirm on the home network.
 - **The reply must arrive before the hotspot drops (DEV-141, code.py 0.30).** After
   accepting, the brain keeps the hotspot and the server up until the app acks the reply
-  (`hello` with `args.ack` = the `join_id`) or 5 s pass (`REPLY_GRACE_S`; the browser
-  form and older apps take the 5 s). A fixed 1 s was too short: one lost radio frame is
+  (`hello` with `args.ack` = the `join_id`) or 5 s pass (`REPLY_GRACE_S`; older
+  apps take the 5 s). A fixed 1 s was too short: one lost radio frame is
   retransmitted only after ~3 s, and on a successful join the brain resets, so the reply
   was lost and the app showed an error after a setup that worked. `provision` also takes
   an optional app-chosen `join_id` (letters, digits, `-`, max 32 chars; anything else and
