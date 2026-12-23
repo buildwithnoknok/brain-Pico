@@ -370,7 +370,7 @@ res = ns["_do_provision"]("Home", "pw", POC + "scripts/p.py", None, "x", None, T
 check("provision with poc sources -> accepted, manifest_url kept for the join",
       res.get("accepted") and ns["pending"]["manifest_url"] == SRC_B, res)
 check("switch and first boot install through install_product",
-      src.count("install_product(switch.get(\"manifest_url\"))") == 1
+      src.count("install_product(switch.get(\"manifest_url\"), switch.get(\"approve\"))") == 1
       and src.count("install_product(creds.get(\"manifest_url\"))") == 1)
 
 print("\nDEV-365: no manifest, no install (code.py 0.87)")

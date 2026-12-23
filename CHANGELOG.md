@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.92, noknok_install 1.4.1, noknok_signed 1.0.1 - 2026-12-23
+
+- DEV-397 - a **paired phone** (DEV-35) may approve one unsigned product for a product switch on the home WiFi
+  (`provision` with `approve_unsigned`). Until now only during setup. The approval counts for that switch and replaces
+  the old one only when the new product is installed. An unpaired brain still refuses. Breaking: no.
+
 ## code.py 0.91, noknok_pair 1.0.0 (new), noknok_rpc 0.8.0, noknok 1.52 - 2026-12-23
 
 - DEV-35 - **Only paired phones can command a brain** (ADR-018 decision R). New `noknok_pair.py`: op `pair` (setup

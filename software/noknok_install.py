@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -263,7 +263,7 @@ def _hex(b):
     return "".join("%02x" % x for x in b)
 
 
-def fetch_manifest(session, url, timeout=30):
+def fetch_manifest(session, url, timeout=30, approve=None):
     """Download and parse a manifest (trusted sources only, at most MAX_MANIFEST bytes)."""
     import json
     if not url_ok(url):
@@ -283,7 +283,7 @@ def fetch_manifest(session, url, timeout=30):
         except Exception:
             pass
     ns = _signed_only(url)
-    if ns is not None and not ns.approved(buf):          # DEV-397: before the content is looked at
+    if ns is not None and not ns.approved(buf, approve):          # DEV-397: before the content is looked at
         try:
             ns.fetch_and_check(session, url, buf, "product")
         except ns.SignError as e:

@@ -6,7 +6,7 @@
 #   off      - NOKNOK_REQUIRE_SIGNED = 0: no .sig is asked for, no signing code is loaded
 #   product  - good signature installs; missing, changed, other kind, unknown key, older version: refused
 #              before any file is downloaded, each with its own code
-#   approval - one unsigned manifest, setup mode only, byte for byte
+#   approval - one unsigned manifest, byte for byte: in setup mode, or from a paired phone (DEV-35)
 #   keys     - keys.json signed by the root key replaces a key; anything else is refused
 #   release  - record without a good signature, older, or another one than asked for: no firmware;
 #              a changed firmware/index.json has no effect; a part with a wrong sha256 is refused
@@ -257,7 +257,66 @@ check("accepted during setup", provision(approve_unsigned=SHA).get("accepted") i
 check("  ...and the product installs", install(UNS, None)[0])
 check("a changed manifest needs a new approval", "sig_missing" in install(UNS + b" ", None)[1])
 check("the next setup without approval clears it", provision().get("accepted") and "sig_missing" in install(UNS, None)[1])
+print("approval from a paired phone")
+import noknok_pair as np          # noqa: E402
+nm.rpc.defer = lambda fn: None    # no restart in the test
+nk.store().delete("pslot")
+nk.store().set("unsigned_ok", None)
+nm.register_ops()
+disp = nm.rpc.dispatcher()
+ARGS = {"script_url": FILE, "manifest_url": SRC, "product_id": "maker-lamp-v1", "approve_unsigned": SHA}
+
+
+def switch(args, key=None, phone="phone-0001", c=[0]):
+    """provision over /rpc on the home WiFi, signed when a key is given."""
+    argj, c[0] = json.dumps(args), c[0] + 1
+    msg = {"id": 1, "op": "provision", "argj": argj}
+    if key:
+        msg["auth"] = {"p": phone, "b": np.BOOT, "c": c[0], "m": np.sign(key, np.BOOT, c[0], "provision", argj)}
+    nk.store().delete("switch")
+    return disp.dispatch(msg)
+
+
+def finish(data):
+    """What the next start does with the pending switch."""
+    sw = nk.store().get("switch")
+    nk.store().delete("switch")
+    web.files, web.asked, events[:] = {SRC: data, FILE: BODY}, [], []
+    return nm._install_switch(sw)
+
+
 radio.ap_active = False
+ENV["NOKNOK_APP_CONTROLS"] = "1"
+r = switch(ARGS)
+check("unpaired brain: refused, also with the app controls on",
+      r.get("reason") == "approval_not_allowed" and not nk.store().get("switch"), r)
+del ENV["NOKNOK_APP_CONTROLS"]
+radio.ap_active = True
+r = disp.dispatch({"id": 1, "op": "pair", "args": {"phone": "phone-0001", "name": "Test"}})
+radio.ap_active = False
+KEY = bytes.fromhex(r["key"])
+for name, got in (("unsigned request", switch(ARGS)), ("wrong key", switch(ARGS, bytes(32))),
+                  ("unknown phone", switch(ARGS, KEY, "phone-0002"))):
+    check("paired brain: %s refused, nothing stored" % name,
+          got.get("error") == "unauthorized" and not nk.store().get("switch") and not nk.store().get("unsigned_ok"), got)
+check("paired phone: accepted", switch(ARGS, KEY).get("accepted") is True)
+check("  ...the approval is not stored before the install", not nk.store().get("unsigned_ok"))
+check("  ...a manifest changed since then is refused", not finish(UNS + b" ") and "sig_missing" in events[-1], events)
+check("  ...and leaves no approval behind", not nk.store().get("unsigned_ok") and not install(UNS, None)[0])
+switch(ARGS, KEY)
+check("  ...the approved product installs", finish(UNS))
+check("  ...and can be repaired later", install(UNS, None)[0])
+OTHERM = manifest("1.0.0", "other-v1")
+switch({k: v for k, v in ARGS.items() if k != "approve_unsigned"}, KEY)
+check("failed switch without approval: the old product keeps its own",
+      not finish(OTHERM) and nk.store().get("unsigned_ok") == SHA)
+switch({k: v for k, v in ARGS.items() if k != "approve_unsigned"}, KEY)
+web_sig = PROD.sig(M, "product")
+sw = nk.store().get("switch")
+web.files = {SRC: M, SRC + ".sig": web_sig, FILE: BODY}
+check("switch to a signed product clears the approval", nm._install_switch(sw) and not nk.store().get("unsigned_ok"))
+check("not a sha256: refused", switch(dict(ARGS, approve_unsigned="yes"), KEY).get("reason") == "approval_bad")
+nk.store().delete("pair")
 
 print("keys")
 NEW, NEWREL = Key(), Key()

@@ -132,8 +132,9 @@ A refused product changes nothing: no product file is downloaded and the old pro
 | `version_old` | older than the installed version of the same product. The event names both versions instead of the code. A factory reset lifts this |
 
 - **Approve one unsigned product:** `provision` with `approve_unsigned` = sha256 (hex) of the manifest file. Allowed
-  in setup mode only; later the answer is `accepted: false`, `reason: "approval_not_allowed"` (`approval_bad` = not a
-  sha256). It counts for exactly these bytes, and the next setup without the field clears it.
+  in setup mode, and for a product switch from a paired phone (code.py 0.92+). An unpaired brain on the home WiFi
+  answers `accepted: false`, `reason: "approval_not_allowed"` (`approval_bad` = not a sha256). It counts for exactly these
+  bytes. The next setup or finished product switch without the field clears it; a failed switch changes nothing.
 - **No signature needed:** manifests from a maker's own source (`NOKNOK_DEV_SOURCES`).
 - **Module firmware** then comes only from the signed record of the installed release. Without a known release no module is updated.
 

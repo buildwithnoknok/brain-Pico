@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.92 (Sam): DEV-397 - a paired phone may approve one unsigned product for a product switch on the home WiFi
+#   (signed `provision` with `approve_unsigned`). It counts for that switch and replaces the old approval only once the
+#   new product is installed. An unpaired brain still takes approvals only during setup.
 # v0.91 (Sue): DEV-35 - pairing: `pair` (setup mode only) gives each phone its own secret (noknok_pair.py);
 #   a paired brain on the home WiFi accepts only signed requests (hello and pair stay open) and refuses the old
 #   form endpoints. hello.auth = {v, boot, paired}. App controls are on for a paired brain without
@@ -682,7 +685,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.91"
+CODE_VERSION = "0.92"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1448,13 +1451,13 @@ def _session():
     context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
     return adafruit_requests.Session(pool, context), pool
 
-def _read_manifest(ni, session, manifest_url):
+def _read_manifest(ni, session, manifest_url, approve=None):
     """The product manifest; None = not reachable, False = refused (both logged). Retries network
     errors, not refusals."""
     for attempt in range(1, 4):
         try:
             gc.collect()
-            return ni.fetch_manifest(session, manifest_url)
+            return ni.fetch_manifest(session, manifest_url, approve=approve)
         except ni.InstallError as e:
             log(f"[install] manifest refused: {e}")
             event(f"[CFG] install REFUSED - {e}")
@@ -1464,11 +1467,12 @@ def _read_manifest(ni, session, manifest_url):
             time.sleep(2)
     return None
 
-def install_product(manifest_url):
+def install_product(manifest_url, approve=None):
     """DEV-120: install the product. Every files[] entry of the manifest goes into the free
     slot and the slot flips only when all required files are in and checked against the
     manifest's size and sha256 (noknok_install). DEV-365: there is no other way in; a product
-    known only by its script_url cannot be checked and is not installed. True on success."""
+    known only by its script_url cannot be checked and is not installed. True on success.
+    `approve`: sha256 of an unsigned manifest approved for this install only (DEV-397)."""
     _free_tls_room()                     # DEV-331: TLS / install get the block
     if not manifest_url:
         event("[CFG] install REFUSED - no manifest_url (set the product up again with the app)")
@@ -1477,7 +1481,7 @@ def install_product(manifest_url):
     log(f"[install] manifest {manifest_url}")
     time.sleep(2)                        # let DNS settle after the join
     session, _pool = _session()
-    m = _read_manifest(ni, session, manifest_url)
+    m = _read_manifest(ni, session, manifest_url, approve)
     if m is None:
         event("[CFG] %s install FAILED - manifest unavailable" % _download_code())
         return False
@@ -2037,11 +2041,12 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     if bad:
         log(f"[cfg] product source not allowed: {bad}")
         return {"accepted": False, "reason": "source_not_allowed", "url": bad}
-    in_setup = wifi.radio.ap_active or _hotspot_up is not None
+    in_setup = _in_setup()
     if approve_unsigned is not None:
         # DEV-397 (ADR-018 U): sha256 of the one manifest the customer accepts without a signature.
-        # Only in setup mode: on the home WiFi the brain cannot tell yet who asks (DEV-35).
-        why = (None if in_setup else "approval_not_allowed") if (
+        # In setup mode, or from a paired phone: a paired brain lets only signed requests get here
+        # on the home WiFi (noknok_pair.authorize). An unpaired brain cannot tell who asks.
+        why = (None if in_setup or _pair_paired() else "approval_not_allowed") if (
             isinstance(approve_unsigned, str) and len(approve_unsigned) == 64) else "approval_bad"
         if why:
             log(f"[cfg] approval of an unsigned product refused: {why}")
@@ -2117,6 +2122,8 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     req = {"script_url": script_url, "module_firmware": module_firmware,
            "product_id": product_id, "config_defaults": config_defaults,
            "manifest_url": manifest_url}
+    if approve_unsigned:
+        req["approve"] = approve_unsigned.lower()    # DEV-397: for this switch, see _install_switch()
     if not nk.store().set(SWITCH_STORE_KEY, req):
         return {"ok": False, "error": "cannot save (store write failed)"}
     event(f"[CFG] product switch requested -> {product_id or script_url.rsplit('/', 1)[-1]}")
@@ -2127,6 +2134,16 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         nk.hard_reset()                  # radio off first (DEV-172)
     rpc.defer(_switch)
     return {"accepted": True, "mode": "switch", "rebooting": True}
+
+def _install_switch(switch):
+    """Install the product of a pending switch. DEV-397: an approval sent with it counts for this
+    install and takes the place of the old one only on success: until then the old product stays
+    and may still need its own approval for a repair."""
+    if not install_product(switch.get("manifest_url"), switch.get("approve")):
+        return False
+    if nk.store().get("unsigned_ok") != switch.get("approve"):      # key: noknok_signed.APPROVED
+        nk.store().set("unsigned_ok", switch.get("approve"))
+    return True
 
 def _install_settings(config_defaults):
     """After the credentials are saved: write the product's defaults so device
@@ -4617,7 +4634,7 @@ def _main():
         if isinstance(switch, dict) and switch.get("script_url"):
             _need_tls_run("product switch pending")      # DEV-335: download in a TLS run
             nk.store().delete(SWITCH_STORE_KEY)          # one attempt per request
-            if install_product(switch.get("manifest_url")):
+            if _install_switch(switch):
                 # Only now does the brain "become" the new product.
                 save_wifi_credentials(creds["ssid"], creds.get("password") or "",
                                       switch["script_url"], switch.get("module_firmware"),

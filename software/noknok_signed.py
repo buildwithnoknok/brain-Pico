@@ -10,7 +10,7 @@
 #
 # Switch: NOKNOK_REQUIRE_SIGNED in settings.toml. Off (0, the default) = nothing here runs and
 # everything installs as before. It goes on for customers only when every catalog product is signed.
-# Exempt: manifests from a maker's own source (NOKNOK_DEV_SOURCES), one manifest approved in setup.
+# Exempt: manifests from a maker's own source (NOKNOK_DEV_SOURCES), one manifest approved in setup or by a paired phone.
 #
 # Only PUBLIC keys are in here. A private key never goes into a repository, CI or a brain.
 # Imported only while installing (ADR-016). The mathematics is in noknok_sigverify.py.
@@ -18,7 +18,7 @@
 import json
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # The three public keys, 64 hex digits each. EMPTY until the key session (DEV-401): with the switch
 # on and no key, every signature is refused. ROOT signs only keys.json, which replaces the other two.
@@ -151,7 +151,8 @@ def fetch_and_check(session, url, data, kind):
     return check(data, get(session, url + ".sig", MAX_SIG), kind)
 
 
-def approved(data):
-    """True for the one unsigned manifest the customer approved during setup, byte for byte."""
-    a = nk.store().get(APPROVED)
-    return is_hex(a, 64) and a == _hex(sha256(data))
+def approved(data, now=None):
+    """True for the one unsigned manifest the customer approved, byte for byte: the stored approval,
+    or `now`, the one sent with the product switch that is being installed."""
+    h = _hex(sha256(data))
+    return h in (nk.store().get(APPROVED), now)
