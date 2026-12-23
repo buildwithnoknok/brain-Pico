@@ -10,7 +10,9 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   the last start or search, so a module pulled out since was still listed and the app let a product switch go through
   that then parked (Bob, T-APP-030 step 8b). With `live` the brain scans each I2C bus once (about 20 ms) and leaves out
   every module whose address does not answer, and every USB module its driver has marked gone; the reply adds
-  `live: true`. A bus that cannot be scanned keeps its modules. Older apps never send it. Breaking: no.
+  `live: true`. A bus that cannot be scanned keeps its modules. Older apps never send it. Pico a324: bus B rail off ->
+  Buzzer + Knob left out, 42 ms with every bus powered, about 1 s while a bus is unpowered. A module plugged back in
+  comes back only with the next search (it waits at 0x7F). Breaking: no.
 
 ## noknok_rpc 0.7.5 - 2026-12-23
 
