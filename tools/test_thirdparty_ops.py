@@ -322,5 +322,25 @@ check("thirdparty.assign/set/forget/check registered",
       all(o in ops for o in ("thirdparty.assign", "thirdparty.set", "thirdparty.forget",
                              "thirdparty.check")), ops)
 
+print("\nDEV-412: status live - only the modules that answer now")
+class Usb:                                # a USB module: no I2C address, `present` from noknok_usb
+    def __init__(self, present):
+        self.present, self.serial, self.firmware_version = present, "u%d" % present, "2.2.1"
+saved_reg = dict(c._registry)
+c._registry.update({"gone": Mod(0x20, "B"), "u_here": Usb(True), "u_gone": Usb(False)})
+st = ns["_h_status"]({}, {})
+check("without live: the list from the last search (4 noknok modules), no live flag",
+      len(st["modules"]) == 4 and "live" not in st, st["modules"])
+st = ns["_h_status"]({"live": True}, {})
+check("live: unplugged I2C module and gone USB module left out, live true",
+      sorted(m["uid"] for m in st["modules"]) == ["aa09", "u1"] and st.get("live") is True, st["modules"])
+real_scan = c._scan
+c._scan = lambda bus: (_ for _ in ()).throw(OSError(5)) if bus is bus_b else real_scan(bus)
+st = ns["_h_status"]({"live": True}, {})
+check("live: a bus that cannot be scanned keeps its modules (cannot tell is not gone)",
+      "aa20" in [m["uid"] for m in st["modules"]], st["modules"])
+c._scan = real_scan
+c._registry.clear(); c._registry.update(saved_reg)
+
 print("\n%s (%d failure%s)" % ("PASS" if not fails else "FAIL", fails, "" if fails == 1 else "s"))
 sys.exit(1 if fails else 0)

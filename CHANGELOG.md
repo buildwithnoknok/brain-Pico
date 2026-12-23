@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.86 - 2026-12-23
+
+- DEV-412 - **`status {"live": true}` lists the modules that are there now.** Without it `modules` is the list from
+  the last start or search, so a module pulled out since was still listed and the app let a product switch go through
+  that then parked (Bob, T-APP-030 step 8b). With `live` the brain scans each I2C bus once (about 20 ms) and leaves out
+  every module whose address does not answer, and every USB module its driver has marked gone; the reply adds
+  `live: true`. A bus that cannot be scanned keeps its modules. Older apps never send it. Breaking: no.
+
 ## noknok_rpc 0.7.5 - 2026-12-23
 
 - DEV-413 - **An app request sent on a kept connection is no longer thrown away unread.** When all connection slots were

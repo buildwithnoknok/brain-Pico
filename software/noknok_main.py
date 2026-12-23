@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.86 (Sue): DEV-412 - `status {"live": true}`: `modules` lists only the modules that answer NOW (one I2C scan
+#   per bus; a USB module that has gone is left out) and the reply carries `live: true`. The list without it is the
+#   one from the last start or search, so a module pulled out since was still listed and the app let a product switch
+#   go through that then parked. The app asks with `live` right before a switch; older brains ignore the argument.
 # v0.81 (Sue): DEV-356 - app controls behind settings.toml NOKNOK_APP_CONTROLS (default 0 = off, because /rpc has no
 #   authentication): `factory_reset`, the product switch (`provision` on the home WiFi), and with noknok_controls
 #   `modules.search` + `log.get`. Off: the ops are not registered and the switch answers "controls off".
@@ -660,7 +664,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.85"
+CODE_VERSION = "0.86"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1693,6 +1697,26 @@ def _h_mem(args, msg):
             "uptime": int(time.monotonic()), "strikes": _crash_count(),
             "link": rpc.link_stats()}           # DEV-286: moved out of the default `status`
 
+def _answering(c):
+    """DEV-412: {bus name: set of I2C addresses that ACK now}, one scan per bus (about 20 ms).
+    Runs inside the radio service, i.e. outside every driver's bus lock."""
+    out = {}
+    for name, bus in c._buses():
+        try:
+            out[name] = set(c._scan(bus))
+        except Exception:
+            out[name] = None             # cannot tell: keep that bus's modules
+    return out
+
+def _is_here(m, here):
+    """DEV-412: is module `m` there now? I2C: its address answered the scan. USB: the
+    driver has not marked it gone (noknok_usb `present`)."""
+    addr = getattr(m, "address", None)
+    if addr is None:
+        return getattr(m, "present", True) is not False
+    got = here.get(getattr(m, "i2c_bus", None) or "A")
+    return got is None or addr in got
+
 def _h_status(args, msg):
     """Phase-1 subset of `status` (DEV-36 adds per-module firmware state):
     event history, crash strikes, storage mode, memory. At most STATUS_EVENTS
@@ -1717,10 +1741,14 @@ def _h_status(args, msg):
     c = nk.conductor()
     modules = []
     power = None
+    live = args.get("live") is True      # DEV-412: only what answers now
     if c is not None:
+        here = _answering(c) if live else None
         for m in c._registry.values():
             if m is None:
                 continue                 # a module type without a driver
+            if here is not None and not _is_here(m, here):
+                continue
             modules.append({"type": type(m).__name__.replace("Noknok", "").lower(),
                             "uid": getattr(m, "_uid_hex", None) or getattr(m, "serial", None),
                             "fw": getattr(m, "firmware_version", None),
@@ -1754,6 +1782,8 @@ def _h_status(args, msg):
         "events_since": since,
         "events_total": len(ev),
     }
+    if live:
+        out["live"] = True               # DEV-412: the app knows `modules` is the live list
     if args.get("since") is None:
         # DEV-389: only when there is something to say, so a healthy reply stays as it was
         if _fit.get("missing"):
