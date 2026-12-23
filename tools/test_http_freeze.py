@@ -472,6 +472,22 @@ check("all slots taken (2 idle kept + 1 busy), a new client -> oldest idle close
       a.closed and not b.closed and late.sent and noknok_rpc.link_stats()["ka_evicted"] >= 1,
       (a.closed, b.closed, bool(late.sent)))
 
+# DEV-413: the app's factory_reset went out on its kept connection while another client
+# connected in the same pass; the brain counted the connection as idle (request not read yet),
+# closed it to make room, and the request was lost unread.
+RESET = b'{"id": 9, "op": "factory_reset", "args": {}}'
+REQ_RESET = HEAD_KA.replace(b"Content-Length: %d" % len(BODY),
+                            b"Content-Length: %d" % len(RESET)) + RESET
+a = Client([(0, REQ_KA), (0.3, REQ_RESET)])
+b = Client([(0, REQ_KA)])
+filler = Client([(9.0, HEAD)])
+late = Client([(0, HEAD + BODY)])
+srv, h = fresh_server([(0, a), (0.05, b), (0.1, filler), (0.3, late)])
+polls(srv, 80)
+check("DEV-413: request already sent on a kept connection survives a new client",
+      RESET in h and not a.closed and late.sent and b.closed,
+      (len(h), a.closed, b.closed, bool(late.sent)))
+
 old_reqs = noknok_rpc.KEEPALIVE_REQS
 noknok_rpc.KEEPALIVE_REQS = 3
 cmax = Client([(0.2 * i, REQ_KA) for i in range(5)])

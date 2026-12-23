@@ -23,6 +23,11 @@
 #   first segment yet) is retried like EAGAIN within SEND_BUDGET; the library retried EAGAIN
 #   only, so the timeout ended the reply after its headers, uncounted. Every reply a send
 #   error ends now counts in cut_replies; status.link adds send_errors / last_send_err.
+# v0.7.5 (Sue): DEV-413 - a kept-alive connection whose next request had arrived but was not
+#   read yet counted as idle, so a new client connecting in the same pass got it closed and the
+#   request was lost unread (app "Reset device" did nothing, 2 of 2). Before evicting, the brain
+#   now reads the idle candidates: one with data is busy, the oldest really quiet one makes room.
+#   Test: tools/test_http_freeze.py (DEV-413 case).
 # v0.7.3 (Sue): DEV-376 — dispatch() answers a non-string op (JSON list/object) with "unknown op"
 #   instead of raising TypeError (the HTTP client got no reply), and a raising authorize() hook
 #   answers "unauthorized". Test: tools/test_rpc_dispatch_types.py.
@@ -76,7 +81,7 @@ import gc
 import json
 import time
 
-__version__ = "0.7.4"
+__version__ = "0.7.5"
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -279,6 +284,26 @@ def _safe_server_class():
             except Exception:
                 pass
 
+        def _quiet_idle(self, pend, idle, now):
+            """DEV-413: the oldest kept connection with nothing on its way, or None.
+            One that has new bytes keeps them and becomes busy; one its client has
+            closed is dropped (that frees its slot)."""
+            for p in idle:
+                try:
+                    n = p[0].recv_into(self._buffer, len(self._buffer))
+                except OSError as e:
+                    if (e.args[0] if e.args else None) in (11, 110, 116):
+                        return p                     # nothing waiting: really idle
+                    self._drop(pend, p)              # reset etc.
+                    continue
+                if not n:
+                    self._drop(pend, p)              # the client closed it
+                    continue
+                p[2] += bytes(self._buffer[:n])      # a request is on its way: keep it
+                p[5] = False
+                p[3] = now + REQUEST_DEADLINE
+            return None
+
         def poll(self):
             if self.stopped:
                 raise ServerStoppedError
@@ -293,8 +318,15 @@ def _safe_server_class():
                 self._drop(pend, ling.pop(0))
                 _poll_stats["ling_closed"] += 1
             busy = len(pend) - len(ling)
-            idle = [p for p in pend if p[5] and not p[7]]
-            if busy < MAX_PENDING or idle:
+            victim = None
+            if busy >= MAX_PENDING:
+                # DEV-413: a kept connection counts as idle until its next request has
+                # been READ. Look first: one that has a request on its way is busy, not
+                # a victim (before, a factory_reset sent on it was dropped unread when a
+                # new client connected in the same pass, and the app saw only a close).
+                victim = self._quiet_idle(pend, [p for p in pend if p[5] and not p[7]], now)
+                busy = len(pend) - len(ling)
+            if busy < MAX_PENDING or victim is not None:
                 try:
                     conn, addr = self._sock.accept()
                 except OSError as e:
@@ -303,9 +335,9 @@ def _safe_server_class():
                 else:
                     if busy >= MAX_PENDING:
                         # DEV-198: a new client waits and every slot is taken: the
-                        # oldest idle kept-alive connection makes room (its client
-                        # simply opens a new one next time).
-                        self._drop(pend, idle[0])
+                        # oldest really idle kept-alive connection makes room (its
+                        # client simply opens a new one next time).
+                        self._drop(pend, victim)
                         _poll_stats["evicted"] += 1
                     # The first read may wait FIRST_WAIT: the request's data trails the
                     # connect by a few ms, and the product loop may not come back here

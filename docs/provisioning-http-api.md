@@ -323,6 +323,10 @@ the settings page, a new connection per `settings.set`) cost 44-72 % ping loss b
 `status.link` (code.py 0.53+: in `mem` and `status {"full": true}` (0.78+: only when it fits one segment), not in the default `status`) counts `requests` (answered since boot), `reused` (of those, on a kept
 connection) and `ka_evicted` (idle kept connections closed for a new client), so a test can
 see whether a client reuses its connection.
+**A request on a kept connection is never closed unread (noknok_rpc 0.7.5, DEV-413):** before
+0.7.5 a request that had arrived on a kept connection but was not read yet could be lost when
+another client connected in the same moment. Requests the client never repeats (`factory_reset`,
+`provision`, ...) should go out on a new connection anyway; the app does so from 1.21.1.
 **Cut replies (noknok_rpc 0.7.1, DEV-286):** a reply that does not go out completely within
 0.5 s counts in `cut_replies`. Since 0.7.1 a send that times out (the client has not
 acknowledged the first part yet) is retried within that budget instead of ending the reply after

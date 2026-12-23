@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_rpc 0.7.5 - 2026-12-23
+
+- DEV-413 - **An app request sent on a kept connection is no longer thrown away unread.** When all connection slots were
+  taken and a new client connected, the brain closed the oldest "idle" kept-alive connection to make room. A connection
+  whose next request had already arrived but was not read yet still counted as idle, so that request was lost: the app's
+  "Reset device" did nothing (2 of 2 on the Pico rig) and the app saw only a closed connection. The brain now reads the
+  candidates first: one with a request on its way is busy, only a really quiet one is closed. Host test:
+  `tools/test_http_freeze.py`. Breaking: no.
+
 ## code.py 0.85 - 2026-12-23
 
 - DEV-411 - **A wrong WiFi password during setup now gets the password text on the Pico 2 W.** CircuitPython on the
