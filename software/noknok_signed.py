@@ -18,7 +18,7 @@
 import json
 import noknok as nk
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 # The three public keys, 64 hex digits each. EMPTY until the key session (DEV-401): with the switch
 # on and no key, every signature is refused. ROOT signs only keys.json, which replaces the other two.
@@ -103,6 +103,8 @@ def check(data, sig, kind):
 
 def get(session, url, limit, timeout=20):
     """The bytes at `url`, None when the file does not exist. OSError for anything else."""
+    import time
+    end = time.monotonic() + 2 * timeout            # DEV-396: also a trickle ends
     resp = session.get(url, timeout=timeout)
     try:
         if resp.status_code == 404:
@@ -112,6 +114,8 @@ def get(session, url, limit, timeout=20):
         buf = bytearray()
         for chunk in resp.iter_content(chunk_size=512):
             buf.extend(chunk)
+            if time.monotonic() > end:
+                raise OSError("download too slow")
             if len(buf) > limit:
                 raise OSError("file larger than %d bytes" % limit)
         return bytes(buf)

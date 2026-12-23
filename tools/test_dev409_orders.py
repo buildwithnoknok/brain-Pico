@@ -211,7 +211,7 @@ check("order for tomorrow: stored, no restart", r["ok"] and get() == {"to": "1.2
 before = json.dumps(st.get("orders"))
 for bad in ({"product": {"to": "newest"}}, {"product": {"at": 5}}, {"product": {"to": "1.2.0", "at": -1}}, {"product": "1.2.0"},
             {"product": {"to": "1.2.0", "at": True}}, {"auto": 1}, {"utc_offset": 5000}, {"checked": 5},
-            {"release": {"to": "2.1.0"}}, {"product": {"to": "1.2.0", "auto": True}},
+            {"release": {"to": "newest"}}, {"product": {"to": "1.2.0", "auto": True}},
             {"utc_offset": 0, "product": {"to": "x"}}):
     r = call("updates.set", **bad)
     check("refused, nothing changed: %s" % json.dumps(bad)[:44], r["ok"] is False and json.dumps(st.get("orders")) == before, r)
@@ -325,12 +325,13 @@ nm._run_orders(creds)
 check("server away: old product stays", st.get("pslot")["ver"] == "1.2.0" and get()["n"] == 1)
 orders(release={"to": "2.1.0", "at": 0, "due": 1}, ok=T0)
 nm._run_orders(creds)
-check("release order without the installer (DEV-396): fails cleanly", "not supported yet" in events[-1])
-stub("noknok_update", install_release=lambda to, log: (True, "release " + to))
+check("release order, server away: fails cleanly", "release record" in events[-1] and get("release")["n"] == 1, events[-1])
+import noknok_update as nu        # noqa: E402
+real_get, nu.get = nu.get, lambda env, to: (True, "release " + to)
 orders(release={"to": "2.1.0", "at": 0, "due": 1}, ok=T0)
 nm._run_orders(creds)
-check("  ...with an installer it is called with the number", events[-1].endswith("installed: release 2.1.0") and get("release") is None, events[-1])
-del sys.modules["noknok_update"]
+check("  ...all parts here: installed after a restart (test_dev396_update.py)", get("release")["got"] and nm._release_got() and restarts, get("release"))
+nu.get = real_get
 
 print("product switch")
 nm._pair_paired = lambda: True
@@ -350,7 +351,7 @@ nk.factory_reset = nk._real_reset
 
 print("factory reset, item by item")
 GONE = ("wifi", "roles", "settings", "device_settings", "pslot", "active", "unsigned_ok", "orders", "auto_update", "switch",
-        "crash", "ota_due", "pair", "thirdparty", "unconfirmed", "fit_tried", "fit_update", "clock_offset")
+        "crash", "ota_due", "pair", "thirdparty", "unconfirmed", "fit_tried", "fit_update", "clock_offset", "inst")
 KEPT = ("state", "release", "sigkeys", "events", "usb", "pins")
 for k in GONE + KEPT:
     st.set(k, {"x": 1})

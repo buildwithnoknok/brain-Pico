@@ -76,7 +76,7 @@ ns["_resolve_module_firmware"] = lambda session, mf: ({"buzzer": dict(SPEC)}, No
 ns["get_conductor"] = lambda rescue_get_image=None: None     # stop right after the cache loop
 
 
-def fake_fetch(session, url, bin_path, meta_path, spec):
+def fake_fetch(session, url, bin_path, meta_path, spec, limit=None):
     """Stands in for the download: writes the good image + sidecar like the real one."""
     FETCHES.append(url)
     with open(bin_path, "wb") as fh:

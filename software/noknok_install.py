@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -263,9 +263,23 @@ def _hex(b):
     return "".join("%02x" % x for x in b)
 
 
+def deadline():
+    """DEV-396: when one attempt must be over (time.monotonic). A socket may wait 30 s longer, so an
+    attempt ends within 3 minutes."""
+    import time
+    return time.monotonic() + 140
+
+
+def late(limit):
+    import time
+    return limit is not None and time.monotonic() > limit
+
+
 def fetch_manifest(session, url, timeout=30, approve=None):
     """Download and parse a manifest (trusted sources only, at most MAX_MANIFEST bytes)."""
     import json
+    import time
+    end = time.monotonic() + 2 * timeout            # DEV-396: also a trickle ends
     if not url_ok(url):
         raise InstallError("source not allowed: %s" % url)
     resp = session.get(url, timeout=timeout)
@@ -275,6 +289,8 @@ def fetch_manifest(session, url, timeout=30, approve=None):
         buf = bytearray()
         for chunk in resp.iter_content(chunk_size=CHUNK):
             buf.extend(chunk)
+            if time.monotonic() > end:
+                raise OSError("download too slow")
             if len(buf) > MAX_MANIFEST:
                 raise InstallError("manifest larger than %d bytes" % MAX_MANIFEST)
     finally:
@@ -372,12 +388,16 @@ def _fs_reason(err):
     return "cannot write: %r" % (err,)
 
 
-def _fetch_one(session, e, folder, log, timeout=30):
-    """Download one plan entry into `folder`, verified. (ok, reason)."""
+def _fetch_one(session, e, folder, log, timeout=30, limit=None):
+    """Download one plan entry into `folder`, verified. (ok, reason). DEV-396: no new try and no
+    further chunk after `limit` (time.monotonic)."""
+    import time
     dest = e["dest"]
     path = folder + "/" + dest
     tmp = path + ".tmp"
     for attempt in range(1, 4):
+        if late(limit):
+            return False, "download took too long"
         got, expected, h = 0, None, _sha256()
         try:
             resp = session.get(e["url"], timeout=timeout)
@@ -396,6 +416,8 @@ def _fetch_one(session, e, folder, log, timeout=30):
                             h.update(chunk)
                             if got > MAX_TOTAL:
                                 raise InstallError("larger than %d bytes" % MAX_TOTAL)
+                            if late(limit):
+                                raise InstallError("download took too long")
                         fh.flush()
                     try:
                         os.sync()
@@ -414,10 +436,9 @@ def _fetch_one(session, e, folder, log, timeout=30):
             return False, str(err)
         except Exception as err:
             nk.remove(tmp)
-            if attempt == 3:
+            if attempt == 3 or late(limit):
                 return False, "download failed: %r" % (err,)
             log("[install] %s attempt %d: %r" % (dest, attempt, err))
-            import time
             time.sleep(2)
     if got != e["size"]:
         nk.remove(tmp)
@@ -435,7 +456,7 @@ def _fetch_one(session, e, folder, log, timeout=30):
     return True, None
 
 
-def install(session, plan, src, log=print):
+def install(session, plan, src, log=print, limit=None):
     """Install `plan` into the free slot and switch to it. (ok, reason). The running
     product's slot is never touched; on failure the new slot is emptied again."""
     rec = record()
@@ -447,7 +468,7 @@ def install(session, plan, src, log=print):
         return False, _fs_reason(err)
     for e in plan:
         try:
-            ok, why = _fetch_one(session, e, folder, log)
+            ok, why = _fetch_one(session, e, folder, log, limit=limit)
         except OSError as err:
             ok, why = False, _fs_reason(err)
         if not ok:

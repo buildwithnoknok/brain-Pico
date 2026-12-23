@@ -285,8 +285,11 @@ check("installer: needs 2.1 on 2.1.0 installs", plan(MAN) == 1)
 nk.store().set("release", "2.0.0")
 nm.pending.clear()
 r = nm._do_provision("Home", "pw", ni.POC_MAIN + "p.py", None, "t", manifest_url=SRC, noknok="2.1")
-check("provision: refused with code, need and release", r.get("accepted") is False and r["reason"] == "release_too_old"
-      and (r["needs"], r["release"]) == ("2.1", "2.0.0"), r)
+check("provision: needs a newer release: accepted, the install brings it (DEV-396)", r.get("accepted") is True, r)
+nm.pending.clear()
+r = nm._do_provision("Home", "pw", ni.POC_MAIN + "p.py", None, "t", manifest_url=SRC, noknok="3.0")
+check("provision: another major refused with code, need and release", r.get("accepted") is False and r["reason"] == "release_major"
+      and (r["needs"], r["release"]) == ("3.0", "2.0.0"), r)
 check("  ...nothing handed to the WiFi join", not nm.pending.get("ready"))
 r = nm._do_provision("Home", "pw", ni.POC_MAIN + "p.py", None, "t", manifest_url=SRC, noknok="2.0")
 check("provision: a product that fits is accepted", r.get("accepted") is True, r)

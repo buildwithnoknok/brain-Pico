@@ -14,7 +14,7 @@
 #                                       refuses while a part still differs
 #   product_problem(need, have)         can a product with this `noknok` field run here?
 #
-# Nothing here installs (DEV-396). The signature is checked in check_signature(), and only on a brain
+# Nothing here installs (noknok_update.py does, DEV-396). The signature is checked in check_signature(), and only on a brain
 # that asks for signatures (NOKNOK_REQUIRE_SIGNED, noknok_signed.py): see rec["signed"].
 #
 # Imported only where a product or a release is installed, never on a normal start (ADR-016).
@@ -22,7 +22,7 @@
 import json
 import noknok as nk
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 FORMAT = 1
 MAX_RECORD = 8 * 1024           # a 7 KB manifest once failed to download for lack of memory
@@ -94,9 +94,10 @@ def check_signature(data, sig):
         raise ReleaseError("release record refused: %s (%s)" % (e.args[1], e.args[0]), e.args[0])
 
 
-def fetch(session, number):
+def fetch(session, number, keep=None):
     """Download and check the record of release `number`. ReleaseError when it is refused: not signed
-    (see check_signature), not the release asked for, older than the installed one, another major."""
+    (see check_signature), not the release asked for, older than the installed one, another major.
+    `keep` (dict) gets the bytes: "data" and "sig"."""
     import noknok_signed as ns
     want, have = vtuple(number, 3), vtuple(installed(), 3)
     if want is None:
@@ -116,6 +117,8 @@ def fetch(session, number):
     rec = load(data, sig)
     if rec["noknok"] != number:                     # an old signed record served as a new one
         raise ReleaseError("asked for release %s, got %s" % (number, rec["noknok"]), "version_old")
+    if keep is not None:
+        keep["data"], keep["sig"] = data, sig
     return rec
 
 

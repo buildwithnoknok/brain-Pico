@@ -22,7 +22,7 @@
 
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 KEY = "orders"
 AUTO_KEY = "auto_update"
@@ -53,8 +53,7 @@ def auto_on():
 
 
 def release_installer():
-    """The module that installs a release: noknok_update.install_release(to, log) -> (ok, reason).
-    DEV-396 builds it; None until then."""
+    """noknok_update (DEV-396), or None on a brain without it."""
     try:
         import noknok_update
         return noknok_update
@@ -87,7 +86,7 @@ def tick(now, in_use, pick):
     may = auto_on() and nk.own_image() and isinstance(rec.get("tz"), int)
     if may and now - rec["ok"] >= CHECK_EVERY and now - rec.get("try", 0) >= AUTO_AGAIN:
         for what in KINDS:
-            if what not in rec and (what == "product" or release_installer()):
+            if what not in rec and what == "product":   # nothing says yet which release is the newest
                 rec[what], changed = {"to": None, "at": now, "auto": 1}, True
     due = False
     for what in KINDS:
@@ -155,6 +154,27 @@ def _drop(rec, what, why):
     save(rec)
 
 
+def hold(what):
+    """The attempt did not really start (something else comes first): it does not count."""
+    rec = load()
+    if rec.get(what):
+        rec[what]["n"] = max(0, rec[what].get("n", 0) - 1)
+        save(rec)
+
+
+def step(what, now=None):
+    """A release: `now` = its parts are in the cache (step 1 done). Without it: count one start of
+    step 2 and return (count, time of step 1)."""
+    rec = load()
+    o = rec[what]
+    if now is not None:
+        o["got"], o["s"] = now or 1, 0
+    else:
+        o["s"] = o.get("s", 0) + 1
+    save(rec)
+    return o["s"], o["got"] if o["got"] > 1 else 0
+
+
 def end(what, ok, why, now):
     """The attempt is over. Returns "installed", "retry" or "dropped"."""
     rec = load()
@@ -169,8 +189,10 @@ def end(what, ok, why, now):
         _drop(rec, what, why)
         return "dropped"
     else:
-        o.pop("due", None)
-        o["at"] = now + RETRY_S
+        o.pop("got", None)
+        if not o.get("fast"):                       # fast: a product install waits for it
+            o.pop("due", None)
+            o["at"] = now + RETRY_S
         rec["last"] = [what, "failed", why]
         out = "retry"
     save(rec)

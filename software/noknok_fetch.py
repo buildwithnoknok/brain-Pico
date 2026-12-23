@@ -18,7 +18,7 @@ import json
 import os
 import noknok as nk
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 
 def largest_free_block(limit=65536):
@@ -55,7 +55,9 @@ def _crc32_update(data, crc=0):
 
 FETCH_CHUNK = 1024
 
-def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
+FILE_S = 90                     # DEV-396: one image; a stalled server sends nothing for 30 s, a slow one drips
+
+def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30, limit=None):
     """DEV-205: download one module image straight into the firmware cache, in
     FETCH_CHUNK pieces - never the whole image in RAM (`resp.content` needed one
     contiguous block of the image size and failed with MemoryError at ~16 KB on a
@@ -64,8 +66,15 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
     any failure the .tmp is removed and the existing cache entry (if any) stays
     as it was. The sidecar (version, layout, size, crc32) is written after the
     image, both atomic (DEV-18). Setup/OTA time only (filesystem write). Returns
-    the byte count; raises with a clear reason."""
+    the byte count; raises with a clear reason. DEV-396: gives up after FILE_S, or at `limit`
+    (time.monotonic) when that comes first."""
     import gc
+    import time
+    end = time.monotonic() + FILE_S
+    if limit is not None:
+        end = min(end, limit)
+    if time.monotonic() >= end:
+        raise OSError("no time left")
     gc.collect()
     # DEV-382: log mem_free only, NEVER largest_free_block() here. On CircuitPython 11 its
     # probe allocations (up to 64 KB) grow the Python heap with new areas from the memory the
@@ -98,6 +107,8 @@ def fetch_to_cache(session, url, bin_path, meta_path, spec, timeout=30):
                     for chunk in resp.iter_content(chunk_size=FETCH_CHUNK):
                         fh.write(chunk)
                         n += len(chunk)
+                        if time.monotonic() > end:
+                            raise OSError("download too slow (%d bytes)" % n)
                         crc = _crc32_update(chunk, crc)
                         if sha:
                             sha.update(chunk)

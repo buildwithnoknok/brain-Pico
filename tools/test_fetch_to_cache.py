@@ -163,7 +163,7 @@ src = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read()
 top = [l for l in src.splitlines() if l.startswith(("import noknok_fetch", "from noknok_fetch"))]
 check("OTA cache loop imports noknok_fetch only there and calls it",
       src.count("from noknok_fetch import fetch_to_cache") == 1 and not top
-      and "fetch_to_cache(session, url, *_cache_paths(mtype), spec)" in src, repr(top))
+      and "fetch_to_cache(session, url, *_cache_paths(mtype), spec, limit=limit)" in src, repr(top))
 check("no resp.content left in code.py", "resp.content" not in src and ".content\n" not in src)
 
 print("flashing from the cache file, page by page")

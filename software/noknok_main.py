@@ -1,6 +1,10 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.95 (Sam): DEV-396 - one way to install (noknok_update): 3 counted attempts for a first install (then the hotspot,
+#   hello.setup.last_install says why) and for a product switch (then the old product). Every download has a time limit.
+#   Release orders work: get all parts, restart, install from the cache, release number last. A product whose `noknok`
+#   field asks for a newer release brings that release first. A brain on a release takes module firmware from it.
 # v0.94 (Sue): DEV-398 - setup security. The setup hotspot has a password (WPA2) and the setup Bluetooth the same code
 #   when the brain has a setup code (NOKNOK_SETUP_CODE, noknok_secret.py; without one the hotspot stays open, as
 #   before; hello.setup.protected says which). The saved WiFi password is encrypted with a key from the chip ID;
@@ -696,7 +700,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.94"
+CODE_VERSION = "0.95"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -1512,7 +1516,16 @@ def _session():
     context = adafruit_connection_manager.get_radio_ssl_context(wifi.radio)
     return adafruit_requests.Session(pool, context), pool
 
-def _read_manifest(ni, session, manifest_url, approve=None):
+_install_why = ("", None, None)          # DEV-396: (text, code, need) of the last failed install
+_last_install = None                     # DEV-396: {"ok", "reason", "attempts"} for hello.setup
+
+def _set_install_why(e, need=None, code=None):
+    """With a code the product is refused: trying again does not help. Without one it may be a
+    network fault (also "manifest HTTP 503", or a login page instead of the manifest)."""
+    global _install_why
+    _install_why = (str(e), getattr(e, "code", None) or code, need)
+
+def _read_manifest(ni, session, manifest_url, approve=None, limit=None):
     """The product manifest; None = not reachable, False = refused (both logged). Retries network
     errors, not refusals."""
     for attempt in range(1, 4):
@@ -1522,9 +1535,12 @@ def _read_manifest(ni, session, manifest_url, approve=None):
         except ni.InstallError as e:
             log(f"[install] manifest refused: {e}")
             event(f"[CFG] install REFUSED - {e}")
+            _set_install_why(e)
             return False
         except Exception as e:
             log(f"[install] manifest attempt {attempt}: {e!r}")
+            if ni.late(limit):           # DEV-396
+                break
             time.sleep(2)
     return None
 
@@ -1537,12 +1553,15 @@ def install_product(manifest_url, approve=None):
     _free_tls_room()                     # DEV-331: TLS / install get the block
     if not manifest_url:
         event("[CFG] install REFUSED - no manifest_url (set the product up again with the app)")
+        _set_install_why("the product was set up without a manifest", code="no_manifest")
         return False
     import noknok_install as ni          # setup / switch boots only
     log(f"[install] manifest {manifest_url}")
+    limit = ni.deadline()                # DEV-396
     time.sleep(2)                        # let DNS settle after the join
     session, _pool = _session()
-    m = _read_manifest(ni, session, manifest_url, approve)
+    _set_install_why("manifest unavailable")
+    m = _read_manifest(ni, session, manifest_url, approve, limit)
     if m is None:
         event("[CFG] %s install FAILED - manifest unavailable" % _download_code())
         return False
@@ -1551,19 +1570,33 @@ def install_product(manifest_url, approve=None):
     try:
         plan = ni.plan_manifest(m, manifest_url)
     except ni.InstallError as e:
+        _set_install_why(e, m.get("noknok") if isinstance(m, dict) else None, "refused")
         log(f"[install] REFUSED: {e}")
         event(f"[CFG] install REFUSED - {e}")
         return False
     del m
     gc.collect()
     try:
-        ok, why = ni.install(session, plan, manifest_url, log)
+        ok, why = ni.install(session, plan, manifest_url, log, limit)
     except Exception as e:               # DEV-336: an installer bug must never end code.py
         ok, why = False, "install error %r" % (e,)
         log(f"[install] FAILED with an error: {e!r} - the old product stays")
     if not ok:
+        _set_install_why(why)
         event(f"[CFG] install FAILED - {why}")
     return ok
+
+def _attempt_install(url, approve=None):
+    """DEV-396: one counted attempt. True = installed, None = restart and try again, False = given
+    up after 3 (or refused): noknok_update.attempt."""
+    import noknok_update as nu
+    return nu.attempt(globals(), url, approve)
+
+def _again(why):
+    log(f"[install] {why} — trying again after a restart")
+    time.sleep(5)
+    _release_conductor()
+    supervisor.reload()
 
 def _bad_source(*urls):
     """DEV-120 (D1): the first given URL that is not a reviewed source, else None."""
@@ -1636,6 +1669,7 @@ def _h_hello(args, msg):
         # DEV-100: why the last setup join failed (RAM). DEV-141: received = the
         # join_id of the last accepted provision (app: "did it get my request?").
         "setup": {"last_join": _last_join, "received": _received_join,
+                  "last_install": _last_install,   # DEV-396: why the first install was given up
                   "routes": _setup_routes(),    # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
                   # DEV-398: a setup code is needed; module search null / searching / done / failed
                   "protected": _setup_code() is not None, "search": _search},
@@ -2143,7 +2177,7 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     if noknok is not None:                           # DEV-395; the install checks it again
         import noknok_install as ni
         why = ni.release_problem(noknok, manifest_url)
-        if why:
+        if why and why[0] not in ("release_unknown", "release_too_old"):    # DEV-396 brings that release
             log(f"[cfg] product {product_id or '?'} refused: {why[1]}")
             return {"accepted": False, "reason": why[0], "needs": noknok,
                     "release": _release(), "detail": why[1]}
@@ -2232,8 +2266,9 @@ def _install_switch(switch):
     """Install the product of a pending switch. DEV-397: an approval sent with it counts for this
     install and takes the place of the old one only on success: until then the old product stays
     and may still need its own approval for a repair."""
-    if not install_product(switch.get("manifest_url"), switch.get("approve")):
-        return False
+    done = _attempt_install(switch.get("manifest_url"), switch.get("approve"))
+    if not done:
+        return done                                  # None = try again after a restart
     rec = nk.store().get("orders")                   # DEV-409: the order was for the old product
     if isinstance(rec, dict) and rec.get("product"):
         nk.store().set("orders", {k: v for k, v in rec.items() if k != "product"})
@@ -2901,7 +2936,7 @@ def _firmware_from_release(session, module_firmware):
     import noknok_release as nr
     try:
         rec = nr.fetch(session, _release())
-        if not rec["signed"]:
+        if _signed_only() and not rec["signed"]:
             raise nr.ReleaseError("not signed")
     except Exception as e:
         log(f"[fw] release record not used ({e!r}) — no firmware will be installed")
@@ -2925,7 +2960,8 @@ def _resolve_module_firmware(session, module_firmware):
 
     Every failure here is a safe no-op: a type we cannot resolve is simply left
     out, so firmware_report() sees no required version and flashes nothing."""
-    if _signed_only():                   # DEV-397: index.json on main is not signed
+    if _signed_only() or _release() != "unknown":    # DEV-397: index.json on main is not signed.
+        # DEV-396: a brain on a release repairs to that release, never to something newer
         return _firmware_from_release(session, module_firmware)
     # Boot-time budget. This runs on every connected boot, before the product
     # starts, so a slow or absent uplink must cost seconds, not the sum of every
@@ -3876,12 +3912,19 @@ def _update_product(creds, to):
         return False, "the product was set up without a manifest", creds
     time.sleep(2)                        # let DNS settle after the join
     session, _pool = _session()
-    m = _read_manifest(ni, session, url)
+    limit = ni.deadline()
+    m = _read_manifest(ni, session, url, limit=limit)
     if not m:
         return False, "the manifest was refused or not reachable", creds
     try:
         plan = ni.plan_manifest(m, url)
     except ni.InstallError as e:
+        if e.code in ("release_unknown", "release_too_old"):     # DEV-396: that release first
+            import noknok_update as nu
+            rec = nu._rec(url)
+            if nu.bring(globals(), m.get("noknok"), rec):
+                nk.store().set(nu.KEY, rec)
+                return None, str(e), creds
         return False, str(e), creds
     ver, pid, floors = m.get("version"), m.get("id"), m.get("module_firmware")
     del m
@@ -3892,7 +3935,7 @@ def _update_product(creds, to):
     rec = ni.record() or {}
     if rec.get("src") == url and rec.get("fp") == ni.fingerprint(plan):
         return True, "version %s was already installed" % ver, creds
-    ok, why = ni.install(session, plan, url, log)
+    ok, why = ni.install(session, plan, url, log, limit)
     if not ok:
         return False, why, creds
     if floors != creds.get("module_firmware"):       # the new version may need newer modules
@@ -3903,12 +3946,59 @@ def _update_product(creds, to):
     _set_crash_count(0)
     return True, "version %s" % ver, creds
 
+def _release_waits():
+    """DEV-396: a release a product needs is ordered: that goes before the product."""
+    rec = nk.store().get("orders")
+    o = rec.get("release") if isinstance(rec, dict) else None
+    return isinstance(o, dict) and bool(o.get("due") and o.get("fast"))
+
+def _release_got():
+    """All parts of an ordered release are in the cache, only the install is left."""
+    rec = nk.store().get("orders")
+    o = rec.get("release") if isinstance(rec, dict) else None
+    return isinstance(o, dict) and bool(o.get("due") and o.get("got"))
+
+def _order_over(what, ok, why, now):
+    import noknok_orders as no
+    res = no.end(what, ok, why, now)
+    event("[FW] %s update %s: %s" % (what, res, why))
+    if res == "dropped":
+        _field_alerts.append("update failed")
+    if what == "product" and res != "retry":
+        nk.store().delete("inst")        # noknok_update.KEY
+    return res
+
+def _install_release():
+    """DEV-396, step 2 of a release: install from the cache. No network needed. Ends in a restart."""
+    import noknok_orders as no
+    import noknok_update as nu
+    n, now = no.step("release")
+    try:
+        if n > nu.MAX_STEPS:
+            ok, why = False, "interrupted %d times" % nu.MAX_STEPS
+        else:
+            ok, why = nu.install(globals(), no.load()["release"]["to"])
+    except Exception as e:               # a bug here must never end code.py
+        ok, why = False, "update error %r" % (e,)
+    if ok is not None:
+        _order_over("release", ok, why, now)
+        if ok:
+            _set_crash_count(0)
+    _release_conductor()
+    time.sleep(0.5)
+    if _usb_configured():
+        nk.hard_reset()                  # a USB module is only found again after one (DEV-133)
+    else:
+        supervisor.reload()
+
 def _run_orders(creds):
-    """The boot with a due order: install it. Returns the (maybe changed) credentials."""
+    """The boot with a due order, online: get a release (installed after a restart, _install_release)
+    or install a product update. Returns the (maybe changed) credentials."""
     if not _orders_due():
         return creds
     _need_tls_run("update ordered")
     import noknok_orders as no
+    import noknok_update as nu
     now = int(time.time()) if _rtc_synced else 0
     for what in no.due():
         o = no.begin(what, now)
@@ -3916,19 +4006,26 @@ def _run_orders(creds):
             event("[FW] %s update order dropped" % what)
             _field_alerts.append("update failed")
             continue
+        fast = o.get("fast")
         try:
             if what == "product":
                 ok, why, creds = _update_product(creds, o["to"])
-            elif no.release_installer():
-                ok, why = no.release_installer().install_release(o["to"], log)
             else:
-                ok, why = False, "release updates are not supported yet"
+                ok, why = nu.get(globals(), o["to"])
         except Exception as e:           # a bug here must never end code.py
             ok, why = False, "update error %r" % (e,)
-        res = no.end(what, ok, why, now)
-        event("[FW] %s update %s: %s" % (what, res, why))
-        if res == "dropped":
-            _field_alerts.append("update failed")
+        if ok is None:                   # the product waits for a release, see noknok_update.bring
+            no.hold(what)
+            _again("release for the product")
+            return creds
+        if ok and what == "release":
+            log("[fw] %s, installing after a restart" % why)
+            no.step(what, now)
+            _again("release parts are here")
+            return creds
+        if _order_over(what, ok, why, now) == "retry" and fast:
+            _again("release for the product")
+            return creds
     return creds
 
 service_tasks = []   # DEV-296: cheap checks a library adds (noknok_clock appends its re-sync tick)
@@ -4066,6 +4163,14 @@ def check_and_flash_modules(module_firmware):
     # Cost: one download per type per published firmware version, at most once
     # a day. The first check after provisioning fills the cache for every type,
     # which is also what makes offline rescue work from day one.
+    for mtype in _refresh_cache(session, resolved, stage1):
+        _field_alerts.append("fetch failed %s" % mtype)
+    _flash_from_cache(resolved, stage1)
+
+def _refresh_cache(session, resolved, stage1, limit=None):
+    """Download every image that is not in the cache yet (no Conductor may have existed before).
+    Returns the names that failed; what is already there stays."""
+    failed   = []
     to_cache = list(resolved.items())
     for lay, s1 in (stage1 or {}).items():
         to_cache.append((_s1_slot(lay), s1))    # each stage-1 is cached like any image
@@ -4089,12 +4194,15 @@ def check_and_flash_modules(module_firmware):
             continue
         try:
             from noknok_fetch import fetch_to_cache          # DEV-205: OTA-only import
-            n = fetch_to_cache(session, url, *_cache_paths(mtype), spec)
+            n = fetch_to_cache(session, url, *_cache_paths(mtype), spec, limit=limit)
             log(f"[fw] cached {mtype} {spec.get('version')}: {n} bytes")
         except Exception as e:
             log(f"[fw] fetch FAILED {mtype}: {e!r}")
-            _field_alerts.append("fetch failed %s" % mtype)
+            failed.append(mtype)
+    return failed
 
+def _flash_from_cache(resolved, stage1):
+    """Bring the connected modules to `resolved` / `stage1` from the cache, no network."""
     def rescue_image(entry):
         """A parked module is already in its bootloader, so its layout is known
         for free; the cache (just refreshed) is layout-checked against it."""
@@ -4292,7 +4400,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4830,6 +4938,11 @@ def _main():
         nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround)")
         supervisor.reload()
 
+    if _release_got():                   # DEV-396: before the network, it is not needed any more
+        set_signal("busy")
+        _install_release()
+        return
+
     if (_tls_run or not product_script_exists() or nk.store().get(OTA_DUE_KEY)
             or nk.store().get(SWITCH_STORE_KEY) or _orders_due()):
         set_signal("busy")               # DEV-390: an install or update comes next, do not unplug
@@ -4875,10 +4988,13 @@ def _main():
         # new script BEFORE any Conductor exists (DEV-32 rule) and only then
         # replace the running one. A failure keeps the old product and says so.
         switch = nk.store().get(SWITCH_STORE_KEY)
-        if isinstance(switch, dict) and switch.get("script_url"):
+        if isinstance(switch, dict) and switch.get("script_url") and not _release_waits():
             _need_tls_run("product switch pending")      # DEV-335: download in a TLS run
-            nk.store().delete(SWITCH_STORE_KEY)          # one attempt per request
-            if _install_switch(switch):
+            done = _install_switch(switch)               # DEV-396: up to 3 counted attempts
+            if done is None:
+                _again("product switch")
+                return
+            if done:
                 # Only now does the brain "become" the new product.
                 save_wifi_credentials(creds["ssid"], creds.get("password") or "",
                                       switch["script_url"], switch.get("module_firmware"),
@@ -4888,10 +5004,10 @@ def _main():
                 _set_crash_count(0)              # DEV-212: the strikes were the old product's
                 event("[CFG] product switched -> %s" % switch["script_url"].rsplit("/", 1)[-1])
             else:
-                _heal_writes(before=lambda: nk.store().set(SWITCH_STORE_KEY, switch))   # DEV-408
                 event("[CFG] %s product switch FAILED (download) — keeping the current product"
                       % _download_code())
                 _field_alerts.append("product switch failed")
+            nk.store().delete(SWITCH_STORE_KEY)          # last: a power cut before it repeats the switch
         creds = _run_orders(creds)               # DEV-409
 
         if product_script_exists():
@@ -4919,10 +5035,14 @@ def _main():
             log("[boot] product.py missing — will download")
             if creds.get("manifest_url"):
                 _need_tls_run("product download")        # DEV-335: download in a TLS run
-            if install_product(creds.get("manifest_url")):
+            done = _attempt_install(creds.get("manifest_url"))
+            if done:
                 log("[boot] download OK — reloading to run product.py")
                 supervisor.reload()
-            _heal_writes()                       # DEV-408: the next start downloads again
+                return
+            if done is None:
+                _again("first install")
+                return
             log("[boot] download failed — no product to run; offering setup "
                 "(credentials kept, retried on next boot)")
             run_ap_provisioning()

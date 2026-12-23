@@ -133,7 +133,7 @@ check("product switch asks for a TLS run before deleting the request + installin
 i_miss = main_src.find("product.py missing")
 check("missing product asks for a TLS run before the download",
       0 < i_miss < main_src.find('_need_tls_run("product download")') <
-      main_src.find("install_product(creds.get"))
+      main_src.find("_attempt_install(creds.get"))
 i_off = main_src.find("offline — running the product")
 check("offline branch: TLS run reloads before the product",
       0 < i_off < main_src.find("_reload_for_clean_heap()", i_off) < main_src.find("run_product(connected=False)"))

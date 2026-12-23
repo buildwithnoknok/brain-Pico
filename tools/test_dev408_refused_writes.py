@@ -211,7 +211,7 @@ def refused_install(*a):
     return False
 
 
-for i in range(4):
+for i in range(3):                      # DEV-396: three counted attempts
     drive.owned = False
     end, ns, ev = start(connect_wifi=lambda *a: True, socketpool=_Any(),
                         product_script_exists=lambda: False, install_product=refused_install)
@@ -219,7 +219,7 @@ for i in range(4):
     if i == 0:
         check("missing product: restart instead of setup mode", end == "restart", end)
 check("no restart loop although every start's own check passes", n_restart == 1, n_restart)
-check("then setup is offered, as before", end == "setup", end)
+check("then, after the third attempt, setup is offered", end == "setup", end)
 
 print("what was pending is kept over the restart")
 cold()
@@ -230,11 +230,12 @@ end, ns, ev = start(connect_wifi=lambda *a: True, socketpool=_Any(),
                     product_script_exists=lambda: True, install_product=refused_install)
 check("product switch: restart, the switch is still pending",
       end == "restart" and nk.store().get(KEY) == SWITCH, (end, nk.store().get(KEY)))
-drive.owned = False
-end, ns, ev = start(connect_wifi=lambda *a: True, socketpool=_Any(),
-                    product_script_exists=lambda: True, install_product=refused_install,
-                    check_and_flash_modules=lambda f: None)
-check("refused again: the switch is dropped as before, old product stays",
+for i in range(2):                      # DEV-396: attempts 2 and 3
+    drive.owned = False
+    end, ns, ev = start(connect_wifi=lambda *a: True, socketpool=_Any(),
+                        product_script_exists=lambda: True, install_product=refused_install,
+                        check_and_flash_modules=lambda f: None)
+check("refused three times: the switch is dropped, old product stays",
       end == "past the update check" and nk.store().get(KEY) is None, (end, nk.store().get(KEY)))
 
 

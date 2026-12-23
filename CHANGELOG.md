@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.95, noknok 1.55, noknok_update 1.0.0 (new) - 2026-12-23
+
+- DEV-396 - **3 attempts, then a defined end.** A first install that fails three times opens the setup hotspot and
+  `hello.setup.last_install` says why. A product switch that fails three times keeps the old product. An attempt is counted
+  before it starts, so a power cut counts too. A refused product is not tried again.
+- DEV-396 - **release updates work** (`updates.set` with `release`): the brain gets and checks every part first, restarts,
+  installs from its cache without network, and stores the release number last. One bad part = nothing is installed.
+  A release that needs newer brain software is refused until the image step exists (DEV-226).
+- DEV-396 - a product whose `noknok` field asks for a newer release **brings that release first**. Before, it was refused.
+- DEV-396 - a brain on a release takes module firmware from that release, not the newest one. No release is published yet,
+  so nothing changes for today's brains.
+- DEV-396 - every download has a time limit; an attempt ends within 3 minutes.
+  noknok_install 1.5.0, noknok_release 1.2.0, noknok_signed 1.0.2, noknok_fetch 1.5.0, noknok_orders 1.1.0. Breaking: no.
+
 ## code.py 0.94, noknok 1.54, noknok_secret 1.0.0 (new) - 2026-12-23
 
 - DEV-398 - **setup code**: `NOKNOK_SETUP_CODE` in `settings.toml` (8 to 63 letters or digits) is the password of the setup

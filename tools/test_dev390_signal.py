@@ -173,7 +173,7 @@ def body(name):
 
 check("setup shows waiting", 'set_signal("waiting")' in body("run_ap_provisioning") and "signal_tick()" in body("_serve_setup"))
 check("parked shows stopped, the loop ticks", body("safe_idle").count("signal_tick()") == 1 and 'set_signal("stopped", c)' in body("safe_idle"))
-check("install and update show busy", 'set_signal("busy")' in body("_main") and 'set_signal("busy", c)' in body("check_and_flash_modules"))
+check("install and update show busy", 'set_signal("busy")' in body("_main") and 'set_signal("busy", c)' in body("_flash_from_cache"))
 m = body("_main")
 check("dark before the product on every full path", all(
     "set_signal(None)" in m[:m.index(x)].rsplit("_back_to_fast_boot()", 1)[1]

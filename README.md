@@ -30,6 +30,7 @@ over I2C.
 | `noknok_release.py` | Install-time only (DEV-395): reads a [release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md), lists the parts that differ from it, stores the release number last, and checks a product's `noknok` field. Installs nothing itself. Ships as `.mpy`. |
 | `noknok_signed.py` | Install-time only (DEV-397): is this product manifest or release record signed by noknok? Holds the public keys (empty until the real keys are made). Used only with `NOKNOK_REQUIRE_SIGNED = 1`. Ships as `.mpy`. |
 | `noknok_orders.py` | Loaded only when needed (DEV-409): when an update is installed. Orders with a time, the automatic-updates switch, the 6-month check. Ships as `.mpy`. |
+| `noknok_update.py` | Loaded only for an install (DEV-396): counts the attempts, gets a release and installs it. Ships as `.mpy`. |
 | `noknok_sigverify.py` | Install-time only (DEV-397): the Ed25519 check itself, no keys inside. Ships as `.mpy`. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
 | `trio_demo.py` | Light & Sound Controller demo — uses all three I2C modules. |

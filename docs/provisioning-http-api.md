@@ -111,9 +111,9 @@ comma separated), and its manifest needs hashes like every other. Anything else:
 
 | `reason` | Meaning |
 |---|---|
-| `release_too_old` | the brain is on an older release |
+| `release_too_old` | the brain is on an older release. Since code.py 0.95 no refusal: the install brings the release first |
 | `release_major` | the product is made for another major number |
-| `release_unknown` | the brain was never brought to a release |
+| `release_unknown` | the brain was never brought to a release. Since code.py 0.95 no refusal, as above |
 | `release_bad` | the field is not a release number |
 
 A manifest from a maker's own source (`NOKNOK_DEV_SOURCES`) is not checked.
@@ -143,7 +143,7 @@ A refused product changes nothing: no product file is downloaded and the old pro
 | Field | In `updates.set` | In the reply |
 |---|---|---|
 | `product` | `{"to": "1.3.0", "at": <UTC epoch>}`. `at` missing or 0 = now: the brain restarts (`rebooting: true`). `null` = cancel | the order, with `n` = attempts so far, or `null` |
-| `release` | the same. Refused until the release installer exists (DEV-396) | the same; `release_possible` |
+| `release` | the same, with all three parts of the number, e.g. `2.1.0`. Installed since code.py 0.95; `got` in the reply = all parts are here, the install follows | the same; `release_possible` |
 | `auto` | `true` / `false`: automatic updates | the switch. `auto_possible` = this brain can do them at all |
 | `utc_offset` | minutes from UTC, for the night window. Send it on every connect: the brain does not know about summer time | last value or `null` |
 | `checked` | UTC epoch of the app's last successful update check | date the 6 months count from |
@@ -156,6 +156,18 @@ A refused product changes nothing: no product file is downloaded and the old pro
   ordered counts as a failed attempt. Next attempt after one hour, three in total.
 - Switch off: no automatic update and no daily module update. Orders with a time chosen by the customer still run, and so
   do module updates that a setup or an ordered product update needs.
+
+**Attempts (DEV-396, code.py 0.95+).** The brain tries a first install and a product switch up to 3 times, with a restart in
+between; each attempt ends within 3 minutes. After that:
+
+| Install | What happens | Where the app reads why |
+|---|---|---|
+| First install | setup hotspot again, WiFi kept. The next plug-in tries again | `hello.setup.last_install`: `{"ok": false, "reason": "<text>", "attempts": 3}`, `null` = no failed install since the start |
+| Product switch | old product runs | event `[CFG] install given up after N attempt(s): <reason>` |
+| Update order | old product runs | `updates.get`, field `last` |
+
+A refused product (`release_major`, a bad manifest, a missing signature) is given up after one attempt. Watch for up to
+10 minutes before showing a failure, longer when the product brings a release.
 
 **Product switch as factory reset (DEV-409).** With `NOKNOK_SWITCH_RESETS = 1`, `provision` on the home WiFi answers
 `accepted: true, mode: "reset"`. The brain deletes WiFi and settings and opens setup mode; the app then sets the new product
