@@ -230,6 +230,7 @@ check("  ...also without a date", nm._ota_check_due() is False)
 nm.microcontroller.nvm[1:5] = bytes(4)
 check("  ...but not the one after setup or asked for by the customer", nm._ota_check_due() is True)
 nm._rtc_synced = True
+nm.nk.set_time_source("ntp")       # DEV-399: orders look at nk.time_valid()
 nm.microcontroller.nvm[1:5] = T0.to_bytes(4, "little")
 check("switch on: the daily module update is back", call("updates.set", auto=True)["auto"] is True and nm._ota_check_due())
 del ENV["NOKNOK_APP_CONTROLS"]

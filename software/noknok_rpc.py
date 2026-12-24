@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"   # 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -128,6 +128,9 @@ LINK_FULL_EVERY  = 0        # 0 = kicks only (bench-proven 23 Oct: kicks finish 
                             # background); N = every Nth attempt is a full LINK_JOIN_S one
 LINK_POLL_S      = 1.0      # while the link is down: how often to look (cheap)
 GW_PING_S        = 0.2      # DEV-168: budget of the router ping after a join / per link check
+LINK_FIRST_S     = 5        # DEV-399: first pause after a brain that was never online
+                            # kicked its join (was LINK_CHECK_S: the Pico joined only ~30 s
+                            # after power-on). 5, 10, 20, 40, then LINK_MAX_S
 LINK_MAX_S       = 60       # longest pause between attempts. DEV-168: was 300 s, so a
                             # brain stayed offline up to 5 min after the WiFi was back;
                             # each attempt costs the product a LINK_KICK_S pause
@@ -692,6 +695,8 @@ def set_wifi_credentials(ssid, password, port=80, on_up=None):
         _link["was_up"] = bool(wifi.radio.connected)   # offline boot = not a "drop"
     except Exception:
         pass
+    if not _link["was_up"] and not _link["rejoins"]:
+        _link["backoff"] = LINK_FIRST_S                # DEV-399: never online yet: try again soon
 
 def _radio_up():
     import wifi

@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.55"   # 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.56"   # 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -362,6 +362,74 @@ _last_conductor = None
 # waited for until the app's "search again" (clear_active_set()) or a factory reset
 # (the key is in Conductor._RESET_KEYS). Newcomers are T10 (DEV lifecycle H6).
 ACTIVE_KEY = "active"
+
+# ── Date on every brain (DEV-399, lifecycle H4) ────────────────────────────────
+# A brain has no battery clock. The date is valid once code.py set the RTC from the internet
+# (NTP after a join, source "ntp") or from the app (op time.set, source "app"). RAM only: after
+# a power cut it is invalid again until one of them happens. Products read time_valid(); the
+# update orders (DEV-409) only look at the time when it is valid. No clock features here
+# (time zone, summer time: the optional clock module, ADR-016).
+_time_src = None
+
+def time_valid():
+    """True once the RTC holds a real date in this power-up (internet or app)."""
+    return _time_src is not None
+
+def time_source():
+    """"ntp", "app" or None."""
+    return _time_src
+
+def set_time_source(src):
+    """code.py only: the RTC was just set from `src` ("ntp" / "app")."""
+    global _time_src
+    _time_src = src
+
+# ── Newcomers (DEV-399, lifecycle H6) ──────────────────────────────────────────
+# A module that knocked during the boot search but is not in the active set and fills no
+# role: it is not part of the product. Reported to the app ONCE: its UID goes into the
+# Store key "newcomers" {uid: type} the first time, and only new UIDs are reported later.
+NEWCOMERS_KEY = "newcomers"
+
+def newcomers(c):
+    """The modules `c` (the enumerated Conductor) found that the product does not use:
+    [(uid, type)], sorted. Empty while the active set is not learned (first boot: every
+    module is learned, none is new). Replacements (DEV-389) and role holders are not new."""
+    act = active_set()
+    if not act.get("i2c"):
+        return []
+    members = act.get("m") if isinstance(act.get("m"), dict) else {}
+    try:
+        holders = set(c._roles_map().values())
+    except Exception:
+        holders = set()
+    skip = set(members) | holders | set(unconfirmed_modules())
+    try:
+        smap = c._state_map()
+    except Exception:
+        smap = {}
+    out = []
+    for u in list(c._registry) + list(c._unknown or {}):
+        if u not in skip:
+            info = smap.get(u) or (c._unknown or {}).get(u)
+            out.append((u, info.get("type") if isinstance(info, dict) else None))
+    return sorted(out)
+
+def report_newcomers(c):
+    """H6: newcomers not reported before -> saved as reported, returned [(uid, type)]. One
+    Store write, only when there is something new. Never raises."""
+    try:
+        seen = store().get(NEWCOMERS_KEY)
+        seen = dict(seen) if isinstance(seen, dict) else {}
+        new = [(u, t) for u, t in newcomers(c) if u not in seen]
+        if not new:
+            return []
+        for u, t in new:
+            seen[u] = t
+        store().set(NEWCOMERS_KEY, seen)
+        return new
+    except Exception as e:
+        _print("[h6] newcomer check failed: %r" % (e,))
+        return []
 
 def active_set():
     """The active set as stored, or {} when nothing is learned yet."""
@@ -3117,12 +3185,21 @@ class Conductor:
         # crash and park. The corrected state is saved above, so a hard reset now gives a
         # fresh host and the next boot restores everything normally (no loop: nothing is
         # round-tripped again once the saved versions match).
+        # DEV-407: only when the PicoHub REALLY restarted. A repair of another module (other
+        # bus, or the PicoHub not yet found when the repair ran) left the USB port powered,
+        # and the hard reset only cost about 4 s of start time. Evidence: the power manager
+        # clears its reset flags at every start, so after any bootloader visit it can no
+        # longer say "power_on" until a real power cut. No answer = assume it restarted.
         if (getattr(self, "_roundtrips", 0) and self.picohub is not None
                 and getattr(self.picohub, "_verified", False) and pins("usb") is not None):
-            _event("[MODULE] the PicoHub restarted during enumeration - hard reset for a "
-                   "fresh USB host")
             self._roundtrips = 0
-            hard_reset()
+            if self._hub_kept_usb():
+                _print("  [enum] address repair did not restart the PicoHub (reset cause "
+                       "power_on): USB stayed powered, no hard reset (DEV-407)")
+            else:
+                _event("[MODULE] the PicoHub restarted during enumeration - hard reset for a "
+                       "fresh USB host")
+                hard_reset()
         self._roundtrips = 0
 
         # ── Summary ───────────────────────────────────────────────────────────
@@ -3370,6 +3447,18 @@ class Conductor:
             if not sfw or self.read_version(addr, bus)[1] == sfw:
                 return None
         return "shared"
+
+    def _hub_kept_usb(self):
+        """DEV-407: True when the PicoHub's power manager has run since power-on without a
+        restart (reset cause "power_on"), so its J2 USB port was never switched off (it is
+        off only while the X035 sits in its bootloader). Any other answer, a blank one, or none: False."""
+        try:
+            st = self.picohub.status()
+            # format >= 1 on every real reply: all zeros pass the CRC (CRC-8 of zeros is 0)
+            return st.get("format", 0) >= 1 and st.get("reset_cause") == "power_on"
+        except Exception as e:
+            _print("  [enum] PicoHub reset cause not readable (%r): assuming it restarted" % (e,))
+            return False
 
     def _adopt_orphan(self, addr, bus, bus_name):
         """DEV-188: make a noknok module that the Store does not know (it kept its
@@ -4009,7 +4098,8 @@ class Conductor:
                     # DEV-409: the rest of the "Saved items" table (architecture lifecycle-target.md)
                     "inst",                       # DEV-396: a product install under way
                     "orders", "auto_update",      # noknok_orders: no order, automatic updates on
-                    "switch", "unsigned_ok", "crash", "clock_offset")
+                    "switch", "unsigned_ok", "crash", "clock_offset",
+                    NEWCOMERS_KEY)                # DEV-399: reported newcomers
 
     def check_factory_reset(self, knob_status, hold_seconds=5.0):
         """

@@ -1,6 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.96 (Sam): DEV-399 (T10) - date on every brain: NTP marks it valid (nk.set_time_source), new op time.set
+#   (the app's time when there is no internet time; internet time wins), hello.time; update orders look at the
+#   time whenever it is valid, not only after NTP. H6: newcomers (modules that are not part of the product) are
+#   reported once ever (event + hello.newcomers, Store key "newcomers"). noknok_rpc 0.8.1: first rejoin after
+#   5 s instead of 30 s. DEV-407 (noknok 1.56): no hard reset after an address repair unless the PicoHub restarted.
 # v0.95 (Sam): DEV-396 - one way to install (noknok_update): 3 counted attempts for a first install (then the hotspot,
 #   hello.setup.last_install says why) and for a product switch (then the old product). Every download has a time limit.
 #   Release orders work: get all parts, restart, install from the cache, release number last. A product whose `noknok`
@@ -700,7 +705,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.95"
+CODE_VERSION = "0.96"
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -878,6 +883,7 @@ def sync_time_ntp(pool, timeout=None, force=False):
         ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
         rtc.RTC().datetime = ntp.datetime
         _rtc_synced_at = time.monotonic()
+        nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
         if not _rtc_synced:
             log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
         _rtc_synced = True
@@ -1680,6 +1686,8 @@ def _h_hello(args, msg):
         "auth": _pair().hello_info() if _pair() else None,   # DEV-35: boot value + paired
         "alerts": [r["code"] for r in _alert_rows()],   # DEV-212: codes, [] = nothing to report
         "boot": {"reason": _boot_reason()},
+        "time": _time_info(),             # DEV-399: date valid? "ntp" / "app" / null
+        "newcomers": _newcomers_here(),   # DEV-399 H6: modules not part of the product
         "uptime": round(time.monotonic(), 1),
         "ops": rpc.dispatcher().ops(),
     }
@@ -2308,6 +2316,7 @@ def register_ops():
     d.register("report", _h_report)                # DEV-212
     d.register("mem", _h_mem)                      # DEV-187
     d.register("reboot", _h_reboot)
+    d.register("time.set", _h_time_set)            # DEV-399: date on every brain
     if _controls_on():                             # DEV-356: off = these ops do not exist
         d.register("factory_reset", _h_factory_reset)
         d.register("updates.get", _h_updates_get)  # DEV-409
@@ -3878,7 +3887,7 @@ def _orders_tick():
     if time.monotonic() < _orders_next:
         return
     _orders_next = time.monotonic() + 60
-    if not _rtc_synced:
+    if not _time_valid():                # DEV-399: internet time, or the app's
         return
     try:
         rec = nk.store().get("orders")
@@ -3999,7 +4008,7 @@ def _run_orders(creds):
     _need_tls_run("update ordered")
     import noknok_orders as no
     import noknok_update as nu
-    now = int(time.time()) if _rtc_synced else 0
+    now = int(time.time()) if nk.time_valid() else 0
     for what in no.due():
         o = no.begin(what, now)
         if o is None:
@@ -4030,6 +4039,62 @@ def _run_orders(creds):
 
 service_tasks = []   # DEV-296: cheap checks a library adds (noknok_clock appends its re-sync tick)
 
+# ── H6: newcomers, once per start (DEV-399, architecture flows/lifecycle-target.md) ──
+H6_AFTER_S = 3.5        # a module knocks within 2.8 s of getting power
+_h6_done = False
+
+def _h6_newcomers():
+    """Report modules that are not part of the product, each only once ever (Store key
+    "newcomers"): an event line the app reads in `status`, and hello.newcomers. Does not
+    touch the running product. Never raises."""
+    global _h6_done
+    _h6_done = True
+    try:
+        c = nk.conductor()
+        if c is None:
+            return
+        for uid, t in nk.report_newcomers(c):
+            event("[MODULE] new module %s (type %s) - not part of your product" % (uid, t))
+    except Exception as e:
+        log(f"[h6] newcomer report skipped: {e!r}")
+
+def _newcomers_here():
+    """hello.newcomers: reported newcomers that are present in this start."""
+    try:
+        seen = nk.store().get(nk.NEWCOMERS_KEY)
+        c = nk.conductor()
+        if not isinstance(seen, dict) or c is None:
+            return []
+        return [{"uid": u, "type": t} for u, t in nk.newcomers(c) if u in seen]
+    except Exception:
+        return []
+
+def _h_time_set(args, msg):
+    """DEV-399: the app's time when the brain has no internet time. {"utc": epoch s}.
+    Internet time wins: then nothing changes (applied false). RAM only (lost on a power cut)."""
+    global _orders_next
+    utc = args.get("utc") if isinstance(args, dict) else None
+    if not isinstance(utc, int) or isinstance(utc, bool) or not 1672531200 <= utc <= 4102444800:
+        raise rpc.RpcError("bad time")
+    applied = nk.time_source() != "ntp"
+    if applied:
+        import rtc
+        rtc.RTC().datetime = time.localtime(utc)
+        nk.set_time_source("app")
+        _orders_next = 0.0               # look at the update orders at once
+        log("[time] date from the app (no internet time)")
+    return {"applied": applied, "time": _time_info()}
+
+def _time_valid():
+    try:
+        return nk.time_valid()
+    except Exception:                    # a noknok.py older than 1.56
+        return _rtc_synced
+
+def _time_info():
+    return {"valid": nk.time_valid(), "source": nk.time_source(),
+            "utc": int(time.time()) if nk.time_valid() else None}
+
 def _service():
     """The drivers' servicing slot (noknok.set_service_hook): the app channel, and
     once SM_STABLE_S after the product started, the safe-mode count back to 0,
@@ -4051,6 +4116,8 @@ def _service():
             _set_crash_count(0)
             event("[CRASH] product ran %d s - strike count %d back to 0" % (CRASH_STABLE_S, n))
     _orders_tick()                       # DEV-409
+    if not _h6_done and time.monotonic() >= H6_AFTER_S:
+        _h6_newcomers()                  # DEV-399
     for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
         f()
 

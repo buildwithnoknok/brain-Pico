@@ -117,18 +117,21 @@ for model in ("background", "foreground"):
 # attempts are spaced by the backoff and at most every LINK_MAX_S (60 s), never in a burst
 rpc, radio, joined, ups = run("foreground", 10 ** 9, minutes=60, full_every=3)
 gaps = [b[0] - a[0] for a, b in zip(radio.calls, radio.calls[1:])]
-check("router never back: attempts spaced 30 s .. %d s (%s)"
-      % (rpc.LINK_MAX_S, [int(g) for g in gaps[:6]]),
-      gaps and min(gaps) >= 29 and max(gaps) <= rpc.LINK_MAX_S + 6)
+# DEV-399: a brain never online yet tries again after 5, 10, 20, 40 s, then every LINK_MAX_S
+check("router never back: attempts spaced 5, 10, 20, 40, then <= %d s (%s)"
+      % (rpc.LINK_MAX_S, [round(g, 2) for g in gaps[:8]] + [min(gaps[4:]), max(gaps)]),
+      gaps and all(abs(g - e) < 2 for g, e in zip(gaps[:4], (5, 10, 20, 40)))
+      and min(gaps[4:]) >= 54 and max(gaps) <= rpc.LINK_MAX_S + 6)
 fulls = sum(1 for _, t in radio.calls if t == rpc.LINK_JOIN_S)
 check("router never back: only every 3rd attempt is a full one (%d of %d)" % (fulls, len(radio.calls)),
       fulls == len(radio.calls) // 3)
 stall = sum(t for _, t in radio.calls)
 # before DEV-79: 15 attempts x 5 s = 75 s per hour, each a 5 s freeze. The safety net is
 # off by default (LINK_FULL_EVERY = 0); with LINK_MAX_S 60 (DEV-168) and the net on, every
-# 3rd of ~60 attempts an hour blocks LINK_JOIN_S: 20 x 5 + 40 x 0.5 = 120 s.
-check("safety net on (not default), router never back: stalled %.1f s in 60 min (<= 121 s)"
-      % stall, stall <= 121.0)
+# 3rd of ~60 attempts an hour blocks LINK_JOIN_S: 20 x 5 + 40 x 0.5 = 120 s. DEV-399: 3 more
+# attempts in the first 75 s (5/10/20/40 instead of 30/60): + about 6 s.
+check("safety net on (not default), router never back: stalled %.1f s in 60 min (<= 127 s)"
+      % stall, stall <= 127.0)
 rpc.LINK_FULL_EVERY = 0
 rpc2, radio2 = rpc, radio
 clock.t = 0.0; del logs[:]
@@ -140,8 +143,8 @@ while clock.t < 3600:
 check("LINK_FULL_EVERY = 0: longest stall %.1f s (kicks only)" % radio.max_block,
       radio.max_block == rpc.LINK_KICK_S)
 total = sum(t for _, t in radio.calls)
-check("LINK_FULL_EVERY = 0, router never back: stalled %.1f s in 60 min (<= 31 s, DEV-168)" % total,
-      total <= 31.0)
+check("LINK_FULL_EVERY = 0, router never back: stalled %.1f s in 60 min (<= 33 s, DEV-168 + DEV-399)" % total,
+      total <= 33.0)
 
 # a link that drops later is counted and rejoined, on_up runs again
 clock.t = 0.0

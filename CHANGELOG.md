@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.96, noknok 1.56, noknok_rpc 0.8.1 - 2026-12-24
+
+- DEV-399 - **date on every brain.** The date is valid after internet time (NTP after a join) or after the app sends its
+  time with the new core op `time.set` (internet time wins). RAM only: invalid again after a power cut. Products read
+  `noknok.time_valid()`; `hello.time` says `{valid, source, utc}`. Update orders now run with the app's date too.
+  Breaking: no.
+- DEV-399 - **newcomers (H6).** A module that is not part of the product is reported once ever: an event line and
+  `hello.newcomers`. The running product is not touched. Breaking: no.
+- DEV-399 - **faster WiFi join** on a brain that was never online since power-on: the next try comes after 5, 10, 20,
+  40 s, then every 60 s (was 30 s, so the Pico joined only about 30 s after power-on). Breaking: no.
+- DEV-407 - **no needless hard reset after an address repair.** The brain restarts for a fresh USB host only when the
+  carrier board's power manager really restarted (its reset cause is no longer power-on), which is when its USB port
+  lost power. A repair of other modules no longer costs about 4 s of start time. Breaking: no.
+
 ## code.py 0.95, noknok 1.55, noknok_update 1.0.0 (new) - 2026-12-23
 
 - DEV-396 - **3 attempts, then a defined end.** A first install that fails three times opens the setup hotspot and
