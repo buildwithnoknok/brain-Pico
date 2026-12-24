@@ -1,0 +1,72 @@
+{
+ "format": 1,
+ "note": "Brain images of releases that belong to no noknok release record. check_images.py compares them with GitHub every day. 0.78: from our own build. 0.73 and 0.56: read from GitHub on 24 Dec 2026 (files unchanged since they were published).",
+ "downloads": [
+  {
+   "platform": "pico2w",
+   "version": "0.78",
+   "tag": "brain-0.78-cp11.0.0",
+   "files": [
+    "noknok-brain-0.78-cp11.0.0-wipe.uf2",
+    "noknok-brain-wipe.uf2"
+   ],
+   "size": 3518464,
+   "sha256": "949ac3694704cc22025a2a3be550b3b4f9ce91257dcddf250d7046568b89259f"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.78",
+   "tag": "brain-0.78-cp11.0.0",
+   "files": [
+    "noknok-brain-0.78-cp11.0.0.uf2",
+    "noknok-brain-recovery.uf2"
+   ],
+   "size": 3510272,
+   "sha256": "161b82c3c689c042d2bea0a656cc015df0cbc227a640b73fd293787f69e79b78"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.73",
+   "tag": "brain-0.73",
+   "files": [
+    "noknok-brain-0.73-cp10.3.1-wipe.uf2",
+    "noknok-brain-wipe.uf2"
+   ],
+   "size": 3671040,
+   "sha256": "fffff7f46efe1b5b3ebb6e36e733fc83fa3424e4308c2632a250adf882c79574"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.73",
+   "tag": "brain-0.73",
+   "files": [
+    "noknok-brain-0.73-cp10.3.1.uf2",
+    "noknok-brain-recovery.uf2"
+   ],
+   "size": 3662848,
+   "sha256": "b597bf9742f870b626536681630b09b8d85f7f8937677efa1363eb66377aad55"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.56",
+   "tag": "brain-0.56",
+   "files": [
+    "noknok-brain-0.56-cp10.3.1.uf2",
+    "noknok-brain-recovery.uf2"
+   ],
+   "size": 3539968,
+   "sha256": "a45262650002521a780b15e8747ba8f6d566d8f07f082fc782acb42768254d3d"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.56",
+   "tag": "brain-0.56",
+   "files": [
+    "noknok-brain-0.56-cp10.3.1-wipe.uf2",
+    "noknok-brain-wipe.uf2"
+   ],
+   "size": 3548160,
+   "sha256": "16c742b7f9268bd9f68267cbc1f46666ef1bcccf60040cce83c072c2c30fa88a"
+  }
+ ]
+}

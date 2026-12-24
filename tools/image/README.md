@@ -61,6 +61,7 @@ going to another person, or when the Store itself is suspect).
 - Published release (cold reader, any PC): `python -I tools/image/check_release.py [--tag brain-0.56]`
   downloads the release like a customer and checks every file, checksum, the fixed-name copies,
   the UF2 structure and the public-repo rule (no /data, WiFi or secret file; repo settings.toml).
+- Are the published images still ours: see [below](#are-the-published-images-still-ours).
 - Bench Pico 2 W, no button press: `tools/image/bench_flash_image.sh <image.uf2|recovery|wipe>` on a
   bench Pi puts the Pico into BOOTSEL from the REPL, copies the image, logs the console and checks
   the Store and the file list. It replaces the brain's filesystem: back up bench files first.
@@ -160,9 +161,34 @@ of the released commit. Bob checks the published files as part of the story's te
    CHANGELOG entry. Mark it `--latest` (default) only when the brain release is meant for
    everyone; a test build goes up with `--prerelease`.
 7. Cold-reader check: `python -I tools/image/check_release.py` must say `PASS`.
+8. Write down what was published, from the build folder, **before** the release becomes a normal (not pre-) release:
+   `python -I tools/image/check_images.py list <build folder> brain-<version>` writes `downloads.json`. It goes into the
+   noknok release record (Ecosystem `release_record.py build --downloads downloads.json`, then signed). A brain release
+   without a noknok release: add the entries to `published.json` and commit. Without this step the daily check turns red.
 
 Git tags `brain-<version>` exist on brain-Pico only (module firmware stays tag-free: its
 `firmware/index.json` is the source of truth).
+
+## Are the published images still ours?
+
+A customer copies a recovery image to the brain by hand, so the brain's signature check never sees it, and everybody with
+write access to this repository can replace a file of a release. Two things guard them (DEV-433):
+
+- **The list.** The sha256 of every published image is in the signed
+  [release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md) (`downloads`), or, for
+  releases without a record, in [`published.json`](published.json). It is made from our own build, never from the upload.
+- **The daily check.** The workflow `brain-images` downloads every image and compares it:
+  `python -I tools/image/check_images.py check --ecosystem <Ecosystem folder>`. An image that was replaced, added or
+  deleted turns it red, also when its `.sha256` file was changed along with it. Pre-releases that are on no list are test
+  builds and only shown.
+
+**If it is red:** do not download or promote anything. Compare the file with our build, find out who changed it (release page,
+audit log), then delete the wrong file and publish a new release. Never edit the list to make the check green.
+
+`published.json` itself is protected only by the rules of `main` and its git history; the release record is signed. GitHub can
+also lock a release when it is published ("immutable releases": files and tag cannot change afterwards, notes and the
+Latest mark can). With that setting on, a test build cannot be replaced either: every upload needs its own tag
+(`brain-<version>-r2`).
 
 ## ESP32-S3 brain: recovery from a browser (DEV-322)
 

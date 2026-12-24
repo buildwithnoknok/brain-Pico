@@ -217,7 +217,8 @@ def misfit(kind, m):
         return "" if ok else "a product manifest has id, version and files"
     if kind == "release":
         ok = (m.get("format") == 1 and re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", str(m.get("noknok")))
-              and all(entries(m.get(g)) for g in GROUPS))
+              and all(entries(m.get(g)) for g in GROUPS)
+              and isinstance(m.get("downloads", []), list) and all(isinstance(e, dict) for e in m.get("downloads", [])))
         return "" if ok else "a release record has format 1, a number like 2.0.0 and the lists %s" % ", ".join(GROUPS)
     seq = m.get("seq")
     ok = (set(m) == {"v", "seq", "product", "release"} and m["v"] == 1 and type(seq) is int and seq > 0
@@ -238,11 +239,14 @@ def show(kind, m):
             print("  new %s key: id %s, %s" % (k, kid_of(bytes.fromhex(m[k])), m[k]))
     elif kind == "release":
         print("  noknok release", m["noknok"])
-        fields(m, GROUPS + ("noknok",), "  ")
+        fields(m, GROUPS + ("noknok", "downloads"), "  ")
         for g in GROUPS:
             for n, e in m[g].items():
                 print("  %s %s  version %s" % (g, safe(n), safe(e.get("version"))))
                 fields(e, ("version",), "      ")
+        for e in m.get("downloads", []):                # DEV-433: images customers install by hand
+            print("  download %s  version %s" % (safe(e.get("platform")), safe(e.get("version"))))
+            fields(e, ("platform", "version"), "      ")
     else:
         print("  product %s, version %s" % (safe(m["id"]), safe(m["version"])))
         fields(m, ("id", "version", "files"), "  ")

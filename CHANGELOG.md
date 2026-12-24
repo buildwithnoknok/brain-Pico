@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Image check (no brain change) - 2026-12-25 (2)
+
+- DEV-433 - **a replaced recovery image is noticed.** `tools/image/check_images.py` compares every image of the releases with
+  the signed release records and `tools/image/published.json`; the workflow `brain-images` runs it every day and after a
+  change of a release. `nk_sign.py` shows these images before a release is signed. `check_release.py` also takes tags
+  that end in `-r2`. Breaking: no.
+
 ## Signing tools (no brain change) - 2026-12-25
 
 - DEV-438 - `nk_sign.py sign` shows the whole file first (for `keys` the number and both new key ids), refuses a file that
