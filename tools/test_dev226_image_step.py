@@ -7,6 +7,7 @@
 #   ok       - modules first, then the image, self-test, confirm, release number last
 #   refused  - bad signature, wrong sha256, wrong size, wrong version: no switch
 #   back     - crash, module missing, no WiFi, Store broken: old version, reason in hello.image, 3 attempts
+#   setup    - DEV-436: the WiFi data cannot be read = old version; never set up or reset = confirmed as usual
 #   net      - stalled / dripping / offline: ends in time, nothing left busy
 #   cuts     - power cut at every write and at every flash block
 # Run from the repo root:   python -I tools/test_dev226_image_step.py
@@ -70,7 +71,7 @@ class Bank:
 
 
 bank = None
-MODE = {"crash": False, "wifi": True, "gone": None}
+MODE = {"crash": False, "wifi": True, "gone": None, "blind": False}
 im = types.ModuleType("noknok_image")
 im.FROZEN, im.MODULES, im.SETTINGS = True, (), ""
 sys.modules["noknok_image"] = im
@@ -83,6 +84,16 @@ _by_uid, _boot = Conductor.by_uid, boot
 Conductor.by_uid = lambda self, uid: None if uid == MODE["gone"] and bank.slots[bank.run][1] == "pending" else _by_uid(self, uid)
 Conductor.enumerate_all = lambda self: len(MODS)
 nk._board = types.SimpleNamespace(profile=lambda: {"family": "esp32s3", "board": "x"}, summary=lambda: {"family": "esp32s3"})
+_store_get = nk.Store.get
+
+
+def _get_seen(self, key, *a):              # "blind": only the new version cannot read the WiFi data
+    if key == "wifi" and MODE["blind"] and im.VERSION == NEW:
+        return None
+    return _store_get(self, key, *a)
+
+
+nk.Store.get = _get_seen
 TRACE = []
 SEARCH = {"now": False, "bad": 0}
 
@@ -137,7 +148,7 @@ def start(**k):
     """A brain with a product on release 2.0.0, ordered: 2.1.0 with brain software 0.99."""
     global bank
     bank = Bank()
-    MODE.update(crash=False, wifi=True, gone=None)
+    MODE.update(crash=False, wifi=True, gone=None, blind=False)
     cold()
     publish(**k)
     order()
@@ -208,7 +219,8 @@ del ENV["NOKNOK_REQUIRE_SIGNED"]
 
 print("back")
 for name, set_, want in (("crash or hang at the start", {"crash": True}, "did not finish"), ("a module is missing", {"gone": "k1"}, "not found"),
-                         ("WiFi does not join", {"wifi": False}, "WiFi")):
+                         ("WiFi does not join", {"wifi": False}, "WiFi does not join"),
+                         ("the saved WiFi data cannot be read (DEV-436)", {"blind": True}, "WiFi data")):
     start()
     was = kept()
     MODE.update(set_)
@@ -219,7 +231,7 @@ for name, set_, want in (("crash or hang at the start", {"crash": True}, "did no
     check("  ...settings unchanged, no strikes, release still 2.0.0", kept() == was and boot.ns["_crash_count"]() == 0 and now("release") == "2.0.0")
     check("  ...the order is kept for the next attempt", "release" in now("orders"), now("orders"))
     check("  ...trial shorter than 45 s", all(t < 45 for _, t, trial in TRACE if trial), TRACE)
-    MODE.update(crash=False, wifi=True, gone=None)
+    MODE.update(crash=False, wifi=True, gone=None, blind=False)
     later_again()
     end, n = run()
     check("  ...an hour later the same image installs", end == "product" and bank.info()[0][1:] == ("noknok-0.99", "confirmed") and now("release") == "2.1.0", bank.info())
@@ -231,6 +243,54 @@ while later_again() and tries < 9:
     tries += 1
 check("always bad: dropped after 3 attempts", tries == 3 and now("orders")["last"][1] == "dropped", (tries, now("orders")))
 
+print("setup")
+
+
+def by_hand():
+    """The new image sits in the other slot without an order (flashed at the bench or in the factory)."""
+    bank.slots[1] = [NEW, "new", image(NEW)]
+    bank.next = 1
+    bank.reset()
+
+
+def wiped():
+    """What a factory reset deletes from the Store."""
+    for k in nk.Conductor._RESET_KEYS:
+        nk.store().delete(k)
+
+
+start()
+wiped()
+by_hand()
+end, n = run()
+check("never set up: the new software is confirmed, setup mode", end == "setup" and bank.info()[0][1:] == ("noknok-0.99", "confirmed"), (end, bank.info()))
+end, n = run()
+check("  ...and stays", end == "setup" and bank.run == 1, (end, bank.info()))
+for when in ("before the download", "between switch and first start", "during the first start", "after the confirm"):
+    start()
+    wifi = now("wifi")
+    while True:
+        img = (now("img") or {}).get("st")
+        if (when == "before the download" and img == "get") or (when != "before the download" and bank.slots[bank.run][1] == "pending"):
+            break
+        boot()
+    if when == "after the confirm":
+        run()
+    wiped()
+    if when == "during the first start":
+        bank.reset()                             # the reset ends in a restart, nothing was confirmed
+    end, n = run()
+    ok = end == "setup" and bank.slots[bank.run][1] == "confirmed" and not (now("orders") or {}).get("release")
+    check("customer resets %s: setup mode on software that stays" % when, ok, (end, n, bank.info(), now("orders")))
+    check("  ...and the next start is the same", run() == ("setup", 1) and bank.slots[bank.run][1] == "confirmed", bank.info())
+    if bank.run == 0:
+        nk.store().set("wifi", wifi)
+        end, n = run()
+        nk.store().set("release", "2.0.0")
+        publish()
+        order()
+        end, n = run()
+        check("  ...set up again, the update installs", end == "product" and bank.info()[0][1:] == ("noknok-0.99", "confirmed"), (end, bank.info(), now("orders")))
 print("net")
 for name, change in (("the server stalls", {"stall": "brain.bin"}), ("drips", {"drip": 60})):
     start()

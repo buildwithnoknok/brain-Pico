@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.99.2, noknok_image_step 1.0.1 - 2026-12-24
+
+- DEV-436 - **new brain software that cannot read the saved WiFi data falls back.** Its self-test took the brain for
+  "not set up", confirmed itself and opened setup mode. An ordered update is only downloaded over WiFi, so missing WiFi
+  data is now a failed self-test: the old software comes back and the product runs on. A brain that was never set up,
+  or that the customer reset, still confirms as before. Works for updates from 0.99 on. Breaking: no.
+
 ## Signing tools (no brain change) - 2026-12-24 (2)
 
 - DEV-424 - `nk_sign.py keygen` refuses an empty passphrase; only `testkey` writes a key without one. `nk_sign.py` and

@@ -27,7 +27,7 @@
 import time
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"   # 1.0.1 = DEV-436: an ordered update that cannot read the WiFi data falls back
 
 KEY = "img"         # Store: {"st": "get" / "test" / "ok" / "back" / "refused", "to", "why", "mods"}
 BLOCK = 4096
@@ -222,10 +222,13 @@ def _trial(env, bank, me, r, creds):
 
 def _selftest(env, r, creds):
     """None = good, else what is wrong. Has to end well within 45 s after the start."""
+    # DEV-436: "test" with a version is written by run() of the version before, right after it downloaded
+    # this image over WiFi. So the WiFi data was there, also when that version is older than this check.
+    ordered = r.get("st") == "test" and bool(r.get("to"))
     if not _save("test", r.get("to"), None, r.get("mods")) or not _load():
         return "the Store does not work"
-    if not creds:
-        return None                         # not set up: nothing more to try
+    if not creds:                           # no order = not set up (bench, factory): nothing more to try
+        return "the saved WiFi data cannot be read" if ordered else None
     left = list(r.get("mods") or ())
     if left:
         c = env["get_conductor"]()
