@@ -19,6 +19,11 @@ wait_back() {
   for i in $(seq 1 40); do sleep 3; if $R $H hello >/dev/null 2>&1; then echo "back after ~$((${1:-2}+i*3)) s"; return 0; fi; done
   echo "NOT BACK after 2 min"; return 1
 }
+# The last 8 events: a plain `status` sends only what fits, often no event at all (page with `since`).
+events() {
+  T=$($R $H status '{"since":0}' | sed -n 's/.*"events_total": *\([0-9]*\).*/\1/p')
+  $R $H status "{\"since\":$(( ${T:-0} > 8 ? T - 8 : 0 ))}"
+}
 echo "### 1a wrong type";   $R $H settings.set '{"values":{"brightness":"abc"}}'
 echo "### 1b wrong format"; $R $H settings.set '{"values":{"color":"blue"}}'
 echo "### 1c undeclared key (DEV-109: currently accepted)"; $R $H settings.set '{"values":{"bench_unknown_key":true}}'
@@ -28,5 +33,5 @@ echo "### 3a script_url only: expect manifest_required"
 $R $H provision '{"script_url":"https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/button_light.py","product_id":"button-light-v1"}'
 echo "### 3b product switch with a dead URL"
 $R $H provision '{"script_url":"https://raw.githubusercontent.com/buildwithnoknok/poc/main/scripts/bench_does_not_exist.py","manifest_url":"https://raw.githubusercontent.com/buildwithnoknok/poc/main/manifests/bench_does_not_exist.json","product_id":"bench-dead-url-v1"}'
-wait_back 8; $R $H hello | grep -A3 '"product"'; $R $H status | grep -E 'CFG'
+wait_back 8; $R $H hello | grep -A3 '"product"'; events | grep -E 'CFG'
 echo "### 4 cleanup"; $R $H settings.reset
