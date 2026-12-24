@@ -1,0 +1,323 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# test_bench_brain_update.py - DEV-229, host test of the POWER-CUT BENCH SCRIPT itself (tools/bench/bench_brain_update.py):
+# every case runs against a made-up brain with two slots on a made-up clock. Shows that a good brain passes and that
+# planted faults are caught (a brain that starts nothing, lost WiFi data, a cut that was no cut, a wrong image that stays).
+# It proves NOTHING about a real brain.
+# Run from the repo root:   python -I tools/test_bench_brain_update.py [cases, faults]      default: everything
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, "bench")]
+import bench_brain_update as b        # noqa: E402
+
+fails = 0
+SIZE = 1700000
+
+
+class Clock:
+    t = 1000.0
+
+    def time(self):
+        return self.t
+
+    def sleep(self, s):
+        end = self.t + s
+        while BRAIN.queue and BRAIN.queue[0][0] <= end:
+            at, gen, f = BRAIN.queue.pop(0)
+            self.t = max(self.t, at)
+            if gen == BRAIN.gen:
+                f()
+        self.t = max(self.t, end)
+
+    def strftime(self, f):
+        return "00:00:00" if ":" in f else "000000"
+
+
+class Brain:
+    """Two slots, the bootloader's rules, the Store, and a console."""
+    def __init__(self, **fault):
+        self.fault, self.queue, self.gen = fault, [], 0
+        self.slots, self.run_, self.next = [["0.99", "confirmed"], [None, "unknown"]], 0, None
+        self.store = {"orders": {"tz": 60}, "release": None, "img": None, "auto": None}
+        self.wifi, self.keep = True, {"wifi": "aa", "settings": "bb"}
+        self.power, self.out, self.web, self.waits, self.loading = True, b"", None, 0, None
+
+    def later(self, s, f):
+        self.queue.append((CLOCK.t + s, self.gen, f))
+        self.queue.sort(key=lambda x: x[0])
+
+    def say(self, text):
+        self.out += text.encode() + b"\r\n"
+
+    def off(self):
+        self.gen += 1
+        self.power = False
+
+    def reset(self, line="rst:0x15 (USB_UART)"):
+        self.gen += 1
+        if self.slots[self.run_][1] == "pending" and not self.fault.get("no_rollback"):
+            self.slots[self.run_][1] = "aborted"
+            self.run_ = 1 - self.run_
+        elif self.next is not None:
+            self.run_, self.next = self.next, None
+            self.slots[self.run_][1] = "pending"
+        self.say(line)
+        if self.fault.get("dead") and "POWERON" in line:
+            return
+        self.later(1, lambda: self.say("noknok boot: CIRCUITPY drive hidden"))
+        self.later(3, self.main)
+
+    def main(self):
+        img, o = self.store["img"] or {}, self.store["orders"].get("release")
+        if self.slots[self.run_][1] == "pending":
+            self.say("[upd] trial: noknok-%s runs for the first time" % self.slots[self.run_][0])
+            self.later(4 if self.wifi else 25, self.tested)
+            return
+        if img.get("st") == "test":
+            if self.slots[self.run_][0] == img.get("to"):
+                self.store["img"] = {"st": "ok", "to": img["to"]}
+            else:
+                self.store["img"] = {"st": "back", "to": img.get("to"), "why": img.get("why") or "it did not finish its first start"}
+                if o:
+                    o.pop("due", None)
+        if o and o.get("auto") and not o.get("due") and self.store["auto"] != 0:
+            self.later(60, lambda: (self.say("[orders] update order is due"), o.update(due=1), self.reset()))
+        if o and o.get("due"):
+            return self.update(o)
+        self.later(2, self.product)
+
+    def product(self):
+        if self.fault.get("wifi_lost") and self.run_ == 1:
+            self.keep["wifi"] = "zz"
+        self.say("[boot] product.py present - running")
+
+    def tested(self):
+        if not self.wifi:
+            self.store["img"] = dict(self.store["img"] or {}, st="test", why="WiFi does not join")
+            return self.reset()
+        self.slots[self.run_][1] = "confirmed"
+        self.say("[upd] confirmed")
+        v = self.slots[self.run_][0]
+        self.store["img"] = {"st": "ok", "to": v}
+        o = self.store["orders"].pop("release", None)
+        if o:
+            self.store["release"] = o["to"]
+        self.later(2, self.product)
+
+    def update(self, o):
+        rec = RIG.records[o["to"]]
+        if RIG.signed:
+            why = "changed after it was signed" if RIG.test_key else "a key this brain does not trust" if rec["sig"] else "it is not signed"
+            if not self.fault.get("no_signatures"):
+                self.store["orders"].pop("release")
+                self.store["orders"]["last"] = ["release", "failed", why]
+                return self.later(2, self.product)
+        self.store["img"] = {"st": "get", "to": rec["v"]}
+        self.say("[upd] get: brain software %s" % rec["v"])
+        t = SIZE / (self.web.rate or 170000)
+        if self.web.at:
+            part, f = self.web.at
+            self.web.at = None
+            self.later(t * part, f)
+        if self.web.drop is not None:
+            part, self.web.drop = self.web.drop, None
+            return self.later(t * part, self.lost)
+        self.later(t, lambda: self.got(rec["v"]))
+
+    def lost(self):
+        self.store["img"] = {"st": "refused", "why": "download: stopped"}
+        self.store["orders"]["release"].pop("due")
+        self.reset()
+
+    def got(self, v):
+        self.say("[upd] downloaded and checked: 1700 KB in 10 s")
+        self.later(0.05, lambda: self.store.__setitem__("img", {"st": "test", "to": v}))
+        self.later(1.2, lambda: self.write(v))
+        self.later(1.8, self.reset)
+
+    def write(self, v):
+        self.slots[1 - self.run_] = [v, "new"]
+        self.next = 1 - self.run_
+
+    def confirm(self):
+        self.slots[self.run_][1] = "confirmed"
+
+    # what the script types
+    def typed(self, code):
+        c = code.decode()
+        if "m.reset()" in c:
+            return self.reset()
+        if c.startswith("\x01"):
+            self.gen += 1
+            return self.say("raw REPL; CTRL-B to exit")
+        if "'%.3f'" in c:
+            self.say("<A>")
+            t0 = CLOCK.t
+
+            def tick():
+                self.say("%.3f" % (CLOCK.t - t0))
+                self.later(0.02, tick)
+            return tick()
+        if "microcontroller.reset()" in c:
+            self.say("<A>")
+            return self.later(float(re.search(r"sleep\(([\d.]+)\)", c).group(1)), self.reset)
+        if "dualbank.confirm()" in c:
+            d = float(re.search(r"sleep\(([\d.]+)\)", c).group(1))
+            self.say("<A>")
+            self.later(d, lambda: self.say("<B>"))
+            self.later(d + 0.03, self.confirm)
+            return self.later(d + 0.06, lambda: self.say("<E>"))
+        if "dualbank.switch()" in c:
+            v = "9.0.1" if "good.bin" in c else "0.99"
+            self.later(12, lambda: self.say("<B>"))
+            self.later(13.1, lambda: self.write(v))
+            self.later(13.15, lambda: self.say("<E>"))
+
+
+class Con:
+    """Console on the made-up clock."""
+    def __init__(self, port, log):
+        self.ser, self.gone = self, False
+
+    buf = property(lambda self: BRAIN.out)
+    mark = lambda self: len(BRAIN.out)
+    wait = b.Console.wait
+    write = lambda self, d: BRAIN.typed(d) if len(d) > 4 or d == b"\x01" else None
+    note = close = lambda self, *a: None
+
+    def restart(self):
+        at = self.mark()
+        BRAIN.reset()
+        return at
+
+
+class Power:
+    def off(self):
+        CLOCK.sleep(0.25)
+        BRAIN.off()
+
+    def on(self):
+        if not BRAIN.power:
+            BRAIN.power = True
+            BRAIN.reset("rst:0x15" if BRAIN.fault.get("no_cut") else "rst:0x1 (POWERON),boot:0x8")
+
+    def wait_on(self, con):
+        CLOCK.sleep(5)
+        self.on()
+
+
+class Web:
+    rate = at = drop = None
+
+    def __init__(self, folder, port):
+        BRAIN.web = self
+
+
+class FakeRig(b.Rig):
+    def __init__(self, a, power, web):
+        global RIG
+        RIG = self
+        self.records, self.signed, self.test_key = {}, False, False
+        super().__init__(a, power, web)
+
+    def publish(self, image="good.bin", sig=None, **change):
+        n = super().publish(image, sig, **change)
+        self.records[n] = {"v": b.image_version(os.path.join(self.a.images, image)), "sig": sig}
+        return n
+
+    def run(self, code, timeout=60):
+        BRAIN.gen += 1                                  # Ctrl-C ends the program
+        s = BRAIN.store
+        lit = lambda pat: eval(re.search(pat, code).group(1))
+        if "'LOOK'" in code:
+            one = lambda i: ("ota_%d" % i, BRAIN.slots[i][0] and "noknok-" + BRAIN.slots[i][0], BRAIN.slots[i][1])
+            return "LOOK " + json.dumps({"me": one(BRAIN.run_), "other": one(1 - BRAIN.run_), "keep": BRAIN.keep, "drive": "d", "ro": True, **s}), ""
+        if "SET OK" in code:
+            new = lit(r"new = (\[.*\])\n")
+            self.signed = "NOKNOK_REQUIRE_SIGNED = 1" in new
+            self.test_key = any(x.startswith("NOKNOK_TEST_KEY") for x in new)
+            return "SET OK", ""
+        if "'ORDERED'" in code:
+            s.update(img=None, release="1.9.0", orders=lit(r"set\('orders', (\{.*\})\)"))
+            return "ORDERED True", ""
+        if "'LOADED'" in code:
+            s["img"] = None
+            BRAIN.write("9.0.1" if "good.bin" in code else "0.99")
+            return "LOADED 1", ""
+        if "'BADWIFI'" in code:
+            BRAIN.wifi = False
+            return "BADWIFI True", ""
+        if "GOODWIFI True" in code:
+            BRAIN.wifi = True
+            return "GOODWIFI True", ""
+        if "'ST'" in code:
+            s["img"] = {"st": "test", "to": "9.0.1"}
+            return "ST True", ""
+        if "'AUTO'" in code:
+            on = "if True:" in code
+            s.update(img=None, release="1.9.0", auto=None if on else 0, orders={"release": {"to": lit(r"\{'to': ('[\d.]+')"), "auto": 1}})
+            return "AUTO True %s True" % on, ""
+        if "'CLEAN'" in code:
+            s.update(img=None, orders=lit(r"\('orders', (.*?)\), \('release'"), release=lit(r"\('release', (.*?)\), \('auto"), auto=None)
+            return "CLEAN", ""
+        raise AssertionError("unknown code " + code[:80])
+
+
+def go(cases, *more, **fault):
+    global BRAIN
+    BRAIN = Brain(**fault)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = b.main([cases, "--images", IMG, "--url", "http://x:8099", "--logs", IMG] + (list(more) or ["--cut", "hand"]))
+    return code, out.getvalue()
+
+
+def check(what, ok, text=""):
+    global fails
+    fails += not ok
+    print("  %-86s %s" % (what, "PASS" if ok else "FAIL\n" + text))
+
+
+CLOCK = Clock()
+b.time, b.Console, b.Web, b.Hand, b.Shelly, b.Rig = CLOCK, Con, Web, Power, lambda a: Power(), FakeRig
+os.environ["PICO_PORT"] = "/dev/null"
+IMG = tempfile.mkdtemp()
+for name, v in (("base.bin", "0.99"), ("good.bin", "9.0.1")):
+    with open(os.path.join(IMG, name), "wb") as fh:
+        fh.write(bytes(48) + ("noknok-" + v).encode().ljust(32, b"\0") + bytes(5000))
+
+ONLY = sys.argv[1:]
+SHELLY = ("--cut", "shelly", "--sweep", "8", "--cycles", "4")
+print("a good brain")
+for c in ("dark", "p1", "p2", "p3", "p5", "p7", "p11", "p13", "nowifi", "p12", "p4", "p4switch", "p4first"):
+    if ONLY and c not in ONLY:
+        continue
+    code, text = go(c, *SHELLY)
+    check("%s: PASS, brain left on its own image, orders as before" % c, code == 0 and "RESULT PASS" in text and "CLEAN-UP" not in text
+          and BRAIN.slots[BRAIN.run_] == ["0.99", "confirmed"] and BRAIN.store["orders"] == {"tz": 60} and BRAIN.wifi, text)
+    if c == "p4":
+        check("  ...at least 3 cuts proven inside the write", int(re.search(r"'inside': (\d+)", text).group(1)) >= 3, text)
+print("planted faults")
+for what, c, fault, want, word in (
+        ("starts nothing after a cut", "p2", {"dead": 1}, 1, "did not start"),
+        ("starts nothing: the sweep stops at once", "p4", {"dead": 1}, 1, "NO-GO"),
+        ("the cut was no cut", "dark", {"no_cut": 1}, 2, "NOT off"),
+        ("WiFi data lost in the update", "p12", {"wifi_lost": 1}, 1, "'wifi' changed"),
+        ("a new image without confirm stays", "p3", {"no_rollback": 1}, 1, "9.0.1"),
+        ("signatures are not checked", "p7", {"no_signatures": 1}, 1, "downloaded")):
+    if ONLY and "faults" not in ONLY:
+        continue
+    code, text = go(c, *SHELLY, **fault)
+    check("%s -> %s" % (what, "FAIL" if want == 1 else "SETUP"), code == want and word in text, "%s %s" % (code, text))
+code, text = go("p4")
+check("the p4 sweep by hand is refused", code == 2 and "need --cut shelly" in text, text)
+print("RESULT", "FAIL %d" % fails if fails else "PASS")
+sys.exit(1 if fails else 0)
