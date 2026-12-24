@@ -344,6 +344,56 @@ def product_path(src):
 DRIVE = "drive fault"            # start of the reason when the drive itself is broken or full (DEV-437)
 
 
+LOW_KB, LOST_KB = 48, 8          # "full" by mistake: under 48 KB free although 8 KB belong to no file
+
+
+def _in_use(folder, bs, left):
+    """Blocks that the files and folders below `folder` need."""
+    names = os.listdir(folder or "/")
+    left[0] -= 1 + len(names)
+    if left[0] < 0:
+        raise OSError(5, "folders without end")
+    n = 1 + sum(32 * (2 + len(x) // 13) for x in names) // bs
+    for x in names:
+        st = os.stat(folder + "/" + x)
+        n += _in_use(folder + "/" + x, bs, left) if st[0] & 0x4000 else -(-st[6] // bs)
+    return n
+
+
+def drive_broken():
+    """DEV-437: the reason when the drive itself does not work, else None. Asks the drive, not the error
+    of a download: CircuitPython's TLS raises the same numbers (5, 28) for a lost connection. Writes, reads
+    and deletes one small file. A drive that is really full, or read-only, is not broken."""
+    test = nk.DATA_DIR + "/drive.tmp"
+    try:
+        st = os.statvfs("/")
+        used = _in_use("", st[0], [400])
+        lost = (st[2] - st[3] - used) * st[0] // 1024
+        if st[3] * st[0] < LOW_KB * 1024 and lost >= LOST_KB:
+            return "%d KB belong to no file" % lost
+        data = bytes(range(256)) * 8
+        nk.ensure_dir(test)
+        with nk.writable():
+            try:
+                with open(test, "wb") as fh:
+                    fh.write(data)
+                with open(test, "rb") as fh:
+                    if fh.read() != data:
+                        return "a test file reads back wrong"
+            finally:
+                try:
+                    os.remove(test)
+                except OSError:
+                    pass
+    except OSError as err:
+        if err.args and err.args[0] in (28, 30):
+            return None
+        return "test: %r" % (err,)
+    except UnicodeError as err:
+        return "a file name is damaged: %r" % (err,)
+    return None
+
+
 def _crc(data, crc=0):
     import binascii
     return binascii.crc32(data, crc)
@@ -437,7 +487,8 @@ def _fs_reason(err):
     """Why the drive took no file: read-only (EROFS) only when it is (DEV-243)."""
     if err.args and err.args[0] == 30:
         return "filesystem read-only (drive visible to a PC? see settings.toml)"
-    return "%s, cannot write: %r" % (DRIVE, err)
+    why = drive_broken()
+    return "%scannot write: %r" % ("%s (%s), " % (DRIVE, why) if why else "", err)
 
 
 def _fetch_one(session, e, folder, log, timeout=30, limit=None):
@@ -489,8 +540,10 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
             return False, str(err)
         except Exception as err:
             nk.remove(tmp)
-            if isinstance(err, OSError) and err.args and err.args[0] in (5, 28):   # EIO, ENOSPC
-                return False, _fs_reason(err)
+            if isinstance(err, OSError) and err.args and err.args[0] in (5, 28):   # the drive's, or TLS
+                why = _fs_reason(err)
+                if DRIVE in why:
+                    return False, why
             if attempt == 3 or late(limit):
                 return False, "download failed: %r" % (err,)
             log("[install] %s attempt %d: %r" % (dest, attempt, err))

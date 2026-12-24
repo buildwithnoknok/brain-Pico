@@ -400,7 +400,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
 - **Repair after a power cut (code.py 0.101, DEV-437), only with the noknok program inside the image.** The drive
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
-  `settings.toml` by the default (yours is kept as `settings.old`), a drive that takes no files any more is made new once,
+  `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails a write test after a failed install or update is made new once,
   and a brain without its product tries the saved WiFi again every 5 minutes. All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
   Test: `tools/test_dev437_power_cut.py`.

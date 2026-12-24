@@ -3928,6 +3928,15 @@ def _renew_drive(why, before=None):
     storage.erase_filesystem()       # restarts the brain
     return True
 
+def _check_drive(what):
+    """After something else than a product could not be saved: is it the drive? Then make it new."""
+    if not nk.own_image():
+        return
+    import noknok_install as ni
+    why = ni.drive_broken()
+    if why:
+        _renew_drive("%s: %s" % (what, why))
+
 def _ota_check_again():
     """Forget today's update check: its downloads could not be saved (DEV-408)."""
     microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
@@ -4495,6 +4504,8 @@ def _refresh_cache(session, resolved, stage1, limit=None):
         except Exception as e:
             log(f"[fw] fetch FAILED {mtype}: {e!r}")
             failed.append(mtype)
+            if isinstance(e, OSError):
+                _check_drive("firmware of " + mtype)
     return failed
 
 def _flash_from_cache(resolved, stage1):

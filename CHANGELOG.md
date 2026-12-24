@@ -9,8 +9,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-437 - **a power cut during an install repairs itself.** A Pico's drive rewrites 4 KB at a time, so a cut can damage
   files that were not being written, on an old Pico image even the noknok program itself. With the program inside the
   image (ESP32-S3, new Pico 2 W image) only the drive is at risk, and the brain now repairs it over WiFi: the installed product
-  files are checked at every start (checksum saved at the install) and downloaded again when damaged; a drive that takes
-  no files any more is made new once; a settings.toml that is not clean text or cannot be read is replaced by the default
+  files are checked at every start (checksum saved at the install) and downloaded again when damaged; a drive that fails
+  its own test after a product, module firmware or release could not be saved is made new once (never for a network error); a settings.toml that is not clean text or cannot be read is replaced by the default
   (the old one is kept as settings.old); a brain without its product tries the saved WiFi again every 5 minutes instead of
   waiting in setup mode. Brains that run the program from the drive behave as before and are not protected: use the new image.
   `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.

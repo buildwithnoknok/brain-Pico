@@ -289,11 +289,13 @@ import noknok_install as ni        # noqa: E402
 
 nk._print = lambda *a, **k: None
 tmp = tempfile.TemporaryDirectory()
-frozen = os.path.join(tmp.name, "f")
-freeze_set.make("pico2w", frozen)
-im = types.ModuleType("noknok_image")
-exec(open(os.path.join(frozen, "noknok_image.py")).read(), im.__dict__)
-SETTINGS = im.SETTINGS.encode()
+IMAGE = {}
+for board in ("pico2w", "zero"):
+    frozen = os.path.join(tmp.name, board)
+    freeze_set.make(board, frozen)
+    IMAGE[board] = types.ModuleType("noknok_image")
+    exec(open(os.path.join(frozen, "noknok_image.py")).read(), IMAGE[board].__dict__)
+im = SETTINGS = None
 BOOT = compile(open(os.path.join(SW, "boot.py"), encoding="utf-8").read(), "boot.py", "exec")
 
 
@@ -336,7 +338,6 @@ def boot(settings, unreadable=False):
 
 
 # -- 2. brain software in the image --------------------------------------------------------
-print("2. brain software in the image")
 
 
 def crc_of(files):
@@ -355,53 +356,58 @@ def slot_says(d):
         return ni.damaged({"n": 0, "crc": crc_of(P0)})
 
 
-start = Drive(image(372 * 1024, {"settings.toml": SETTINGS, "boot_out.txt": b"x" * 200, "data": {
-    "wifi.json": WIFI, "p0": P0, "p1": {n: b"" for n in P1}, "fw": {"knob.bin": bytes(range(256)) * 40}}}))
-check("the untouched drive: slot in order, settings kept", slot_says(start) is None
-      and boot(start.read("/settings.toml")) == SETTINGS)
-probe = Drive(start.f)
-install(probe)
-seen = {"format": 0, "slot": 0, "settings": 0, "nothing": 0}
-missed = []
-for mode in MODES:
-    for n in range(1, probe.writes + 1):
-        d = Drive(start.f, (n, mode), seed=n)
-        try:
-            install(d)
-        except Cut:
-            pass
-        if not d.mounts():
-            seen["format"] += 1
-            continue
-        whole = all(d.read("/data/p0/" + f) == P0[f] for f in P0)
-        found = slot_says(d) is not None
-        s = d.read("/settings.toml")
-        fixed = boot(s)
-        seen["slot"] += found
-        seen["settings"] += s != SETTINGS
-        seen["nothing"] += whole and s == SETTINGS
-        if found == whole or fixed != SETTINGS:
-            missed.append((mode, n, whole, found, fixed == SETTINGS))
-print("     %d cuts: %s" % (len(MODES) * probe.writes, seen))
-check("no cut leaves a damaged product or damaged settings unnoticed", not missed, missed[:5])
-miss = [(o, b) for o in range(0, len(SETTINGS), 256) for b in (b"\0", b"\xff")
-        if boot(SETTINGS[:o] + b * len(SETTINGS[o:o + 256]) + SETTINGS[o + 256:]) != SETTINGS]
-check("settings.toml is there but cannot be read (broken FAT): replaced", boot(b"X = 1\n" + SETTINGS, True) == SETTINGS)
-check("settings.toml damaged in one place, the rest readable: replaced", not miss, miss)
-for name in ("settings.toml", "data/p0/product.py", "data/p0/helper.py", "data/p0/data.json"):
-    c, size, _ = start.tree()["/" + name]
-    first = {start.block(x) * BLK // SEC for x in start.chain(c, size)}
-    miss = []
-    for sector in sorted(first):                    # also sectors this install did not happen to touch
-        for mode in MODES:
-            d = Drive(start.f)
-            o = sector * SEC
-            d.f[o:o + SEC] = d.broken(d.f[o:o + SEC], d.f[o:o + SEC], mode)
-            s = d.read("/settings.toml")
+# The ESP32-S3 port does the same with every block (ports/espressif/supervisor/internal_flash.c: read 4 KB, erase, write).
+for board, title, size_kb in (("pico2w", "Pico 2 W", 372), ("zero", "ESP32-S3-Zero", 320)):
+    print("2. brain software in the image: %s, drive %d KB" % (title, size_kb))
+    im = IMAGE[board]
+    SETTINGS = im.SETTINGS.encode()
+    start = Drive(image(size_kb * 1024, {"settings.toml": SETTINGS, "boot_out.txt": b"x" * 200, "data": {
+        "wifi.json": WIFI, "p0": P0, "p1": {n: b"" for n in P1}, "fw": {"knob.bin": bytes(range(256)) * 40}}}))
+    check("the untouched drive: slot in order, settings kept", slot_says(start) is None
+          and boot(start.read("/settings.toml")) == SETTINGS)
+    probe = Drive(start.f)
+    install(probe)
+    seen = {"format": 0, "slot": 0, "settings": 0, "nothing": 0}
+    missed = []
+    for mode in MODES:
+        for n in range(1, probe.writes + 1):
+            d = Drive(start.f, (n, mode), seed=n)
+            try:
+                install(d)
+            except Cut:
+                pass
+            if not d.mounts():
+                seen["format"] += 1
+                continue
             whole = all(d.read("/data/p0/" + f) == P0[f] for f in P0)
-            if boot(s) != SETTINGS or (slot_says(d) is None) != whole:
-                miss.append((sector, mode))
-    check("every sector of %s broken, 4 ways: noticed" % name, not miss, miss)
+            found = slot_says(d) is not None
+            s = d.read("/settings.toml")
+            fixed = boot(s)
+            seen["slot"] += found
+            seen["settings"] += s != SETTINGS
+            seen["nothing"] += whole and s == SETTINGS
+            if found == whole or fixed != SETTINGS:
+                missed.append((mode, n, whole, found, fixed == SETTINGS))
+    print("     %d cuts: %s" % (len(MODES) * probe.writes, seen))
+    check("no cut leaves a damaged product or damaged settings unnoticed", not missed, missed[:5])
+    miss = [(o, b) for o in range(0, len(SETTINGS), 256) for b in (b"\0", b"\xff")
+            if boot(SETTINGS[:o] + b * len(SETTINGS[o:o + 256]) + SETTINGS[o + 256:]) != SETTINGS]
+    check("settings.toml is there but cannot be read (broken FAT): replaced", boot(b"X = 1\n" + SETTINGS, True) == SETTINGS)
+    check("settings.toml damaged in one place, the rest readable: replaced", not miss, miss)
+    for name in ("settings.toml", "data/p0/product.py", "data/p0/helper.py", "data/p0/data.json"):
+        c, size, _ = start.tree()["/" + name]
+        first = {start.block(x) * BLK // SEC for x in start.chain(c, size)}
+        miss = []
+        for sector in sorted(first):                    # also sectors this install did not happen to touch
+            for mode in MODES:
+                d = Drive(start.f)
+                o = sector * SEC
+                d.f[o:o + SEC] = d.broken(d.f[o:o + SEC], d.f[o:o + SEC], mode)
+                s = d.read("/settings.toml")
+                whole = all(d.read("/data/p0/" + f) == P0[f] for f in P0)
+                if boot(s) != SETTINGS or (slot_says(d) is None) != whole:
+                    miss.append((sector, mode))
+        check("every sector of %s broken, 4 ways: noticed" % name, not miss, miss)
 
 # -- 3. the repairs ------------------------------------------------------------------------
 print("3. the repairs")
@@ -475,8 +481,79 @@ tries = []
 env["_renew_drive"] = lambda why, before: (before(), tries.append(nk.store().get("inst")["n"]))
 nu.attempt(env, URL)
 check("a drive fault in the third attempt: made new, one attempt is left after the restart", tries == [2], tries)
-for err, want in ((OSError(28), True), (OSError(5), True), (OSError(30), False)):
-    check("errno %d is %sa drive fault" % (err.args[0], "" if want else "not "), (ni.DRIVE in ni._fs_reason(err)) == want)
+
+# the drive is asked, never the error of a download
+class FakeOs:
+    """os with the brain's drive: root = `root`; full = free blocks, fault = errno of every write."""
+    def __init__(self, free=400, extra=0, fault=None, loop=False):
+        self.free, self.extra, self.fault, self.loop = free, extra, fault, loop
+    def __getattr__(self, n): return getattr(os, n)
+    def path(self, p): return p if p.startswith(root) else root + p
+    def listdir(self, p): return ["again"] if self.loop else os.listdir(self.path(p))
+    def stat(self, p): return (0x4000,) + (0,) * 6 if self.loop else os.stat(self.path(p))
+    def statvfs(self, p):
+        used = sum(-(-os.path.getsize(os.path.join(a, f)) // 512) for a, _, fs in os.walk(root) for f in fs)
+        return (512, 512, used + self.extra + self.free, self.free)
+
+
+def broken(**kw):
+    ni.os = FakeOs(**kw)
+    def op(path, mode="r"):
+        if kw.get("fault") and "w" in mode:
+            raise OSError(kw["fault"])
+        return open(path, mode)
+    ni.open = op
+    try:
+        return ni.drive_broken()
+    finally:
+        ni.os = os
+        del ni.open
+
+
+nk.writable = type("W", (), {"__enter__": lambda s: s, "__exit__": lambda s, *a: False})
+check("a good drive is not broken (so errno 5 / 28 of a lost TLS connection never formats)", broken() is None, broken())
+check("really full: not broken", broken(free=0, fault=28) is None)
+check("read-only: not broken", broken(fault=30) is None)
+check("full although 20 KB belong to no file: broken", "no file" in str(broken(free=10, extra=40)))
+check("...with plenty of room left: not broken", broken(extra=40) is None)
+check("writing fails with errno 5: broken", broken(fault=5) is not None)
+check("folders that contain themselves: broken", broken(loop=True) is not None)
+check("the test file is gone afterwards", not os.path.exists(root + "/drive.tmp"))
+
+ni.drive_broken = lambda: None
+check("install: errno 5 with a good drive is no drive fault", ni.DRIVE not in ni._fs_reason(OSError(5)))
+
+
+class Tls:
+    n = 0
+    def get(self, url, timeout=0):
+        Tls.n += 1
+        raise OSError(5)
+
+
+import time                        # noqa: E402
+real_sleep, time.sleep = time.sleep, lambda s: None
+ok, why = ni._fetch_one(Tls(), {"dest": "a.py", "url": URL}, root, lambda *a: None)
+check("a lost connection (errno 5) is tried 3 times and is no drive fault", not ok and Tls.n == 3 and ni.DRIVE not in why, why)
+ni.drive_broken = lambda: "test"
+Tls.n = 0
+ok, why = ni._fetch_one(Tls(), {"dest": "a.py", "url": URL}, root, lambda *a: None)
+check("...with a broken drive: drive fault at once", not ok and Tls.n == 1 and ni.DRIVE in why, why)
+
+# the same for module firmware and the release record
+renewed = []
+env["_renew_drive"] = lambda why, before=None: renewed.append(why)
+env["_cache_meta"] = lambda t: None
+spec = {"knob": {"version": "1", "url": URL, "crc32": "0"}}
+check("module firmware not saved, broken drive: made new", env["_refresh_cache"](Tls(), spec, {}) == ["knob"]
+      and len(renewed) == 1 and "knob" in renewed[0], renewed)
+ni.drive_broken = lambda: None
+env["_refresh_cache"](Tls(), spec, {})
+check("...good drive: only reported as failed", len(renewed) == 1)
+own[0], ni.drive_broken = False, lambda: "test"
+env["_refresh_cache"](Tls(), spec, {})
+check("...brain software on the drive: never made new", len(renewed) == 1)
+time.sleep = real_sleep
 
 print("RESULT", "FAIL %d" % bad if bad else "PASS")
 sys.exit(bool(bad))

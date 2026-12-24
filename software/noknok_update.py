@@ -162,6 +162,7 @@ def get(env, to):
         nk.write_atomic(RECORD, json.dumps({"data": keep["data"].decode("utf-8"),
                                             "sig": keep["sig"].decode("utf-8") if keep["sig"] else None}))
     except OSError as e:
+        env["_check_drive"]("release record")
         return False, "cannot save the release record: %r" % (e,)
     if ns.required() and not rec["signed"]:
         return False, "release record is not signed"
