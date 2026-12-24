@@ -351,6 +351,8 @@ unless it confirms itself the next restart is the old one again.
   boot ROM finds no place for it in the partition table. To go back, drag `flash_nuke.uf2` first.
 - The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
 
+Image size at code.py 0.100: **1,780,948 bytes, 119,596 bytes of the slot free** (the build fails below 100 KB).
+
 ```
 tools/cpbuild/build_pico.sh WORKDIR        # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
 python3 -I tools/image/build_brain_pico_slots.py --fw WORKDIR/out/firmware.bin
