@@ -1,6 +1,12 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.97 (Sam): DEV-418 (D-049) - new WiFi without a button: not on the WiFi for 3 minutes since the plug-in -> the
+#   protected hotspot opens for 10 minutes beside the running product, once per plug-in, for changing the WiFi only
+#   (noknok_rewifi.py, loaded only then; op wifi.change; hello.setup.wifi_change). DEV-427 (D-052) - a Pico restarts
+#   itself once when it is back on WiFi after that hotspot, its internet is dead until then. Marker nvm[27].
+#   noknok 1.57 (before_reset), noknok_rpc 0.9.0 (link_hook, kick()).
+#   DEV-429 - a release order gives the TLS block back before its downloads (noknok_update 1.0.1: unlisted I2C modules).
 # v0.96 (Sam): DEV-399 (T10) - date on every brain: NTP marks it valid (nk.set_time_source), new op time.set
 #   (the app's time when there is no internet time; internet time wins; its optional utc_offset is saved for the
 #   night window when it changed, also without app controls), hello.time; update orders look at the
@@ -707,7 +713,8 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.96"
+CODE_VERSION = "0.97"
+_vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
 EVENTS_KEY  = "events"     # audit history ([FW]/[CRASH]/[ROLE]/[RESET]...) lives in the
@@ -810,8 +817,11 @@ def _pair_paired():
         return False
 
 def _in_setup():
-    """Setup mode: the hotspot runs, or (DEV-324) setup mode with Bluetooth only."""
-    return bool(wifi.radio.ap_active) or _hotspot_up is not None
+    """Setup mode: the hotspot runs, or (DEV-324) setup mode with Bluetooth only. The hotspot
+    beside a running product (DEV-418) is NOT setup mode: it only takes a new WiFi."""
+    if _hotspot_up is not None:
+        return True
+    return bool(wifi.radio.ap_active) and not _rewifi_open()
 
 _ring_tee = False
 
@@ -1680,7 +1690,9 @@ def _h_hello(args, msg):
                   "last_install": _last_install,   # DEV-396: why the first install was given up
                   "routes": _setup_routes(),    # DEV-324: ["hotspot"] / ["hotspot", "ble"] / ["ble"]
                   # DEV-398: a setup code is needed; module search null / searching / done / failed
-                  "protected": _setup_code() is not None, "search": _search},
+                  "protected": _setup_code() is not None, "search": _search,
+                  # DEV-418: {"left_s"} while the hotspot for a new WiFi is open beside the product
+                  "wifi_change": sys.modules["noknok_rewifi"].info() if _rewifi_open() else None},
         "carrier": "wifi",
         "signed_only": _signed_only(),    # DEV-397: unsigned products are refused
         "switch_resets": _switch_resets(),   # DEV-409: a product switch deletes WiFi and settings
@@ -2680,6 +2692,7 @@ def run_ap_provisioning():
     Retries (restarts the AP) if the WiFi join fails.
     """
     _free_tls_room()                     # DEV-331: TLS / product get the block
+    _rewifi_off()                        # DEV-418: this is the real setup
     global _hotspot_up                   # DEV-324 (after the line above: test_dev331 checks it is first)
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
@@ -3670,6 +3683,116 @@ def _software_reset():
     except Exception:
         return False
 
+# ── New WiFi without a button (DEV-418, D-049) and the restart after it (DEV-427, D-052) ──
+# Not on the WiFi for REWIFI_AFTER_S since the plug-in: noknok_rewifi opens the hotspot beside the
+# product, once per plug-in. A plug-in = a hard start we did not make ourselves (a Pico on a PicoHub
+# reports RESET_PIN after a power cut, so POWER_ON alone is not enough). nvm[27] is written only
+# around an opened hotspot, or when our own hard reset comes before those 3 minutes are over:
+#   ARMED  our own reset, the plug-in still has its hotspot to come    NEED  opened; Pico: restart when online
+#   DONE   opened on this plug-in, nothing left to do                  other values: nothing happened yet
+REWIFI_NVM_INDEX = 27
+REWIFI_ARMED, REWIFI_NEED, REWIFI_DONE = 0xD1, 0xD2, 0xD3
+REWIFI_AFTER_S = 180
+REWIFI_LEAD_S  = 10                  # the network list is read first
+REWIFI_VM_S    = 600                 # a soft reload later than this after the plug-in: no hotspot
+_rewifi_armed  = False
+_rewifi_next   = 0.0
+
+def _rewifi_mark(v=None):
+    """Read (no argument) or write the marker. A write that did not take returns False."""
+    try:
+        if v is not None:
+            if microcontroller.nvm[REWIFI_NVM_INDEX] != v:
+                microcontroller.nvm[REWIFI_NVM_INDEX] = v
+            return microcontroller.nvm[REWIFI_NVM_INDEX] == v
+        return microcontroller.nvm[REWIFI_NVM_INDEX]
+    except Exception:
+        return False if v is not None else 0
+
+def _rewifi_boot(fresh):
+    """At every start: does this plug-in still have its hotspot to come?"""
+    global _rewifi_armed
+    b, own = _rewifi_mark(), _software_reset()
+    if fresh and not own:                # plugged in
+        if b in (REWIFI_ARMED, REWIFI_NEED, REWIFI_DONE):
+            _rewifi_mark(0)
+        _rewifi_armed = True
+    elif fresh and b == REWIFI_NEED:     # any hard reset cures the radio
+        _rewifi_mark(REWIFI_DONE)
+        _rewifi_armed = False
+    else:
+        _rewifi_armed = _vm_start < REWIFI_VM_S and (
+            b == REWIFI_ARMED or (not own and b not in (REWIFI_NEED, REWIFI_DONE)))
+    nk.before_reset = _rewifi_keep
+
+def _rewifi_keep():
+    if _rewifi_armed:
+        _rewifi_mark(REWIFI_ARMED)
+
+def _rewifi_off():
+    """On the WiFi, or in setup mode: no hotspot any more on this plug-in's run."""
+    global _rewifi_armed
+    _rewifi_armed = False
+    if _rewifi_mark() == REWIFI_ARMED:
+        _rewifi_mark(0)
+
+def _rewifi_open():
+    w = sys.modules.get("noknok_rewifi")
+    return w is not None and w.is_open()
+
+def _wifi_window_opened():
+    global _rewifi_armed
+    _rewifi_armed = False
+    _rewifi_mark(REWIFI_NEED if _is_pico() else REWIFI_DONE)
+
+def _is_pico():
+    try:
+        return str(nk._board.profile()["family"]).startswith("rp2")
+    except Exception:
+        return sys.platform == "RP2040"  # CircuitPython's name for RP2040 and RP2350
+
+def _wifi_restart_due():
+    return _rewifi_mark() == REWIFI_NEED
+
+def _restart_after_hotspot():
+    """D-052: the Pico's internet stays dead after a hotspot until a hard restart. Once: the marker
+    goes first, and without it there is no restart. No-op on the ESP32-S3."""
+    if not _wifi_restart_due():
+        return
+    if not _rewifi_mark(REWIFI_DONE):
+        log("[wifi] restart after the hotspot skipped: the marker was not saved")
+        return
+    event("[WIFI] back on the WiFi after the hotspot - restarting once")
+    nk.flush_settings()                  # the last few seconds of changes
+    time.sleep(0.5)
+    nk.hard_reset()                      # radio off first (DEV-172)
+
+def _rewifi_tick():
+    """rpc.link_hook: waits for the 3 minutes, then hands over to noknok_rewifi. False = done."""
+    global _rewifi_next
+    now = time.monotonic()
+    if now < _rewifi_next:
+        return True
+    _rewifi_next = now + 1
+    if rpc._radio_up():
+        _rewifi_off()
+        _restart_after_hotspot()         # soft reload since the hotspot: still due
+        return False
+    if not _rewifi_armed:
+        return _wifi_restart_due()
+    if now - _vm_start < float(nk.env("NOKNOK_BENCH_WIFI_WAIT_S", REWIFI_AFTER_S)) - REWIFI_LEAD_S:
+        return True
+    try:
+        gc.collect()
+        import noknok_rewifi as w
+    except (ImportError, MemoryError) as e:
+        log(f"[rewifi] not loaded ({e!r}) - no hotspot")
+        return False
+    if not w.begin(globals()):
+        return False
+    rpc.link_hook = w.tick
+    return True
+
 # ── Writes refused although the drive is hidden (DEV-408) ─────────────────────
 # Only boot.py can hide the CIRCUITPY drive, and it runs only after a HARD reset. If it did
 # not run or stopped early at the last one (safe mode, a file or setting that came later), a
@@ -4008,6 +4131,7 @@ def _run_orders(creds):
     if not _orders_due():
         return creds
     _need_tls_run("update ordered")
+    _free_tls_room()                     # DEV-429: HTTPS gets the block; held, a handshake took 19 s
     import noknok_orders as no
     import noknok_update as nu
     now = int(time.time()) if nk.time_valid() else 0
@@ -4637,6 +4761,8 @@ def start_app_channel():
         if str(nk.env("NOKNOK_WATCHDOG", "0")) == "1":
             rpc.arm_watchdog(8, log)
             rpc.dispatcher().register("bench.wifi_drop", _h_bench_wifi_drop)
+        if creds.get("ssid") and (_rewifi_armed or _wifi_restart_due()):
+            rpc.link_hook = _rewifi_tick     # DEV-418 / DEV-427
         nk.set_service_hook(_service)    # rpc.service + the DEV-154 stable-run check
         if not wifi.radio.connected:
             log("[rpc] offline — app channel will come up if the network appears")
@@ -4778,7 +4904,8 @@ def safe_idle(connected):
                 pass
         network = _park_pump(network)
         signal_tick()
-        if not healed and time.monotonic() - max(start, rpc.last_request()) >= silence:
+        if (not healed and not _rewifi_open()        # DEV-418: a reload would close the hotspot
+                and time.monotonic() - max(start, rpc.last_request()) >= silence):
             healed = True                # also when the restart does not happen: never twice
             _self_heal()
         time.sleep(0.02)
@@ -4960,6 +5087,7 @@ def _main():
     # power-on run we do the fresh-start bookkeeping and reload once; the
     # second run joins. Costs ~3 s per power-on. Real fix = no boot-time
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
+    _rewifi_boot(_is_fresh_start())      # DEV-418: plugged in? Before the reload below
     if _is_fresh_start():
         # DEV-303 / DEV-212: our own hard reset keeps the strikes
         if not _take_usbcrash_marker() and not _software_reset():
@@ -5047,6 +5175,9 @@ def _main():
         if attempt < 3:
             time.sleep(3)
     log(f"[boot] connect_wifi result: {'CONNECTED' if connected else 'FAILED'}")
+    if connected:
+        _rewifi_off()
+        _restart_after_hotspot()         # DEV-427: soft reload since the hotspot, no internet yet
 
     if product_script_exists() and _crash_count() >= CRASH_MAX:
         # DEV-212: a pending product switch or module update goes first, it may be the fix.

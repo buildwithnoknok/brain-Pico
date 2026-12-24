@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.8.1"   # 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.9.0"   # 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -680,7 +680,9 @@ _err_next = 0.0             # rate limit for poll-error log lines
 _last_req = 0.0             # monotonic time of the last known op (DEV-212: silence while parked)
 _link     = {"ssid": None, "password": None, "next": 0.0, "was_up": True,
              "drops": 0, "rejoins": 0, "port": 80, "backoff": LINK_CHECK_S,
-             "retry_at": 0.0, "on_up": None, "gw_miss": 0, "gw_ok": 0}
+             "retry_at": 0.0, "on_up": None, "gw_miss": 0, "gw_ok": 0,
+             "kicked": -60.0, "last_err": None}     # DEV-418: time and error of the last attempt
+link_hook = None            # DEV-418: fn() -> bool, called before every link check; False = remove it
 
 def set_wifi_credentials(ssid, password, port=80, on_up=None):
     """Let service() re-join the home network after a router reboot, or join it
@@ -781,22 +783,40 @@ def _watch_link(now):
     _link["backoff"] = min(LINK_MAX_S, backoff * 2)
     _link["rejoins"] += 1
     full = bool(LINK_FULL_EVERY) and _link["rejoins"] % LINK_FULL_EVERY == 0
-    try:
-        import gc, wifi
-        gc.collect()
-        wifi.radio.connect(_link["ssid"], _link["password"] or "",
-                           timeout=LINK_JOIN_S if full else LINK_KICK_S)
-    except Exception as e:
+    err = kick(_link["ssid"], _link["password"], LINK_JOIN_S if full else LINK_KICK_S)
+    if err:
         # A kick usually "fails" with a timeout while the join goes on; the
         # next LINK_POLL_S look sees the link if it completes.
-        _logfn("[wifi] rejoin attempt %d (%s): %r — next in %d s"
-               % (_link["rejoins"], "full" if full else "kick", e, backoff))
+        _logfn("[wifi] rejoin attempt %d (%s): %s — next in %d s"
+               % (_link["rejoins"], "full" if full else "kick", err, backoff))
         return
     try:
         if _radio_up():
             _link_up("rejoined (attempt %d)" % _link["rejoins"])
     except Exception:
         pass
+
+def kick(ssid, password, timeout=LINK_KICK_S):
+    """Start a join; the radio finishes it in the background. Returns the error text or None."""
+    try:
+        import gc, wifi
+        gc.collect()
+        wifi.radio.connect(ssid, password or "", timeout=timeout)
+        err = None
+    except Exception as e:
+        err = "%s: %s" % (type(e).__name__, e)
+    _link["last_err"], _link["kicked"] = err, time.monotonic()
+    return err
+
+def _run_link_hook():
+    global link_hook
+    try:
+        more = link_hook()
+    except Exception as e:
+        _logfn("[rpc] link hook failed: %r" % (e,))
+        more = False
+    if not more:
+        link_hook = None
 
 def _restart_http():
     """The listener does not survive a lost link — rebuild it."""
@@ -883,6 +903,8 @@ def service(force=False):
     _next = now + SERVICE_INTERVAL
     _busy = True
     try:
+        if link_hook is not None:
+            _run_link_hook()
         _watch_link(now)
         if _carrier is not None:
             t0 = time.monotonic_ns()      # ns: the float clock loses ms after days

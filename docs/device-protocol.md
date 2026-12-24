@@ -27,6 +27,7 @@ This page is written from the code (`software/noknok_rpc.py` 0.7.0, `software/co
 | `POST /rpc` carrier (setup hotspot and home WiFi), dispatcher | Shipped |
 | `hello`, `status`, `mem`, `settings.get/set/reset`, `roles.assign`, `provision`, `wifi.scan`, `reboot` | Shipped |
 | App controls: `factory_reset`, `modules.search`, `log.get`, product switch | Shipped (code.py 0.81, DEV-356; app page DEV-406). On for a paired brain (code.py 0.91, DEV-35); on an unpaired one only with `NOKNOK_APP_CONTROLS = 1`; `hello.controls` says which |
+| `wifi.change`: new WiFi for a set-up brain over its own hotspot | Shipped in the brain (code.py 0.97, DEV-418). **App side not built yet** |
 | `thirdparty.assign/set/forget/check`, third-party rows in `status` | Shipped (code.py 0.50, DEV-249) |
 | `config_schema` v2 and `c.settings` (product and device scope) | Shipped |
 | Authorisation of `/rpc` | **Built** (code.py 0.91, noknok_pair 1.0.0, app 1.24.0, DEV-35): pairing in setup mode, signed requests on a paired brain (see section 5) |
@@ -146,6 +147,7 @@ Names and one-line purpose. Arguments and reply fields: [provisioning-http-api.m
 | `settings.get` / `settings.set` / `settings.reset` | Read, merge, reset to defaults; `scope` is `product` (default) or `device` |
 | `roles.assign` | Wait up to 20 s for the customer to touch a module, save it under a role id |
 | `wifi.scan` | List visible networks (on the hotspot: the list scanned before the hotspot started) |
+| `wifi.change` | Only on the hotspot a set-up brain opens when it lost its WiFi: change the WiFi, keep everything else (code.py 0.97, DEV-418) |
 | `provision` | On the hotspot: hand over home-WiFi credentials and the product. On home WiFi: switch product (downloads and compiles before replacing anything) |
 | `reboot` | Flush settings and reset |
 | `factory_reset` (app control) | Wipe everything including both settings scopes, open the setup hotspot |

@@ -4,6 +4,22 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.97, noknok 1.57, noknok_rpc 0.9.0, noknok_update 1.0.1, noknok_rewifi 1.0.0 (new) - 2026-12-24
+
+- DEV-418 - **new WiFi without a button.** A brain that could not get on its WiFi for 3 minutes after it was plugged in
+  opens its password-protected hotspot for 10 minutes, once per plug-in, only to change the WiFi. The product keeps
+  running and the old WiFi keeps being tried; the hotspot closes when the brain is on WiFi. Over this hotspot the brain
+  answers `hello`, `wifi.scan` and the new op `wifi.change`, nothing else. The new WiFi is saved only after it worked;
+  product, settings and paired phones stay. No setup code on the brain = no hotspot. New key `hello.setup.wifi_change`.
+  New file `noknok_rewifi.py`, loaded only when needed. New marker byte `nvm[27]`. Breaking: no.
+- DEV-427 - **one restart on the Pico 2 W after that hotspot** (decision D-052). Once the brain is back on WiFi it
+  restarts once, because its internet stays dead after a hotspot until a hard restart (DEV-47). The ESP32-S3 does not
+  need it and does not restart. Breaking: no.
+- DEV-429 - **a release update now also gets the firmware of I2C modules the product does not list.** Before, the brain
+  did not download it and the update failed on every attempt. Breaking: no.
+- DEV-429 - Pico 2 W: a release update frees the memory reserved for HTTPS before it downloads. Before, the secure
+  connection could take about 19 s and the server hung up, on every attempt. Breaking: no.
+
 ## Signing tools (no brain change) - 2026-12-24
 
 - DEV-401 - `tools/signing/nk_sign.py catalog` lists every catalog product without a good signature and signs them all in one

@@ -87,6 +87,12 @@ def reset():
     ns["_free_tls_room"]()
 
 
+# ── DEV-429: every path with downloads gives the block back first ────────────
+_src = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read()
+_f = _src[_src.index("def _run_orders("):]
+_f = _f[:_f.index("\ndef ", 1) if "\ndef " in _f[1:] else None]
+check("_run_orders frees the block before a release is fetched", 0 < _f.find("_free_tls_room()") < _f.index("nu.get("))
+
 # ── which brains take the block ──────────────────────────────────────────────
 saved_board = nk._board
 try:

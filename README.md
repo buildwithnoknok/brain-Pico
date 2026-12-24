@@ -30,6 +30,7 @@ over I2C.
 | `noknok_release.py` | Install-time only (DEV-395): reads a [release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md), lists the parts that differ from it, stores the release number last, and checks a product's `noknok` field. Installs nothing itself. Ships as `.mpy`. |
 | `noknok_signed.py` | Install-time only (DEV-397): is this product manifest or release record signed by noknok? Holds the public keys (empty until the real keys are made). Used only with `NOKNOK_REQUIRE_SIGNED = 1`. Ships as `.mpy`. |
 | `noknok_orders.py` | Loaded only when needed (DEV-409): when an update is installed. Orders with a time, the automatic-updates switch, the 6-month check. Ships as `.mpy`. |
+| `noknok_rewifi.py` | Loaded only when needed (DEV-418): the hotspot of a set-up brain that lost its WiFi, for changing the WiFi only. See [New WiFi without a button](#new-wifi-without-a-button-dev-418). Ships as `.mpy`. |
 | `noknok_update.py` | Loaded only for an install (DEV-396): counts the attempts, gets a release and installs it. Ships as `.mpy`. |
 | `noknok_sigverify.py` | Install-time only (DEV-397): the Ed25519 check itself, no keys inside. Ships as `.mpy`. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
@@ -80,6 +81,22 @@ it. Subsequent boots reconnect to WiFi and re-run the product directly.
   works — it looks exactly like "the router blocks the Pico". `stop_ap()` and soft reloads do
   not clear it. Power-cycle or `microcontroller.reset()`. Open bug, DEV-47.
 - Diagnosis rule: an error that comes back in **0.00 s** is the Pico's own stack, not the router.
+
+### New WiFi without a button (DEV-418)
+
+For customers: **"New WiFi? Unplug, plug in, wait 3 minutes, connect within 10 minutes."**
+
+- A set-up brain that could not get on its WiFi for 3 minutes after it was plugged in opens `noknok-setup-xxxx` for
+  10 minutes, once per plug-in. The password is the setup code (`NOKNOK_SETUP_CODE`). Without a setup code the hotspot
+  stays closed: an open one would let any neighbour take over the brain.
+- The product keeps running. The old WiFi keeps being tried; the hotspot closes when the brain is on WiFi.
+- Only the WiFi can be changed. Product, settings and paired phones stay. A WiFi that does not work is not saved.
+- It does not open when the WiFi goes away later. Then unplug and plug in.
+- **Pico 2 W:** once the brain is back on WiFi it restarts once (DEV-427), because its internet stays dead after a
+  hotspot until a hard restart (DEV-47). The product is back after about 4 seconds. The ESP32-S3 does not restart.
+
+Protocol and exact rules: [docs/provisioning-http-api.md](docs/provisioning-http-api.md#new-wifi-without-a-button-codepy-097-noknok_rewifi-100-dev-418).
+Bench only, in `settings.toml`: `NOKNOK_BENCH_WIFI_WAIT_S` (instead of 180) and `NOKNOK_BENCH_WIFI_OPEN_S` (instead of 600).
 
 **Note:** BLE was the original plan and was skipped for the launch brain —
 provisioning uses the WiFi AP instead. Full process, test steps, and gotchas are documented in
@@ -145,7 +162,8 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
    **nvm byte map** (one 4 KB sector; a write that sets any bit erases and rewrites all of it):
    `nvm[0]` crash strikes, `nvm[1:5]` last OTA check (unix time), `nvm[5]` post-OTA marker,
    `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason + self-heal
-   flags (DEV-212, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25:64]` free, `nvm[64:]` the Store.
+   flags (DEV-212, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25]` TLS check
+   running, `nvm[26]` WiFi repair marker, `nvm[27]` new-WiFi hotspot marker (DEV-418), `nvm[28:64]` free, `nvm[64:]` the Store.
    An **I2C FRAM at 0x50** (byte-atomic, wear-free, two slots written alternately — genuinely
    power-safe) is still implemented in `noknok.py` and would remove that last loss, but no
    noknok board fits one: the PicoHub FRAM story (DEV-40) was **cancelled**. The FRAM is

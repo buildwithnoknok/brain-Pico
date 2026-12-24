@@ -313,7 +313,8 @@ def cold(installed=True, rel="2.0.0"):
     if rel:
         st.set("release", rel)
     MODS.update(k1={"type": "knob", "bus": "i2c", "ver": "2.4.0"}, b1={"type": "buzzer", "bus": "i2c", "ver": "3.6.0"})
-    st.set("state", {u: {"type": m["type"], "address": 8} for u, m in MODS.items()})
+    code_of = {v: k for k, v in nk.Conductor._TYPE_TO_MF_KEY.items()}        # as a real brain saves them (DEV-429)
+    st.set("state", {u: {"type": code_of[m["type"]], "address": 8} for u, m in MODS.items()})
     release("2.0.0", {})
     release("2.1.0", {"knob": "2.5.0", "buzzer": "3.7.0", "usb_leds_16x": "2.4.0"})
     if installed:

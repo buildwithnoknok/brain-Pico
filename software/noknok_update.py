@@ -20,7 +20,7 @@ import json
 import sys
 import noknok as nk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 KEY = "inst"                        # Store: {"src", "n", "why", "rel"}, the product install under way
 MAX_TRIES = 3
@@ -116,7 +116,9 @@ def _wanted(env, rec):
     names, and every bootloader."""
     import noknok_release as nr
     specs = nr.module_specs(rec)
-    seen = [e.get("type") for e in (nk.store().get("state") or {}).values() if isinstance(e, dict)]
+    # "state" holds I2C types as numbers (Conductor._save_state), "usb" as names (DEV-429)
+    name = nk.Conductor._TYPE_TO_MF_KEY
+    seen = [name.get(e.get("type")) for e in (nk.store().get("state") or {}).values() if isinstance(e, dict)]
     usb = nk.store().get("usb") or {}
     seen += [e.get("type") for e in usb.values() if isinstance(e, dict)]
     seen += list((env["load_wifi_credentials"]() or {}).get("module_firmware") or {})
