@@ -53,7 +53,7 @@ static jmp_buf off;
 int dualbank_running_slot(void) { return slot; }
 void supervisor_flash_pre_write(void) {}
 void supervisor_flash_post_write(void) {}
-// kind of cut: 0 nothing done yet, 1 half done, 2 done, 3 random bits
+// kind of cut: 0 nothing done yet, 1 first half done, 2 done, 3 random bits, 4 second half done
 static int kind;
 static void op(uint32_t at, const uint8_t *p, size_t n) {
     ops++;
@@ -61,7 +61,8 @@ static void op(uint32_t at, const uint8_t *p, size_t n) {
         uint8_t have = flash[at + i], want = p ? (have & p[i]) : 0xFF, got = want;
         if (ops == cut) {
             uint8_t r = rand();
-            got = kind == 0 ? have : kind == 1 ? (i < n / 2 ? want : have) : kind == 2 ? want : (have & r) | (want & ~r);
+            got = kind == 0 ? have : kind == 1 ? (i < n / 2 ? want : have) : kind == 2 ? want
+                : kind == 4 ? (i < n / 2 ? have : want) : (have & r) | (want & ~r);
         }
         flash[at + i] = got;
     }
@@ -86,7 +87,9 @@ static void check(const char *what, bool ok, int a, int b, int k) {
 enum { OLD_BRAIN, TWO_SLOTS, NEW_PICO, SLOT_A_USED };
 static const char *names[] = {"old brain", "two-slot brain", "new Pico", "slot A in use"};
 static void setup(int s) {
-    for (int i = 0; i < SIZE; i++) flash[i] = rand();
+    static uint8_t rnd[SIZE]; static int have_rnd;
+    if (!have_rnd) { for (int i = 0; i < SIZE; i++) rnd[i] = rand(); have_rnd = 1; }
+    memcpy(flash, rnd, SIZE);
     for (int i = 0; i < SEC; i++) store[i] = i < 3000 ? rand() : 0xFF;
     memcpy(store + STORE_AT, STORE_MAGIC, 4);
     memset(flash + 0x1000, 0xFF, SEC);
@@ -112,10 +115,10 @@ int main(void) {
         start(0, 0);
         int n = ops;
         result(s, 0, 0, 0);
-        for (int k = 0; k < 4; k++) for (int a = 1; a <= n; a++) for (int b = 0; b <= n; b++) {
+        for (int k = 0; k < 5; k++) for (int a = 1; a <= n; a++) for (int b = 0; b <= n; b++) {
             setup(s);
             start(a, k);
-            if (b) start(b, 3);
+            if (b) start(b, k == 4 ? 4 : 3);
             start(0, 0);
             result(s, a, b, k);
         }
@@ -137,7 +140,18 @@ with tempfile.TemporaryDirectory() as t:
         open(p, "w").write('#include "stub.h"\n')
     open(os.path.join(t, "stub.h"), "w").write(STUB)
     open(os.path.join(t, "main.c"), "w").write(MAIN)
-    shutil.copy(sys.argv[1] if len(sys.argv) > 1 else BOARD, os.path.join(t, "board.c"))
-    exe = os.path.join(t, "t")
-    subprocess.check_call([cc, "-O2", "-Wall", "-Wno-unused-function", "-I", t, os.path.join(t, "main.c"), "-o", exe])
-    sys.exit(subprocess.call([exe]))
+    source = open(sys.argv[1] if len(sys.argv) > 1 else BOARD, encoding="utf-8").read()
+
+    def run(text, quiet=False):
+        open(os.path.join(t, "board.c"), "w", encoding="utf-8").write(text)
+        exe = os.path.join(t, "t")
+        subprocess.check_call([cc, "-O2", "-Wall", "-Wno-unused", "-I", t, os.path.join(t, "main.c"), "-o", exe])
+        return subprocess.call([exe], stdout=subprocess.DEVNULL if quiet else None)
+
+    bad = run(source)
+    # the test must notice when the protection is missing
+    for name, part in (("the 'copy complete' mark", "        program(MOVED_OFFSET, mark);\n"), ("its check", "!moved && ")):
+        found = source.count(part) == 1 and run(source.replace(part, ""), True) == 1
+        print("%s: without %s the test fails" % ("PASS" if found else "FAIL", name))
+        bad = bad or not found
+    sys.exit(1 if bad else 0)
