@@ -6,7 +6,8 @@
 #   night window when it changed, also without app controls), hello.time; update orders look at the
 #   time whenever it is valid, not only after NTP. H6: newcomers (modules that are not part of the product) are
 #   reported once ever (event + hello.newcomers, Store key "newcomers"). noknok_rpc 0.8.1: first rejoin after
-#   5 s instead of 30 s. DEV-407 (noknok 1.56): no hard reset after an address repair unless the PicoHub restarted.
+#   5 s instead of 30 s; an NTP timeout after the join no longer marks the update check due (the next boot was
+#   the slow full path). DEV-407 (noknok 1.56): no hard reset after an address repair unless the PicoHub restarted.
 # v0.95 (Sam): DEV-396 - one way to install (noknok_update): 3 counted attempts for a first install (then the hotspot,
 #   hello.setup.last_install says why) and for a product switch (then the old product). Every download has a time limit.
 #   Release orders work: get all parts, restart, install from the cache, release number last. A product whose `noknok`
@@ -4603,7 +4604,10 @@ def _after_join():
     except Exception as e:
         log(f"[ntp] after join skipped ({e!r})")
     try:                                 # DEV-388: the daily check runs on the next boot
-        if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
+        # DEV-399: only with the clock from NTP. Without it _ota_check_due() is always True, so one
+        # NTP timeout sent the next boot down the full path (S3 bench: 2 of 30 starts 11.5 s, not 3.4 s)
+        # although the check was not due; that full path then found "not due" itself.
+        if _rtc_synced and _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
             nk.store().set(OTA_DUE_KEY, 1)
             log("[fw] update check due - the next boot takes the full path (DEV-388)")
     except Exception as e:

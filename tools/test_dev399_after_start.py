@@ -241,5 +241,24 @@ check("ESP32-S3: connected but no DHCP address yet (0.0.0.0) is not up", rpc._ra
 radio.ipv4_address = "192.168.8.134"
 check("connected with an address is up", rpc._radio_up() is True)
 
+print("After the join: an NTP timeout does not mark the update check due")
+nm.sync_time_ntp = lambda *a, **k: None          # NTP did not answer: _rtc_synced stays as it is
+nm._mdns_wanted = lambda: False
+class _Pool:
+    def SocketPool(self, *a): return None
+nm.socketpool = _Pool()
+st = nk.store()
+st.set(nm.OTA_DUE_KEY, None)
+nm._rtc_synced = False
+nm._after_join()
+check("no NTP: the next boot stays on the fast path", not st.get(nm.OTA_DUE_KEY), st.get(nm.OTA_DUE_KEY))
+nm._rtc_synced = True
+_orig_due = nm._ota_check_due
+nm._ota_check_due = lambda: True
+nm._after_join()
+check("NTP and check due: the next boot takes the full path", st.get(nm.OTA_DUE_KEY) == 1, st.get(nm.OTA_DUE_KEY))
+nm._ota_check_due = _orig_due
+st.set(nm.OTA_DUE_KEY, None)
+
 print("\n%s" % ("ALL PASS (0 failures)" if not fails else "FAIL (%d failures)" % fails))
 sys.exit(1 if fails else 0)

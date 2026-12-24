@@ -22,7 +22,9 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `hello.newcomers`. The running product is not touched. Breaking: no.
 - DEV-399 - **faster WiFi join** on a brain that was never online since power-on: the next try comes after 5, 10, 20,
   40 s, then every 60 s (was 30 s, so the Pico joined only about 30 s after power-on). On the ESP32-S3 the link counts
-  as up only once it has an address (a join that finishes in the background shows 0.0.0.0 until DHCP). Breaking: no.
+  as up only once it has an address (a join that finishes in the background shows 0.0.0.0 until DHCP). An internet
+  time request that times out after the join no longer marks the daily update check due, which sent the next start
+  down the slow full path (about 11.5 s instead of 3.4 s on the ESP32-S3). Breaking: no.
 - DEV-407 - **no needless hard reset after an address repair.** The brain restarts for a fresh USB host only when the
   carrier board's power manager really restarted (its reset cause is no longer power-on), which is when its USB port
   lost power. A repair of other modules no longer costs about 4 s of start time. Breaking: no.
