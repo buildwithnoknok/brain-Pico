@@ -1,0 +1,79 @@
+noknok patch for the ESP32-S3 brain build (DEV-224), against CircuitPython 11.0.0
+(ports/espressif/common-hal/wifi/Radio.c is unchanged in 11.0.1 and on main as of 24 Dec 2026).
+
+Reason (DEV-399): wifi.radio.connect(timeout=0.5) held the product about 4 s on the S3. In 11.0.0
+the time budget only sets retries_left = 0; the wait loop still runs until the CONNECTED bit (set on
+IP_EVENT_STA_GOT_IP, so after DHCP) or the DISCONNECTED bit. With this patch a timeout > 0 returns
+when it is spent (WIFI_RADIO_ERROR_UNSPECIFIED -> ConnectionError, as the raspberrypi port does at
+its deadline); the join and its retries carry on in the background, wifi.radio.connected turns True
+when it has an address. A second connect() to the same network within 20 s of that does not
+restart the join. timeout=None (0) is unchanged: one attempt, wait for its end.
+
+Test that shows the fix: S3 rig, 10 cold starts, power-on to product <= 6 s median (boot_time.py);
+product-loop pause per join try <= 0.5 s, also with the router off (DEV-399 acceptance).
+Upstream: no issue found (searched 24 Dec 2026); to be reported once the bench confirms it.
+
+Not applied by ../../build.sh (that builds the Pico at 10.3.1 and applies only patches/*.patch).
+
+From 3c149971908ba0a1982a924b773e6a4b35cb2172 Mon Sep 17 00:00:00 2001
+From: noknok <dev@noknok.invalid>
+Date: Thu, 24 Dec 2026 11:06:27 +0100
+Subject: [PATCH] espressif wifi: connect() returns at its timeout, the join
+ carries on in the background
+
+---
+ ports/espressif/common-hal/wifi/Radio.c | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/ports/espressif/common-hal/wifi/Radio.c b/ports/espressif/common-hal/wifi/Radio.c
+index 96cf79e..9cae2a2 100644
+--- a/ports/espressif/common-hal/wifi/Radio.c
++++ b/ports/espressif/common-hal/wifi/Radio.c
+@@ -399,6 +399,11 @@ mp_obj_t common_hal_wifi_radio_get_stations_ap(wifi_radio_obj_t *self) {
+     return mp_sta_list;
+ }
+ 
++// noknok DEV-399: a join that outlived connect()'s time budget and carries on in the background.
++static bool background_join;
++static uint32_t background_join_since;
++#define BACKGROUND_JOIN_MAX_MS 20000
++
+ wifi_radio_error_t common_hal_wifi_radio_connect(wifi_radio_obj_t *self, uint8_t *ssid, size_t ssid_len, uint8_t *password, size_t password_len, uint8_t channel, mp_float_t timeout, uint8_t *bssid, size_t bssid_len) {
+     if (!common_hal_wifi_radio_get_enabled(self)) {
+         mp_raise_RuntimeError(MP_ERROR_TEXT("WiFi is not enabled"));
+@@ -439,6 +444,14 @@ wifi_radio_error_t common_hal_wifi_radio_connect(wifi_radio_obj_t *self, uint8_t
+             } while ((bits & WIFI_DISCONNECTED_BIT) == 0 && !mp_hal_is_interrupted());
+         }
+     }
++    // noknok DEV-399: the same network is still joining in the background: do not restart it.
++    if (background_join && (bits & (WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT)) == 0 &&
++        common_hal_time_monotonic_ms() - background_join_since < BACKGROUND_JOIN_MAX_MS &&
++        memcmp(ssid, config->sta.ssid, ssid_len) == 0 &&
++        (ssid_len == 32 || strlen((const char *)config->sta.ssid) == ssid_len)) {
++        return WIFI_RADIO_ERROR_UNSPECIFIED;
++    }
++    background_join = false;
+     // explicitly clear bits since xEventGroupWaitBits may have timed out
+     xEventGroupClearBits(self->event_group_handle, WIFI_CONNECTED_BIT);
+     xEventGroupClearBits(self->event_group_handle, WIFI_DISCONNECTED_BIT);
+@@ -485,7 +498,16 @@ wifi_radio_error_t common_hal_wifi_radio_connect(wifi_radio_obj_t *self, uint8_t
+             pdTRUE,
+             pdTRUE,
+             0);
+-        // Don't retry anymore if we're over our time budget.
++        // noknok DEV-399: with a time budget, return when it is spent, as the raspberrypi port
++        // does. The join (and its retries) carries on in the background; wifi.radio.connected
++        // turns True once it has an address. Before, the budget only stopped the retries and
++        // this loop still waited for the join (about 4 s on an ESP32-S3, holding the product).
++        if (timeout > 0 && common_hal_time_monotonic_ms() > end_time) {
++            background_join = true;
++            background_join_since = common_hal_time_monotonic_ms();
++            return WIFI_RADIO_ERROR_UNSPECIFIED;
++        }
++        // No time budget (timeout=None): unchanged, one attempt, wait for its end.
+         if (self->retries_left > 0 && common_hal_time_monotonic_ms() > end_time) {
+             self->retries_left = 0;
+         }
+-- 
+2.54.0.windows.1
+
