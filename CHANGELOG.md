@@ -21,7 +21,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-399 - **newcomers (H6).** A module that is not part of the product is reported once ever: an event line and
   `hello.newcomers`. The running product is not touched. Breaking: no.
 - DEV-399 - **faster WiFi join** on a brain that was never online since power-on: the next try comes after 5, 10, 20,
-  40 s, then every 60 s (was 30 s, so the Pico joined only about 30 s after power-on). Breaking: no.
+  40 s, then every 60 s (was 30 s, so the Pico joined only about 30 s after power-on). On the ESP32-S3 the link counts
+  as up only once it has an address (a join that finishes in the background shows 0.0.0.0 until DHCP). Breaking: no.
 - DEV-407 - **no needless hard reset after an address repair.** The brain restarts for a fresh USB host only when the
   carrier board's power manager really restarted (its reset cause is no longer power-on), which is when its USB port
   lost power. A repair of other modules no longer costs about 4 s of start time. Breaking: no.

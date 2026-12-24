@@ -236,6 +236,10 @@ rpc._link.update(rejoins=0, backoff=rpc.LINK_CHECK_S, was_up=True)
 radio.connected = True
 rpc.set_wifi_credentials("Home", "test-only", 80)
 check("a brain that is online keeps the 30 s rhythm for later drops", rpc._link["backoff"] == rpc.LINK_CHECK_S)
+radio.connected = True; radio.ipv4_address = "0.0.0.0"
+check("ESP32-S3: connected but no DHCP address yet (0.0.0.0) is not up", rpc._radio_up() is False)
+radio.ipv4_address = "192.168.8.134"
+check("connected with an address is up", rpc._radio_up() is True)
 
 print("\n%s" % ("ALL PASS (0 failures)" if not fails else "FAIL (%d failures)" % fails))
 sys.exit(1 if fails else 0)

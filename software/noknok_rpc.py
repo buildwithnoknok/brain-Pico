@@ -699,8 +699,12 @@ def set_wifi_credentials(ssid, password, port=80, on_up=None):
         _link["backoff"] = LINK_FIRST_S                # DEV-399: never online yet: try again soon
 
 def _radio_up():
+    # DEV-399: on the ESP32-S3 a join that finishes in the background (patched CP) is
+    # "connected" before DHCP is done, with ipv4_address 0.0.0.0 (the Pico gives None):
+    # not up yet, else the router ping and the "joined" line come too early.
     import wifi
-    return bool(wifi.radio.connected) and wifi.radio.ipv4_address is not None
+    ip = wifi.radio.ipv4_address
+    return bool(wifi.radio.connected) and ip is not None and str(ip) != "0.0.0.0"
 
 def _ping_gateway():
     """One ping to the router, at most GW_PING_S. DEV-168 (bench 31 Oct): after a
