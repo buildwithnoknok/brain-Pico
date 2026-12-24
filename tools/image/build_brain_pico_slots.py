@@ -16,6 +16,7 @@
 # The image goes into slot B because an old brain has its Store inside today's slot A
 # (tools/cpbuild/boards/noknok_pico2w/board.c moves it at the first start).
 import argparse
+import hashlib
 import json
 import os
 import struct
@@ -37,6 +38,7 @@ MIN_FREE = 100 * 1024
 # RP2350 datasheet 5.9 (blocks), 5.9.4.2 (partition table); names as in the SDK's picobin.h
 BLOCK_START, BLOCK_END = 0xFFFFDED3, 0xAB123579
 IMAGE_TYPE, VERSION, PARTITION_TABLE, LAST = 0x42, 0x48, 0x0A, 0xFF
+HASH_DEF, HASH_VALUE = 0x47, 0x4B
 TBYB = 0x8000
 RW_ALL = 0xFC000000
 F_NAME, F_NO_ARM, F_NO_RISCV, F_LINK_A = 0x1000, 0x200, 0x400, 1 << 1
@@ -56,9 +58,11 @@ def partition_table():
     parts = (partition(SLOT_A, SLOT_SIZE, 0, "slot_a")
              + partition(SLOT_B, SLOT_SIZE, F_LINK_A, "slot_b")      # B of partition 0
              + partition(NVM, pico.FLASH_SIZE - NVM, F_NO_ARM | F_NO_RISCV, "shared"))
-    words = 2 + len(parts) // 4
-    item = struct.pack("<BBBBI", PARTITION_TABLE, words, 0, 3, RW_ALL | FAM_ABSOLUTE) + parts
-    return struct.pack("<I", BLOCK_START) + item + struct.pack("<BHBiI", LAST, words, 0, 0, BLOCK_END)
+    block = struct.pack("<IBBBBI", BLOCK_START, PARTITION_TABLE, 2 + len(parts) // 4, 0, 3, RW_ALL | FAM_ABSOLUTE) + parts
+    # the boot ROM checks a SHA-256 over everything up to here, as in picotool's tables
+    block += struct.pack("<BBBBI", HASH_DEF, 2, 0, 1, len(block) // 4 + 2)
+    block += struct.pack("<BBH", HASH_VALUE, 9, 0) + hashlib.sha256(block).digest()
+    return block + struct.pack("<BHBiI", LAST, len(block) // 4 - 1, 0, 0, BLOCK_END)
 
 
 def image_def(img):
