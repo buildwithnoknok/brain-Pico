@@ -137,6 +137,17 @@ n = len(RTC_SET)
 r = call("time.set", utc=T0 + 999)
 check("internet time wins: the app's time is not applied", r.get("applied") is False
       and len(RTC_SET) == n and r["time"]["source"] == "ntp", r)
+check("bad utc_offset refused (nothing applied)", call("time.set", utc=T0, utc_offset=900).get("error") == "bad utc_offset")
+st.delete("orders")
+r = call("time.set", utc=T0, utc_offset=60)
+check("utc_offset saved for the night window (also when internet time wins)", (st.get("orders") or {}).get("tz") == 60, st.get("orders"))
+writes = []
+_set = st.set
+st.set = lambda k, v, *a, **kw: (writes.append(k), _set(k, v, *a, **kw))[1]
+call("time.set", utc=T0, utc_offset=60)
+st.set = _set
+check("same utc_offset again: no Store write", "orders" not in writes, writes)
+st.delete("orders")
 power_cut()
 check("after a power cut: not valid until internet or app", not nk.time_valid() and call("hello")["time"]["valid"] is False)
 

@@ -9,7 +9,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-399 - **date on every brain.** The date is valid after internet time (NTP after a join) or after the app sends its
   time with the new core op `time.set` (internet time wins). RAM only: invalid again after a power cut. Products read
   `noknok.time_valid()`; `hello.time` says `{valid, source, utc}`. Update orders now run with the app's date too.
-  Breaking: no.
+  `time.set` also takes `utc_offset` and saves it for the night window of automatic updates when it changed (also on
+  a brain without app controls). Breaking: no.
 - DEV-399 - **newcomers (H6).** A module that is not part of the product is reported once ever: an event line and
   `hello.newcomers`. The running product is not touched. Breaking: no.
 - DEV-399 - **faster WiFi join** on a brain that was never online since power-on: the next try comes after 5, 10, 20,

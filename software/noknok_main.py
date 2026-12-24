@@ -2,7 +2,8 @@
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
 # v0.96 (Sam): DEV-399 (T10) - date on every brain: NTP marks it valid (nk.set_time_source), new op time.set
-#   (the app's time when there is no internet time; internet time wins), hello.time; update orders look at the
+#   (the app's time when there is no internet time; internet time wins; its optional utc_offset is saved for the
+#   night window when it changed, also without app controls), hello.time; update orders look at the
 #   time whenever it is valid, not only after NTP. H6: newcomers (modules that are not part of the product) are
 #   reported once ever (event + hello.newcomers, Store key "newcomers"). noknok_rpc 0.8.1: first rejoin after
 #   5 s instead of 30 s. DEV-407 (noknok 1.56): no hard reset after an address repair unless the PicoHub restarted.
@@ -4076,6 +4077,11 @@ def _h_time_set(args, msg):
     utc = args.get("utc") if isinstance(args, dict) else None
     if not isinstance(utc, int) or isinstance(utc, bool) or not 1672531200 <= utc <= 4102444800:
         raise rpc.RpcError("bad time")
+    off = args.get("utc_offset")
+    if off is not None and (not isinstance(off, int) or isinstance(off, bool) or not -720 <= off <= 840):
+        raise rpc.RpcError("bad utc_offset")
+    if off is not None:
+        _save_utc_offset(off)            # the night window of automatic updates (DEV-409)
     applied = nk.time_source() != "ntp"
     if applied:
         import rtc
@@ -4084,6 +4090,18 @@ def _h_time_set(args, msg):
         _orders_next = 0.0               # look at the update orders at once
         log("[time] date from the app (no internet time)")
     return {"applied": applied, "time": _time_info()}
+
+def _save_utc_offset(off):
+    """DEV-399: the app's offset (minutes from UTC) for the night window, also on a brain without
+    app controls (no updates.set). One Store write, only when it changed (summer time: twice a year)."""
+    try:
+        import noknok_orders as no
+        if no.load().get("tz") != off:
+            no.change({"utc_offset": off})
+    except Exception as e:
+        log(f"[time] utc_offset not saved: {e!r}")
+    finally:
+        sys.modules.pop("noknok_orders", None)
 
 def _time_valid():
     try:
