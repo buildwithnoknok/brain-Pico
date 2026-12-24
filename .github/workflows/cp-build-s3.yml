@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# DEV-399 / DEV-224: build CircuitPython for the ESP32-S3-Zero brain from upstream at a tag + our espressif
+# patch series (tools/cpbuild/patches/espressif/*.patch, applied in name order). Stock board config
+# (waveshare_esp32_s3_zero), not the trimmed launch set: this is for testing a patch on the bench.
+# Manual start only:  gh workflow run cp-build-s3.yml -R buildwithnoknok/brain-Pico -f tag=11.0.0
+name: cp-build-s3
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: CircuitPython tag
+        default: "11.0.0"
+      board:
+        description: CircuitPython board
+        default: "waveshare_esp32_s3_zero"
+      patches:
+        description: apply tools/cpbuild/patches/espressif (yes/no)
+        default: "yes"
+permissions:
+  contents: read
+env:
+  TAG: ${{ github.event.inputs.tag }}
+  BOARD: ${{ github.event.inputs.board }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: source
+        run: |
+          git clone -q --depth 1 --branch "$TAG" https://github.com/adafruit/circuitpython "$RUNNER_TEMP/cp"
+          cd "$RUNNER_TEMP/cp"
+          pip install -q -r requirements-dev.txt
+          make -C ports/espressif fetch-port-submodules
+      - name: patches
+        if: github.event.inputs.patches == 'yes'
+        run: |
+          cd "$RUNNER_TEMP/cp"
+          : > "$RUNNER_TEMP/patches.txt"
+          for p in "$GITHUB_WORKSPACE"/tools/cpbuild/patches/espressif/*.patch; do
+            git apply --verbose "$p"
+            echo "$(basename "$p") $(sha256sum "$p" | cut -c1-16)" >> "$RUNNER_TEMP/patches.txt"
+          done
+          cat "$RUNNER_TEMP/patches.txt"
+      - name: build
+        run: |
+          cd "$RUNNER_TEMP/cp"
+          make -C mpy-cross -j4 >/dev/null
+          cd ports/espressif
+          ./esp-idf/install.sh esp32s3 >/dev/null
+          . ./esp-idf/export.sh >/dev/null
+          make BOARD="$BOARD" TRANSLATION=en_US -j4
+          mkdir -p "$RUNNER_TEMP/out"
+          cp build-"$BOARD"/firmware.bin build-"$BOARD"/circuitpython-firmware.bin "$RUNNER_TEMP/out/" 2>/dev/null || true
+          cp build-"$BOARD"/firmware.uf2 "$RUNNER_TEMP/out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/patches.txt" "$RUNNER_TEMP/out/" 2>/dev/null || true
+          (cd "$RUNNER_TEMP/out" && sha256sum * > SHA256SUMS && ls -l)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp-${{ env.TAG }}-${{ env.BOARD }}-patches-${{ github.event.inputs.patches }}
+          path: ${{ runner.temp }}/out/
