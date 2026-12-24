@@ -38,7 +38,7 @@
 
 import os
 
-__version__ = "1.0.1"   # 1.0.1 = DEV-319: board_pin() resolves "IOnn" to the chip pin when the board file has no such name (S3-Zero IO19/IO20); 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
+__version__ = "1.0.2"   # 1.0.2 = DEV-223: our own Pico 2 W build reports itself as raspberry_pi_pico2_w; 1.0.1 = DEV-319: board_pin() resolves "IOnn" to the chip pin when the board file has no such name (S3-Zero IO19/IO20); 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
 
 # Chip family -> facts. Keep this table small: it is in RAM on every boot.
 _FAMILIES = {

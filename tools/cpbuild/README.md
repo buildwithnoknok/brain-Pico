@@ -32,6 +32,24 @@ or `gh workflow run cp-build.yml -R buildwithnoknok/brain-Pico -f tag=10.3.1`. A
 4. Review triggers (ADR-007): more than 10 patches, an upgrade taking more than about a day, or more than a third
    of the patches failing to apply on a new tag.
 
+## Pico 2 W brain image with two slots (DEV-223)
+
+```
+bash tools/cpbuild/build_pico.sh ~/picobuild    # Linux; the first run fetches CircuitPython and the compiler
+gh workflow run brain-pico-image.yml -R buildwithnoknok/brain-Pico     # the same in CI, built twice
+```
+
+`out/firmware.bin` is one slot; `tools/image/build_brain_pico_slots.py` makes the update file and the two `.uf2` files.
+Flash layout and status: [tools/image/README.md](../image/README.md#pico-2-w-image-with-two-slots-dev-223).
+
+**Calls:** the same as on the ESP32-S3 (next section). Different on the Pico:
+
+- `flash()` takes offsets that are a multiple of 4096. It refuses an image that is not marked "try first" at offset 0.
+- `switch()` checks the SHA-256 at the end of the image in the flash. The start of the new version is done by the next
+  `microcontroller.reset()`, and only by that: after a power cut in between, the old version starts.
+- The 45 seconds are a hardware watchdog that a timer feeds 45 times, once a second; it also ends a program that hangs with interrupts off.
+- States in `info()`: `confirmed`, `pending` (running, not confirmed), `new` (in the spare slot, not confirmed), `unknown`.
+
 ## ESP32-S3 brain image (DEV-224, DEV-225)
 
 One command builds the complete S3 brain software as one image: CircuitPython 11.0.0, our espressif patches, the

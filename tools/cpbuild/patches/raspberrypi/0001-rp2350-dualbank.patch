@@ -1,4 +1,4 @@
-From d2a32cd037b2c6b588aefb762fa25625808bd7b0 Mon Sep 17 00:00:00 2001
+From 7e519beeeb13507ce10f22fc3284ccc95452f245 Mon Sep 17 00:00:00 2001
 From: noknok <github@noknok.app>
 Date: Thu, 24 Dec 2026 22:41:55 +0100
 Subject: [PATCH] raspberrypi: dualbank for RP2350 (two firmware slots, try
@@ -16,7 +16,7 @@ Test: brain-Pico tools/bench/pico_slots.py on a Pico 2 W (NOT RUN YET, 24 Dec 20
 Needs: the shared-bindings part of ../espressif/0002 (confirm, info).
 Upstream: not offered yet.
 ---
- .../common-hal/dualbank/__init__.c            | 248 ++++++++++++++++++
+ .../common-hal/dualbank/__init__.c            | 249 ++++++++++++++++++
  .../common-hal/dualbank/__init__.h            |  25 ++
  .../common-hal/microcontroller/__init__.c     |   6 +
  ports/raspberrypi/common-hal/nvm/ByteArray.c  |   5 +-
@@ -24,16 +24,16 @@ Upstream: not offered yet.
  ports/raspberrypi/mpconfigport.h              |  18 +-
  ports/raspberrypi/supervisor/internal_flash.c |   6 +-
  ports/raspberrypi/supervisor/port.c           |   8 +
- 8 files changed, 308 insertions(+), 10 deletions(-)
+ 8 files changed, 309 insertions(+), 10 deletions(-)
  create mode 100644 ports/raspberrypi/common-hal/dualbank/__init__.c
  create mode 100644 ports/raspberrypi/common-hal/dualbank/__init__.h
 
 diff --git a/ports/raspberrypi/common-hal/dualbank/__init__.c b/ports/raspberrypi/common-hal/dualbank/__init__.c
 new file mode 100644
-index 0000000..06ace29
+index 0000000..36cdb27
 --- /dev/null
 +++ b/ports/raspberrypi/common-hal/dualbank/__init__.c
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,249 @@
 +// This file is part of the CircuitPython project: https://circuitpython.org
 +//
 +// SPDX-FileCopyrightText: Copyright (c) 2026 noknok (Christopher Houben)
@@ -59,6 +59,7 @@ index 0000000..06ace29
 +#include "supervisor/port.h"
 +
 +#include "boot/picobin.h"
++#include "boot/picoboot_constants.h"
 +#include "hardware/flash.h"
 +#include "hardware/timer.h"
 +#include "hardware/watchdog.h"

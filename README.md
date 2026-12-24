@@ -131,9 +131,10 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
 [`tools/restore/`](tools/restore/README.md) reformats and rebuilds a brain from this checkout
 (`restore_brain.sh`, one command, backs up first), and
 [`tools/image/`](tools/image/README.md) builds the one-file `noknok-brain-<version>.uf2` that does it in one drag-and-drop (DEV-38).
-**Updating the brain:** a Pico 2 W gets new brain software by hand (the image above). An ESP32-S3 brain with the two-slot image
-does it by itself as part of a noknok release (`updates.set`): it keeps the old software until the new one has proved that
-it works. See [tools/image/README.md](tools/image/README.md#esp32-s3-image-with-two-slots-dev-224-dev-225).
+**Updating the brain:** a Pico 2 W with a published image gets new brain software by hand (the image above). A brain with a
+two-slot image does it by itself as part of a noknok release (`updates.set`): it keeps the old software until the new one
+has proved that it works. That is the [ESP32-S3 image](tools/image/README.md#esp32-s3-image-with-two-slots-dev-224-dev-225);
+the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) is built but not published yet.
 **Ready-made images (Pico 2 W):** every brain release is on the
 [Releases page](https://github.com/buildwithnoknok/brain-Pico/releases). The newest is always at
 [`noknok-brain-recovery.uf2`](https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2)

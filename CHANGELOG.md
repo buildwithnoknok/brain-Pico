@@ -4,6 +4,16 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.100, noknok_image_step 1.1.0, noknok_board 1.0.2, Pico 2 W image with two slots - 2026-12-24
+
+- DEV-223 - **Pico 2 W: two copies of the brain software.** Own board `noknok_pico2w`: two slots of 1856 KB, the saved
+  settings and a 372 KB drive behind both, the noknok program inside the image. An update goes into the spare slot with the
+  same calls as on the ESP32-S3 (`dualbank.flash/switch/confirm/info`). The new software runs once and has 45 seconds
+  to confirm itself; after a crash, a hang or a power cut the old one is back by itself (RP2350 boot ROM). New workflow
+  `brain-pico-image`, installed once with BOOTSEL. **Breaking: yes, for the Pico 2 W:** the flash is divided differently, so
+  every Pico brain has to be installed once by hand with the new `.uf2`. WiFi and settings are kept, the drive is
+  made new and the brain downloads its product again. Until then a Pico with the old image works as before.
+
 ## code.py 0.99.2, noknok_image_step 1.0.1 - 2026-12-24
 
 - DEV-436 - **new brain software that cannot read the saved WiFi data falls back.** Its self-test took the brain for

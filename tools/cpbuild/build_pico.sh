@@ -45,7 +45,7 @@ make -C mpy-cross -j"$(nproc)" >/dev/null
 ULAB_SORTED=$(cd $P && find ../../extmod/ulab/code -type f -name "*.c" | LC_ALL=C sort | tr '\n' ' ')
 export PYTHONPATH="$HERE/pyshim${PYTHONPATH:+:$PYTHONPATH}"
 rm -rf $P/build-$BOARD
-make -C $P BOARD=$BOARD TRANSLATION=en_US ULAB_SRCS="$ULAB_SORTED" -j"$(nproc)"
+make -k -C $P BOARD=$BOARD TRANSLATION=en_US ULAB_SRCS="$ULAB_SORTED" -j"$(nproc)"
 mkdir -p "$W/out"; cp $P/build-$BOARD/firmware.{bin,elf} "$W/out/"
 echo "$VER" > "$W/out/version.txt"
 N=$(stat -c %s "$W/out/firmware.bin")
