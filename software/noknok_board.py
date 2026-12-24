@@ -91,6 +91,8 @@ def profile(refresh=False):
     try:
         import board
         board_id = board.board_id
+        if board_id == "noknok_pico2w":     # DEV-223: our own build of the same board (two slots);
+            board_id = "raspberry_pi_pico2_w"   # the app and noknok_release know it by this name
     except (ImportError, AttributeError):
         board_id = "unknown"
     try:

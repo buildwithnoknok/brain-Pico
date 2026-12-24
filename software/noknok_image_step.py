@@ -15,7 +15,8 @@
 #   report()                  for `hello`
 #
 # New software that is not confirmed within 45 s of its start (crash, hang, power cut, failed test) is
-# replaced by the old one: ESP-IDF bootloader + CircuitPython patch 0002. An attempt that failed counts
+# replaced by the old one: ESP32-S3 = ESP-IDF bootloader + CircuitPython patch espressif/0002, Pico 2 W =
+# boot ROM + patch raspberrypi/0001 (DEV-223). An attempt that failed counts
 # as one of the release order's 3 attempts (noknok_orders).
 #
 # RULE for every later version: until it is confirmed, new software writes nothing to the Store that the
@@ -27,7 +28,7 @@
 import time
 import noknok as nk
 
-__version__ = "1.0.1"   # 1.0.1 = DEV-436: an ordered update that cannot read the WiFi data falls back
+__version__ = "1.1.0"   # 1.1.0 = DEV-223: images for the Pico 2 W
 
 KEY = "img"         # Store: {"st": "get" / "test" / "ok" / "back" / "refused", "to", "why", "mods"}
 BLOCK = 4096
@@ -41,6 +42,14 @@ def _bank():
         return dualbank if hasattr(dualbank, "confirm") else None
     except ImportError:
         return None
+
+
+def image_version(head):
+    """The version text ("noknok-0.99") in the first block of an image."""
+    i = head.find(b"CPSLOTv1")              # Pico 2 W: magic, 4 bytes size, version
+    if i >= 0:
+        return _text(head[i + 12:i + 44])
+    return _text(head[48:80])               # ESP32-S3: esp_app_desc_t starts at 32, its version at 48
 
 
 def possible():
@@ -111,8 +120,8 @@ def fetch(bank, session, e, log):
                 break
             if n + len(block) > e["size"]:
                 raise ValueError("refused: larger than %d bytes" % e["size"])
-            if n == 0:                      # esp_app_desc_t starts at 32, its version text at 48
-                have = _text(block[48:80])
+            if n == 0:
+                have = image_version(block)
                 if not _same(have, e["version"]):
                     raise ValueError("refused: the file is %s, not %s" % (have, e["version"]))
             bank.flash(block, offset=n)

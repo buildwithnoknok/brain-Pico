@@ -4,13 +4,13 @@
 #
 # freeze_set.py - DEV-225: the noknok program as a set of files to freeze into CircuitPython.
 #
-#   python3 -I tools/image/freeze_set.py --board zero --out DIR [--test-version 9.0.1] [--test-hang | --test-crash]
+#   python3 -I tools/image/freeze_set.py --board zero|pico2w --out DIR [--test-version 9.0.1] [--test-hang | --test-crash]
 #
 # DIR gets boot.py / code.py / safemode.py, every brain module of the drive image (same list:
-# build_brain_uf2.LIBS + build_brain_s3.S3_LIBS), software/lib/ and:
+# build_brain_uf2.LIBS, on the S3 + build_brain_s3.S3_LIBS), software/lib/ and:
 #   noknok_image.py   FROZEN = True (noknok.own_image()), the version, the module names nobody may
 #                     shadow, and the board's default settings.toml
-#   manifest.py       what CircuitPython's build freezes (tools/cpbuild/build_s3.sh)
+#   manifest.py       what CircuitPython's build freezes (tools/cpbuild/build_s3.sh, build_pico.sh)
 # --test-version / --test-hang / --test-crash make images for the update tests. Never publish one.
 import argparse
 import os
@@ -21,6 +21,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build_brain_uf2 as pico                # noqa: E402
 import build_brain_s3 as s3                   # noqa: E402
+
+# board: (brain modules, settings.toml). The Pico has no Bluetooth setup (ADR-001).
+SETS = {name: (s3.S3_LIBS, b["settings"]) for name, b in s3.BOARDS.items()}
+SETS["pico2w"] = (pico.LIBS + ("noknok_image_step",), "software/settings.toml")
 
 SKIP = ("README.md", "microbit.py", "sphero.mpy")     # lib/ files no noknok code uses
 
@@ -43,7 +47,7 @@ def write(path, data):
 def make(board, out, test_version=None, test_hang=False, test_crash=False):
     if os.path.isdir(out):
         shutil.rmtree(out)
-    own = list(pico.CODE_FILES) + [m + ".py" for m in s3.S3_LIBS]
+    own = list(pico.CODE_FILES) + [m + ".py" for m in SETS[board][0]]
     lines = []
     for f in own:
         data = open(os.path.join(pico.SW, f), "rb").read().replace(b"\r\n", b"\n")
@@ -60,7 +64,7 @@ def make(board, out, test_version=None, test_hang=False, test_crash=False):
     version = test_version or pico.code_version()
     names = sorted({f.split("/")[0].rpartition(".")[0] or f.split("/")[0] for f in own + libs}
                    | {"noknok_image"})
-    settings = open(os.path.join(pico.REPO, s3.BOARDS[board]["settings"]), "rb").read().decode()
+    settings = open(os.path.join(pico.REPO, SETS[board][1]), "rb").read().decode()
     # comments stay out of the image; the full file is in the repo
     keep = [ln for ln in settings.replace("\r\n", "\n").split("\n") if ln and not ln.startswith("#")]
     write(os.path.join(out, "noknok_image.py"), (
@@ -74,7 +78,7 @@ def make(board, out, test_version=None, test_hang=False, test_crash=False):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Collect the noknok program to freeze (DEV-225).")
-    ap.add_argument("--board", default="zero", choices=sorted(s3.BOARDS))
+    ap.add_argument("--board", default="zero", choices=sorted(SETS))
     ap.add_argument("--out", required=True)
     ap.add_argument("--test-version")
     ap.add_argument("--test-hang", action="store_true")
