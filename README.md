@@ -247,6 +247,7 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_I2C_FREQ` | `100000` (both buses) | `noknok.Conductor()` |
 | `NOKNOK_USB_DP` / `NOKNOK_USB_DM` | none — optional USB host port (PicoHub: `"GP0"` / `"GP1"`; D+ = lower GPIO of a consecutive pair. ESP32-S3: fixed `"IO20"` / `"IO19"`, the chip's own USB port, made a host by `boot.py`) | `noknok_usb` host port (through `noknok_board`) |
 | `NOKNOK_USB_DRIVE` | `0` = hidden (shipped) · `1` = visible (maker/bench) | `boot.py` |
+| `NOKNOK_SLOT_CHECK` | `1` = installed product files are checked at every start (default) · `0` = not, to edit them on a bench brain (DEV-437; only matters with the noknok program inside the image) | `code.py` |
 | `NOKNOK_MDNS` | `1` = advertise `noknok-XXXX.local` (default) · `0` = off | `code.py` app channel |
 | `NOKNOK_APP_CONTROLS` | `0` = off (default) · `1` = apps and tools on the home network may factory-reset the brain, switch its product, start a new module search and read the console log. Since code.py 0.91 (DEV-35) a brain with a paired phone has them on anyway (only signed requests of a paired phone reach them); this switch is for unpaired bench brains, where with `1` anyone on the same WiFi can. Needed for poc `tools/dev_install.py`. Details: `docs/provisioning-http-api.md`, *App controls* (code.py 0.81, DEV-356) | `code.py`, `noknok_controls.py` |
 | `NOKNOK_REQUIRE_SIGNED` | `0` = off (default) · `1` = install only products and module firmware signed by noknok (DEV-397). Keep `0` until the catalog products are signed: with `1` the brain refuses all of them today. See `tools/signing/README.md` |
@@ -396,6 +397,13 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
   what stays is the brain itself (`noknok_main` ~51 KB, `noknok` ~68 KB as .mpy) and the app channel.
   A product that imports one of those libraries itself just loads it again.
+- **Repair after a power cut (code.py 0.101, DEV-437), only with the noknok program inside the image.** The drive
+  rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
+  files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
+  `settings.toml` by the default (yours is kept as `settings.old`), a drive that takes no files any more is made new once,
+  and a brain without its product tries the saved WiFi again every 5 minutes. All of it needs WiFi for the download. A brain that runs the
+  program from the drive has no such protection: a cut during an install can damage the program itself.
+  Test: `tools/test_dev437_power_cut.py`.
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
   lives in `microcontroller.nvm` and clears on a real power-on, and (code.py 0.74, DEV-282) after the
   product has run 10 min since its last restart, so rare faults hours apart (a USB module dropping

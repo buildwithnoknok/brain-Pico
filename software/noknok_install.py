@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"   # 1.6.0 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -341,6 +341,50 @@ def product_path(src):
         return True, None
 
 
+DRIVE = "drive fault"            # start of the reason when the drive itself is broken or full (DEV-437)
+
+
+def _crc(data, crc=0):
+    import binascii
+    return binascii.crc32(data, crc)
+
+
+def _join_crc(crcs):
+    """{file name: crc32} -> one short text for the slot record."""
+    return "%08x" % _crc("".join("%s:%08x\n" % (n, crcs[n]) for n in sorted(crcs)).encode())
+
+
+def slot_crc(folder):
+    """DEV-437: checksum over the files in a slot folder as they are on the drive now."""
+    crcs, buf = {}, bytearray(512)
+    view = memoryview(buf)
+    for name in os.listdir(folder):
+        if name.endswith(".tmp"):
+            continue
+        c = 0
+        with open(folder + "/" + name, "rb") as fh:
+            while True:
+                n = fh.readinto(buf)
+                if not n:
+                    break
+                c = _crc(view[:n], c)
+        crcs[name] = c
+    return _join_crc(crcs)
+
+
+def damaged(rec):
+    """DEV-437: the reason when the files of slot record `rec` are not the installed ones (a power
+    cut while the drive rewrote a neighbour), else None. An older record has no checksum."""
+    want = rec.get("crc")
+    if not want:
+        return None
+    try:
+        have = slot_crc(SLOTS[rec["n"]])
+    except (OSError, ValueError) as err:         # ValueError: a file name that is no text any more
+        return "cannot read %s: %r" % (SLOTS[rec["n"]], err)
+    return None if have == want else "files in %s are damaged" % SLOTS[rec["n"]]
+
+
 def _wipe(folder):
     try:
         names = os.listdir(folder)
@@ -393,12 +437,12 @@ def _fs_reason(err):
     """Why the drive took no file: read-only (EROFS) only when it is (DEV-243)."""
     if err.args and err.args[0] == 30:
         return "filesystem read-only (drive visible to a PC? see settings.toml)"
-    return "cannot write: %r" % (err,)
+    return "%s, cannot write: %r" % (DRIVE, err)
 
 
 def _fetch_one(session, e, folder, log, timeout=30, limit=None):
     """Download one plan entry into `folder`, verified. (ok, reason). DEV-396: no new try and no
-    further chunk after `limit` (time.monotonic)."""
+    further chunk after `limit` (time.monotonic). Sets e["crc"] from the downloaded bytes."""
     import time
     dest = e["dest"]
     path = folder + "/" + dest
@@ -406,7 +450,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
     for attempt in range(1, 4):
         if late(limit):
             return False, "download took too long"
-        got, expected, h = 0, None, _sha256()
+        got, expected, h, crc = 0, None, _sha256(), 0
         try:
             resp = session.get(e["url"], timeout=timeout)
             try:
@@ -422,6 +466,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
                             fh.write(chunk)
                             got += len(chunk)
                             h.update(chunk)
+                            crc = _crc(chunk, crc)
                             if got > MAX_TOTAL:
                                 raise InstallError("larger than %d bytes" % MAX_TOTAL)
                             if late(limit):
@@ -444,6 +489,8 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
             return False, str(err)
         except Exception as err:
             nk.remove(tmp)
+            if isinstance(err, OSError) and err.args and err.args[0] in (5, 28):   # EIO, ENOSPC
+                return False, _fs_reason(err)
             if attempt == 3 or late(limit):
                 return False, "download failed: %r" % (err,)
             log("[install] %s attempt %d: %r" % (dest, attempt, err))
@@ -460,6 +507,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
         return False, why
     with nk.writable():
         os.rename(tmp, path)
+    e["crc"] = crc
     log("[install] %s ok (%d bytes)" % (dest, got))
     return True, None
 
@@ -488,7 +536,12 @@ def install(session, plan, src, log=print, limit=None):
                     pass
                 return False, "%s: %s" % (e["dest"], why)
             log("[install] optional %s left out: %s" % (e["dest"], why))
-    new = {"n": n, "src": src, "fp": fingerprint(plan)}
+    crcs = {e["dest"]: e["crc"] for e in plan if "crc" in e}
+    new = {"n": n, "src": src, "fp": fingerprint(plan), "crc": _join_crc(crcs)}
+    why = damaged(new)                            # DEV-437: read back what the drive really holds
+    if why:
+        log("[install] REFUSED: %s" % why)
+        return False, "%s, %s" % (DRIVE, why)
     for e in plan:
         if e.get("boards"):
             new["boards"] = e["boards"]

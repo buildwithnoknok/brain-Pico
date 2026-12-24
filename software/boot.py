@@ -66,15 +66,26 @@ def _image():
         lost = os.getenv("NOKNOK_USB_DRIVE") is None and os.getenv("NOKNOK_I2C_SDA") is None
     except Exception:                                      # a damaged file
         lost = True
+    try:                                                   # DEV-437: half of it can still be readable
+        with open("settings.toml", "rb") as f:
+            for c in f.read().decode("utf-8"):
+                if ord(c) < 32 and c not in "\t\r\n":
+                    lost = True
+                    break
+    except Exception:                                      # not text, or it cannot be read
+        lost = True
     if lost:
         try:
             if os.stat("settings.toml")[6]:                # somebody's own file: keep a copy
                 os.rename("settings.toml", "settings.old")
         except OSError:
             pass
-        with open("settings.toml", "w") as f:
-            f.write(im.SETTINGS)
-        print("noknok boot: settings.toml was missing, default settings written")
+        try:
+            with open("settings.toml", "w") as f:
+                f.write(im.SETTINGS)
+            print("noknok boot: settings.toml was missing or damaged, default settings written")
+        except OSError as e:                               # DEV-437: go on, the drive must still be hidden
+            print("noknok boot: settings.toml cannot be written: %r" % (e,))
     return im
 
 
