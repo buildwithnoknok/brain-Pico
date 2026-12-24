@@ -604,6 +604,13 @@ check("writing fails with errno 5: broken", broken(fault=5) is not None)
 for n in (2, 12, 13, 16, 22):
     check("errno %d: not broken" % n, broken(fault=n) is None)
 check("folders that contain themselves: broken", broken(loop=True) is not None)
+os.makedirs(root + "/deep" + "/d" * 20)
+check("a maker's 20 folders in each other: not broken", broken() is None)
+os.mkdir(root + "/many")
+for i in range(420):
+    open(root + "/many/f%d.txt" % i, "w").write("x")
+check("a maker's 420 small files, also on a nearly full drive: not broken", broken() is None and broken(free=10) is None)
+check("...a write error is still found", broken(fault=5) is not None)
 check("the test file is gone afterwards", not os.path.exists(root + "/drive.tmp"))
 
 ni.drive_broken = lambda: None
@@ -636,6 +643,21 @@ check("module firmware not saved, broken drive: made new", env["_refresh_cache"]
 ni.drive_broken = lambda: None
 env["_refresh_cache"](Tls(), spec, {})
 check("...good drive: only reported as failed", len(renewed) == 1)
+class Slow:
+    def get(self, url, timeout=0):
+        raise OSError(116)
+ni.drive_broken = lambda: "20 KB belong to no file"
+env["_refresh_cache"](Slow(), spec, {})
+check("...a timeout does not even ask the drive", len(renewed) == 1)
+for f in P0:
+    open(root + "/p0/" + f, "wb").write(P0[f])
+own[0] = True
+env["_renew_drive"], n = real_renew, len(erased)
+for _ in range(3):
+    restart()
+    env["_refresh_cache"](Tls(), spec, {})
+check("...lost space, but the installed product is in order: never made new", len(erased) == n and nvm[28] == 0)
+env["_renew_drive"] = lambda why, before=None: renewed.append(why)
 own[0], ni.drive_broken = False, lambda: "test"
 env["_refresh_cache"](Tls(), spec, {})
 check("...brain software on the drive: never made new", len(renewed) == 1)

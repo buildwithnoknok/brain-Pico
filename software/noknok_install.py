@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.6.0"   # 1.6.0 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.6.1"   # 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -347,16 +347,24 @@ DRIVE = "drive fault"            # start of the reason when the drive itself is 
 LOW_KB, LOST_KB = 48, 8          # "full" by mistake: under 48 KB free although 8 KB belong to no file
 
 
-def _in_use(folder, bs, left):
-    """Blocks that the files and folders below `folder` need."""
-    names = os.listdir(folder or "/")
-    left[0] -= 1 + len(names)
-    if left[0] < 0:
-        raise OSError(5, "folders without end")
-    n = 1 + sum(32 * (2 + len(x) // 13) for x in names) // bs
-    for x in names:
-        st = os.stat(folder + "/" + x)
-        n += _in_use(folder + "/" + x, bs, left) if st[0] & 0x4000 else -(-st[6] // bs)
+def _in_use(bs):
+    """Blocks that all files and folders need. ValueError: too many to count."""
+    todo, n, left = [("", 0)], 0, 400
+    while todo:                      # no recursion: small stack
+        folder, depth = todo.pop()
+        if depth > 40:               # a damaged folder that contains itself
+            raise OSError(5, "folders without end")
+        names = os.listdir(folder or "/")
+        left -= 1 + len(names)
+        if left < 0:
+            raise ValueError
+        n += 1 + sum(32 * (2 + len(x) // 13) for x in names) // bs
+        for x in names:
+            st = os.stat(folder + "/" + x)
+            if st[0] & 0x4000:
+                todo.append((folder + "/" + x, depth + 1))
+            else:
+                n += -(-st[6] // bs)
     return n
 
 
@@ -367,8 +375,12 @@ def drive_broken():
     test = nk.DATA_DIR + "/drive.tmp"
     try:
         st = os.statvfs("/")
-        used = _in_use("", st[0], [400])
-        lost = (st[2] - st[3] - used) * st[0] // 1024
+        try:
+            lost = (st[2] - st[3] - _in_use(st[0])) * st[0] // 1024
+        except UnicodeError:
+            raise
+        except ValueError:
+            lost = 0                 # a maker's many files: only the write test counts
         if st[3] * st[0] < LOW_KB * 1024 and lost >= LOST_KB:
             return "%d KB belong to no file" % lost
         data = bytes(range(256)) * 8
@@ -434,7 +446,9 @@ def _make_room(need, log):
         log("[install] little room: %d cached firmware files deleted" % nk.remove(*old))
 
 
-def _wipe(folder):
+def _wipe(folder, depth=0):
+    if depth > 10:                               # too deep, or damaged and containing itself: no install here
+        raise OSError(5, "folders without end")
     try:
         names = os.listdir(folder)
     except OSError:
@@ -442,7 +456,7 @@ def _wipe(folder):
         return
     for n in names:                               # a folder can only be a maker's own
         if os.stat(folder + "/" + n)[0] & 0x4000:
-            _wipe(folder + "/" + n)
+            _wipe(folder + "/" + n, depth + 1)
             with nk.writable():
                 os.rmdir(folder + "/" + n)
     if names:
