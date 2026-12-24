@@ -37,6 +37,8 @@ CFLAGS += \
 # The flash layout below is also in tools/image/build_brain_pico_slots.py; its test compares the two.
 # One slot (link.ld has the same number).
 CFLAGS += -DCIRCUITPY_FIRMWARE_SIZE='(1856 * 1024)'
+# The Store (nvm), behind both slots; the drive follows it.
+CFLAGS += -DCIRCUITPY_INTERNAL_NVM_OFFSET=0x3A2000
 CIRCUITPY_DUALBANK = 1
 # The drive never grows into the slots.
 CIRCUITPY_STORAGE_EXTEND = 0

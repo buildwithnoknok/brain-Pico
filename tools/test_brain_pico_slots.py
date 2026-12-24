@@ -68,16 +68,17 @@ ok(b.SLOT_A == 0x2000 and b.SLOT_B == b.SLOT_A + b.SLOT_SIZE and b.NVM == b.SLOT
 board = os.path.join(HERE, "cpbuild", "boards", "noknok_pico2w")
 h = open(os.path.join(board, "mpconfigboard.h")).read()
 c = open(os.path.join(board, "board.c")).read()
+mk = open(os.path.join(board, "mpconfigboard.mk")).read()
 for text, name, value in ((h, "CIRCUITPY_DUALBANK_SLOT_A", b.SLOT_A), (h, "CIRCUITPY_DUALBANK_SLOT_B", b.SLOT_B),
-                          (h, "CIRCUITPY_INTERNAL_NVM_OFFSET", b.NVM), (c, "FRESH_OFFSET", b.FRESH),
+                          (mk, "CIRCUITPY_INTERNAL_NVM_OFFSET", b.NVM), (c, "FRESH_OFFSET", b.FRESH),
                           (c, "OLD_NVM_OFFSET", b.OLD_NVM)):
-    ok(int(re.search(r"#define %s \((\w+)\)" % name, text).group(1), 16) == value, name)
+    ok(int(re.search(r"(?:#define |-D)%s[ =]\(?(\w+)" % name, text).group(1), 16) == value, name)
 ok(b.OLD_NVM == pico.NVM_OFFSET, "old Store address")
 ok(b.FRESH_MARK.decode() in c, "fresh mark")
 nk = open(os.path.join(pico.SW, "noknok.py"), encoding="utf-8").read()
 ok('STORE_MAGIC      = b"NKS1"' in nk and "STORE_NVM_OFFSET = 64" in nk
    and '"NKS1"' in c and "STORE_AT (64)" in c, "Store magic in board.c = noknok.py")
-ok("(%d * 1024)" % (b.SLOT_SIZE // 1024) in open(os.path.join(board, "mpconfigboard.mk")).read()
+ok("(%d * 1024)" % (b.SLOT_SIZE // 1024) in mk
    and "%dk;" % (b.SLOT_SIZE // 1024) in open(os.path.join(board, "link.ld")).read(), "slot size")
 
 # slot images
