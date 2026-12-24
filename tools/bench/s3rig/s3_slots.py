@@ -148,7 +148,7 @@ def main():
         check("image 9.0.1 written, switched", ok)
         if not ok:
             raise SystemExit("RESULT SETUP the image did not load")
-        reset(8)
+        reset(8, b"[upd] trial")       # stop it before its self-test confirms it (code.py 0.99+)
         s = state()
         check("the new version runs, not confirmed", s["version"] == "noknok-9.0.1" and s["state"] == "pending")
         out, err = run("import dualbank\ndualbank.flash(bytes(4096))\nprint('WROTE')")
