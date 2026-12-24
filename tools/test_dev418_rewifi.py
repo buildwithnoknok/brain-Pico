@@ -51,8 +51,11 @@ NETS = {"Home": ("homepass1", -50), "NewNet": ("newpass12", -55), "Weak": ("weak
 
 
 class Radio:
-    """A join started by connect() goes on in the background, as measured on the Pico 2 W."""
-    def __init__(self):
+    """A join started by connect() goes on in the background, as measured on the Pico 2 W.
+    sticky = the ESP32-S3 (bench 24 Dec 2026): another password for the same network is ignored until the
+    station was restarted."""
+    def __init__(self, sticky=False):
+        self.sticky, self.last, self.restarts = sticky, None, 0
         self.on = {"NewNet", "Weak"}         # networks in the air
         self.ap_active = self.connected = False
         self.ipv4_address = None
@@ -73,6 +76,9 @@ class Radio:
             self.kicks.append((CLK.t, ssid))
             raise ConnectionError(self.err)
         self.kicks.append((CLK.t, ssid))
+        if self.sticky and self.last and self.last[0] == ssid:
+            password = self.last[1]
+        self.last = (ssid, password)
         self.job = (CLK.t, ssid, password)
         CLK.t += timeout
         self.tick()
@@ -85,6 +91,8 @@ class Radio:
         self.ap.append((CLK.t, k))
         self.ap_active = True
     def stop_ap(self): self.ap_active = False
+    def stop_station(self): self.last = self.job = None; self.restarts += 1
+    def start_station(self): pass
     def start_scanning_networks(self):
         self.scans.append(CLK.t)
         if self.ap_active: self.bad.append("scan with the hotspot open")
@@ -154,7 +162,8 @@ class Brain:
              cpu=types.SimpleNamespace(uid=bytes([0x1F, 0x87, 0x95, 0x1B]), reset_reason=self.reason))
         stub("supervisor", reload=lambda: None, RunReason=types.SimpleNamespace(STARTUP=1, RELOAD=2),
              runtime=types.SimpleNamespace(run_reason=1 if fresh else 2))
-        self.radio = Radio()
+        self.radio = Radio(self.family == "esp32s3")
+        sys.platform = "Espressif" if self.family == "esp32s3" else "RP2350"
         self.radio.on = self.air                 # shared: the world does not restart
         stub("wifi", radio=self.radio, AuthMode=types.SimpleNamespace(WPA2="WPA2", PSK="PSK", OPEN="OPEN"),
              PowerManagement=types.SimpleNamespace(NONE=0))
@@ -419,6 +428,23 @@ for why in ("old WiFi back", "new WiFi", "timed out"):
           and b.rpc._carrier is not None and b.log.count("AFTER_JOIN") == 1 and b.rpc.link_hook is None)
 b.start(fresh=False)
 check("ESP32-S3 after a soft reload: nothing left to do", b.go(300) == 0)
+
+print("a corrected password")
+for family in ("esp32s3", "rp2350"):
+    b = brain(family=family).start(); opened(b)
+    b.call("wifi.change", ssid="NewNet", password="wrongpass")
+    while not b.ns["_last_join"] and CLK.t < 900: b.run(1)       # corrected at once: no try with the old WiFi between
+    told, still = b.ns["_last_join"] or {}, b.open()
+    b.call("wifi.change", ssid="NewNet", password="newpass12"); b.go(60)
+    check("%s: wrong, then right: told, hotspot stays, then joined and saved" % family, told.get("reason") == "auth"
+          and still and b.radio.connected and b.ns["load_wifi_credentials"]()["ssid"] == "NewNet")
+    check("  ...station restarts: %d" % (family == "esp32s3"), b.radio.restarts == (family == "esp32s3"), b.radio.restarts)
+    b = brain(family=family).start(); opened(b)
+    b.call("wifi.change", ssid="Home", password="wrongpass", force=True); b.run(45); b.air.add("Home"); b.go(200)
+    check("%s: wrong password for the saved WiFi: the saved one still joins when it is back" % family, b.radio.connected)
+    b = brain(family=family).start()
+    ok = [b.ns["connect_wifi"]("NewNet", p) for p in ("wrongpass", "newpass12")]
+    check("%s: first setup, wrong then right password" % family, ok == [False, True], ok)
 
 print("nvm")
 b = brain(on=["Home"], nvm=bytearray(4096)).start(); b.run(30)

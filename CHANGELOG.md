@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.99.1, noknok_rpc 0.9.1 - 2026-12-24
+
+- DEV-418 - **ESP32-S3: a corrected WiFi password works.** After a wrong password the S3's radio kept trying it and
+  ignored the right one for the same network until the next restart, in the first setup and in the new-WiFi hotspot.
+  Now the station part is restarted (1 ms, the hotspot stays up) when the same network gets another password. The
+  Pico never had this. Breaking: no.
+
 ## code.py 0.99, noknok_image_step 1.0.0 (new) - 2026-12-24
 
 - DEV-226 - **an ESP32-S3 brain can replace its own software.** The last part of a release (`updates.set` with

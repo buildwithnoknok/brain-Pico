@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.99.1 (Sam): DEV-418 - ESP32-S3: a corrected WiFi password works, in the first setup and in the new-WiFi hotspot
+#   (noknok_rpc 0.9.1 fresh_join(): the radio kept trying the wrong one until a restart).
 # v0.99 (Sam): DEV-226 - new brain software as the last part of a release (noknok_image_step): into the spare slot, checked,
 #   switched, self-tested, confirmed, or back to the old one. hello.image.
 # v0.98 (Sam): DEV-421 - the filesystem is read-only again before anything runs (nk.lock_fs(); on the ESP32-S3 with
@@ -718,7 +720,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.99"
+CODE_VERSION = "0.99.1"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1436,6 +1438,7 @@ def connect_wifi(ssid, password):
     global _wifi_error
     _wifi_error = None
     try:
+        rpc.fresh_join(ssid, password)       # DEV-418: a corrected password on the ESP32-S3
         for lease in range(1, ROGUE_LEASE_TRIES + 1):
             wifi.radio.connect(ssid, password, timeout=WIFI_TIMEOUT_S)
             log(f"[wifi] Connected — IP: {wifi.radio.ipv4_address}")
@@ -2878,7 +2881,7 @@ def _hold_tls_room():
         if nk._board is not None:
             rp2 = str(nk._board.profile()["family"]).startswith("rp2")
         else:
-            rp2 = sys.platform == "RP2040"     # CircuitPython's name for RP2040 and RP2350
+            rp2 = sys.platform.startswith("RP2")   # RP2040, RP2350
         if rp2 and _tls_room is None:
             _tls_room = bytearray(TLS_ROOM_BYTES)
     except MemoryError:
@@ -3755,7 +3758,7 @@ def _is_pico():
     try:
         return str(nk._board.profile()["family"]).startswith("rp2")
     except Exception:
-        return sys.platform == "RP2040"  # CircuitPython's name for RP2040 and RP2350
+        return sys.platform.startswith("RP2")   # RP2040, RP2350
 
 def _wifi_restart_due():
     return _rewifi_mark() == REWIFI_NEED

@@ -4,7 +4,11 @@
 #
 # dev418_client.py - DEV-418 / DEV-427 with a real device on the hotspot: this Pi's WiFi joins the hotspot of a
 # set-up brain and changes the brain's WiFi. bench_dev418_loop.py must be /code.py on the brain.
-#   PICO_SERIAL=<serial> python3 dev418_client.py HOTSPOT RUNS [--wrong] [--refuse]     run it DETACHED
+#   PICO_SERIAL=<serial> python3 dev418_client.py HOTSPOT RUNS [--wrong] [--refuse] [--s3]     run it DETACHED
+# --s3: an ESP32-S3 brain (PICO_SERIAL = part of its console port name). No bench code on it: change its saved WiFi
+# to a name that does not exist first. The script restarts it as if just plugged in (nvm[27] = armed), real 3 minutes,
+# and it must NOT restart itself afterwards. Not with a USB power cut: a CH340 adapter that powers up sends noise that
+# the S3 reads as Ctrl-C, and every second open of its port stays silent (24 Dec 2026).
 # This Pi loses its WiFi for about 1 minute per run (everybody's ssh over it too). A systemd timer brings the
 # home WiFi back even if this script dies. Codes come from ~/.bench-setup-code and ~/.bench-wifi, never printed.
 # The new WiFi must be a network this Pi reaches on another port (eth0 on the bench router).
@@ -22,8 +26,10 @@ import serial
 
 HOME_CON, IFACE, CON = "KK-MSK", "wlan0", "sam418"
 AP_IP = "192.168.4.1"
+PINGS = os.environ.get("PINGS", "192.168.8.1").split(",")     # others on the new WiFi, for comparison
 ser_id = os.environ["PICO_SERIAL"]
 hotspot, runs, flags = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+S3 = "--s3" in flags
 code = open(os.path.expanduser("~/.bench-setup-code")).read().strip()
 wifi = dict(ln.strip().split("=", 1) for ln in open(os.path.expanduser("~/.bench-wifi")) if "=" in ln and ln[0] != "#")
 lines, lock = [], threading.Lock()
@@ -42,7 +48,21 @@ def reader(stop):
     """The brain's console, over its restarts."""
     while not stop.is_set():
         try:
-            s = serial.Serial(glob.glob("/dev/serial/by-id/*%s*" % ser_id)[0], 115200, timeout=0.5)
+            s = serial.Serial(None, 115200, timeout=0.5)
+            if S3:                              # these lines reset an ESP32
+                s.dtr = s.rts = False
+            s.port = glob.glob("/dev/serial/by-id/*%s*" % ser_id)[0]
+            s.open()
+            if S3:
+                s.write(b"\x02"); time.sleep(0.5); s.write(b"\x03\x03"); time.sleep(3)
+                s.reset_input_buffer(); s.write(b"\r\n"); time.sleep(0.5)
+                if b">>>" not in s.read(200):
+                    s.close(); time.sleep(1)
+                    continue
+                # S3_START = other lines to type, for example to run new files from a folder before they are in an image
+                for ln in os.environ.get("S3_START", "import microcontroller as mc, noknok as nk\n"
+                                         "mc.nvm[27] = 0xD1; nk.hard_reset()").split("\n"):
+                    s.write(ln.encode() + b"\r\n"); time.sleep(2)
             while not stop.is_set():
                 ln = s.readline().decode("utf-8", "replace").strip()
                 if ln:
@@ -118,15 +138,16 @@ def home():
 def one(i):
     ok = {}
     t0 = time.time()
-    if not pico("import microcontroller as mc\nmc.nvm[28:36]=bytes((5,0,0,1,0,0,0,0)); mc.nvm[27]=0xD1\nprint('ARMED')"):
+    if not S3 and not pico("import microcontroller as mc\nmc.nvm[28:36]=bytes((5,0,0,1,0,0,0,0)); mc.nvm[27]=0xD1\nprint('ARMED')"):
         return False
     stop = threading.Event()
-    sh(["timeout", "6", "python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico.py"), "exec",
-        "import noknok as nk; nk.hard_reset()"])
+    if not S3:
+        sh(["timeout", "6", "python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico.py"), "exec",
+            "import noknok as nk; nk.hard_reset()"])
     th = threading.Thread(target=reader, args=(stop,), daemon=True)
     th.start()
     try:
-        opened, _ = wait(r"\[rewifi\] open", t0, 90)
+        opened, _ = wait(r"\[rewifi\] open", t0, 400 if S3 else 90)
         out("run", i, "hotspot open:", bool(opened))
         if not opened or not on_hotspot():
             return False
@@ -181,7 +202,7 @@ def one(i):
         return False
     _, ln = wait(r"(joined|carrier restarted on|Connected).*192\.168\.\d+\.\d+", shut - 3, 40)
     ip = re.search(r"192\.168\.\d+\.\d+", ln or "")
-    ok["restart"] = wait(r"restarting once", shut - 3, 5)[0] is not None
+    ok["no restart" if S3 else "restart"] = (wait(r"restarting once|\[boot\] board", shut - 3, 5)[0] is not None) != S3
     if ip:
         def net():
             x = rpc(ip[0], "hello", t=3)
@@ -199,20 +220,24 @@ def one(i):
         except Exception as e:
             out("not reachable:", repr(e))
             ok["online < 30 s"] = False
+            for _ in range(12):                 # is it the brain or the way to it?
+                out("  ping", {a: "1 received" in sh(["ping", "-c1", "-W2", a])[1] for a in (ip[0], *PINGS)},
+                    "arp", sh(["ip", "neigh", "show", ip[0]])[1][-40:])
+                time.sleep(5)
     else:
         out("no address seen on the console")
         ok["online < 30 s"] = False
     time.sleep(3)
     with lock:
         n = sum(1 for at, ln in lines if at > shut + 1 and "restarting once" in ln)
-    ok["only one restart"] = n == 0
+    ok["no other restart"] = n == 0
     stop.set()
     th.join(3)
     out("run", i, "PASS" if all(ok.values()) else "FAIL", ok)
     return all(ok.values())
 
 
-sh(["sudo", "-n", "systemd-run", "--unit=sam418-home", "--on-active=%d" % (240 * runs), "nmcli", "con", "up", HOME_CON])
+sh(["sudo", "-n", "systemd-run", "--unit=sam418-home", "--on-active=%d" % ((600 if S3 else 300) * runs), "nmcli", "con", "up", HOME_CON])
 good = 0
 try:
     for i in range(1, runs + 1):

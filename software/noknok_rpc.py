@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.9.0"   # 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.9.1"   # 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -796,11 +796,30 @@ def _watch_link(now):
     except Exception:
         pass
 
+_join_pw = None                          # (network, password) of the last join
+
+def fresh_join(ssid, password):
+    """Call before every radio.connect(). DEV-418, bench 24 Dec 2026: after a wrong password the
+    ESP32-S3 keeps trying it in the background and ignores another password for the same network,
+    for good. Restarting the station (1 ms, a hotspot stays up) makes it take the new one.
+    Not on the Pico: it does not need it."""
+    global _join_pw
+    import sys, wifi
+    old, _join_pw = _join_pw, (ssid, password or "")
+    if old is None or old[0] != ssid or old == _join_pw or sys.platform.startswith("RP2"):
+        return
+    try:
+        wifi.radio.stop_station()
+        wifi.radio.start_station()
+    except Exception as e:
+        _logfn("[wifi] station restart: %r" % (e,))
+
 def kick(ssid, password, timeout=LINK_KICK_S):
     """Start a join; the radio finishes it in the background. Returns the error text or None."""
     try:
         import gc, wifi
         gc.collect()
+        fresh_join(ssid, password)
         wifi.radio.connect(ssid, password or "", timeout=timeout)
         err = None
     except Exception as e:
