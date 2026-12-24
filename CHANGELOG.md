@@ -4,7 +4,7 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
-## code.py 0.103, noknok 1.58.1, noknok_install 1.6.1, noknok_update 1.2.0, boot.py - 2026-12-25
+## code.py 0.104, noknok 1.58.1, noknok_install 1.6.1, noknok_update 1.2.0, boot.py - 2026-12-25
 
 - DEV-437 - **a power cut during an install repairs itself.** A Pico's drive rewrites 4 KB at a time, so a cut can damage
   files that were not being written, on an old Pico image even the noknok program itself. With the program inside the
@@ -15,7 +15,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   module firmware cache. A settings.toml with bytes no editor writes, or that cannot be read, is replaced by the default (the
   first old one stays as settings.old). A brain without its product tries the saved WiFi again after 5 minutes, after a failed
   download in 1 hour, later once a day, instead of waiting in setup mode. Brains that run the program from the drive behave as before and are not protected: use the new image.
-  (0.101 and 0.102 were builds for review only.) `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.
+  Two formats without effect are the end. Pico 2 W: a power cut
+  while the saved settings move to their new place can no longer lose them. (0.101 to 0.103 were builds for review and bench.) `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.
 
 ## code.py 0.100, noknok_image_step 1.1.0, noknok_board 1.0.2, Pico 2 W image with two slots - 2026-12-24
 

@@ -532,7 +532,7 @@ check("fault seen in one start only: not made new", not erased and nvm[28] == en
 restart(), renew()
 check("seen again after a restart: made new, the attempt given back before", erased == [1] and order == [0])
 restart()                                           # /data is still there: the power went before the format
-check("a power cut before the format does not use up the one try", nvm[28] == env["DRIVE_SEEN"])
+check("a power cut before the format does not use up the one try", nvm[28] == env["DRIVE_SEEN_2"])
 renew()
 keep, nk.DATA_DIR = nk.DATA_DIR, root + "/gone"      # now the drive is new
 restart()
@@ -542,6 +542,10 @@ check("...once it is new: not a second time", erased == [1, 1] and nvm[28] == en
 env["_drive_ok"]()
 renew(), restart(), renew()
 check("...again possible after an install that worked", erased == [1, 1, 1])
+env["_drive_ok"]()
+for _ in range(8):                                  # worn-out flash: the format changes nothing
+    restart(), renew()
+check("a format without effect: two times, then never again", len(erased) == 5 and nvm[28] == env["DRIVE_RENEWED"], (len(erased), nvm[28]))
 env["_drive_ok"]()
 nvm[29] = 0xFF
 check("failed downloads: 1, 2, 4, 8, 16 h, then once a day", [env["_failed_wait_s"]() // 3600 for _ in range(7)] == [1, 2, 4, 8, 16, 24, 24])

@@ -1,7 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
-# v0.103 (Sam): DEV-437 - after a power cut damaged the drive: product files checked at every start and downloaded again,
+# v0.104 (Sam): DEV-437 - after a power cut damaged the drive: product files checked at every start and downloaded again,
 #   a broken drive made new once, a brain without its product tries the saved WiFi again by itself.
 # v0.100 (Sam): DEV-223 - Pico 2 W image with two slots (the brain can replace its own software, as on the ESP32-S3)
 # v0.99.2 (Sam): DEV-436 - new brain software that cannot read the saved WiFi data falls back (noknok_image_step 1.0.1)
@@ -724,7 +724,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.103"
+CODE_VERSION = "0.104"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -3911,9 +3911,11 @@ def _heal_writes(probe=False, before=None):
 #   - never while the installed product is in order (then an update fails, but the product runs)
 #   - only when the fault is seen again after a restart
 #   - once, until an install succeeds or the customer resets the brain (no loop on worn-out flash)
-DRIVE_NVM_INDEX = 28                 # one byte; anything but these three = nothing
+DRIVE_NVM_INDEX = 28                 # one byte; anything but these = nothing
 DRIVE_SEEN      = 0x5D               # fault seen, not made new yet
 DRIVE_FORMAT    = 0x5C               # format started
+DRIVE_SEEN_2    = 0x5B               # it had no effect (power cut, or worn-out flash): one more try
+DRIVE_FORMAT_2  = 0x5A               # second format started
 DRIVE_RENEWED   = 0x5E               # made new, no install succeeded since
 _drive_seen_now = False
 
@@ -3930,11 +3932,13 @@ def _drive_mark(value=None):
 
 def _drive_boot():
     """At every start: did a started format happen? A new drive has no /data. A power cut before it
-    does not use up the one try."""
-    if _drive_mark() == DRIVE_FORMAT:
+    does not use up the one try, but two formats without effect are the end (no loop on worn-out flash)."""
+    if _drive_mark() == DRIVE_FORMAT_2:
+        _drive_mark(DRIVE_RENEWED)
+    elif _drive_mark() == DRIVE_FORMAT:
         try:
             os.stat(nk.DATA_DIR)
-            _drive_mark(DRIVE_SEEN)
+            _drive_mark(DRIVE_SEEN_2)
         except OSError:
             _drive_mark(DRIVE_RENEWED)
 
@@ -3954,7 +3958,7 @@ def _renew_drive(why, before=None):
     if not isinstance(saved, dict) or not saved.get("ssid") or sec.opened(saved) is None:
         return False
     mark = _drive_mark()
-    if mark != DRIVE_SEEN:               # an unused byte is 0 or 0xFF
+    if mark not in (DRIVE_SEEN, DRIVE_SEEN_2):       # an unused byte is 0 or 0xFF
         if mark is not None and mark != DRIVE_RENEWED and _drive_mark(DRIVE_SEEN) == DRIVE_SEEN:
             _drive_seen_now = True
             event("[FS] %s - looking again after a restart" % why)
@@ -3964,7 +3968,8 @@ def _renew_drive(why, before=None):
     if before is not None:
         before()
     event("[FS] drive made new (%s)" % why)
-    if _drive_mark(DRIVE_FORMAT) != DRIVE_FORMAT:
+    started = DRIVE_FORMAT if mark == DRIVE_SEEN else DRIVE_FORMAT_2
+    if _drive_mark(started) != started:
         return False
     _release_conductor()
     try:

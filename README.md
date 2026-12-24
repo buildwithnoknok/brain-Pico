@@ -397,7 +397,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
   what stays is the brain itself (`noknok_main` ~51 KB, `noknok` ~68 KB as .mpy) and the app channel.
   A product that imports one of those libraries itself just loads it again.
-- **Repair after a power cut (code.py 0.103, DEV-437), only with the noknok program inside the image.** The drive
+- **Repair after a power cut (code.py 0.104, DEV-437), only with the noknok program inside the image.** The drive
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
   `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),

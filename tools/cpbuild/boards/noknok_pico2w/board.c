@@ -6,10 +6,13 @@
 // Such a brain has its Store (nvm) at 0x180000, which is now inside slot A. The recovery image
 // therefore goes to slot B, leaves that sector alone, erases the start of slot A and writes a mark at
 // 0x1000. The first start finds the mark and settles where the Store is:
+//   slot A holds an image         -> the old place is part of it: nothing to move, nothing to erase there
+//   the old place holds a Store   -> copy it, unless the copy is there already and equal
 //   the new place holds a Store   -> keep it (the brain already had two slots)
-//   else the old place holds one  -> copy it
 //   else                          -> empty Store (the new place holds bytes of the old drive)
-// The mark goes last, so a power cut in between only repeats this.
+// A second mark says "the copy is complete" before the old Store is erased: a half erased one must not
+// be copied again. The marks go last, so a power cut at any point only repeats this.
+// Host test with a power cut at every step: tools/test_board_store_move.py
 
 #include "supervisor/board.h"
 
@@ -23,6 +26,8 @@
 #define FRESH_OFFSET (0x001000)
 #define OLD_NVM_OFFSET (0x180000)
 #define FRESH_MARK "NKFRESH1"
+#define MOVED_OFFSET (FRESH_OFFSET + FLASH_PAGE_SIZE)
+#define MOVED_MARK "NKMOVED1"
 // noknok.py: STORE_MAGIC at STORE_NVM_OFFSET
 #define STORE_MAGIC "NKS1"
 #define STORE_AT (64)
@@ -38,12 +43,23 @@ static void erase(uint32_t offset) {
     supervisor_flash_post_write();
 }
 
-static void program(uint32_t to, uint32_t from) {
+static void program(uint32_t to, const uint8_t *from) {
     uint8_t page[FLASH_PAGE_SIZE];
-    memcpy(page, FLASH_PTR(from), sizeof(page));
+    memcpy(page, from, sizeof(page));
     supervisor_flash_pre_write();
     flash_range_program(to, page, sizeof(page));
     supervisor_flash_post_write();
+}
+
+// The recovery image blanks the first sector of slot A; an update writes it.
+static bool slot_a_used(void) {
+    const uint8_t *p = FLASH_PTR(CIRCUITPY_DUALBANK_SLOT_A);
+    for (uint32_t i = 0; i < FLASH_SECTOR_SIZE; i++) {
+        if (p[i] != 0xFF) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void board_init(void) {
@@ -54,18 +70,28 @@ void board_init(void) {
     if (dualbank_running_slot() != 1) {
         return;
     }
-    if (!is_store(CIRCUITPY_INTERNAL_NVM_OFFSET)) {
-        bool old = is_store(OLD_NVM_OFFSET);
+    bool used = slot_a_used();
+    bool moved = memcmp(FLASH_PTR(MOVED_OFFSET), MOVED_MARK, 8) == 0;
+    if (!used && !moved && is_store(OLD_NVM_OFFSET)) {
+        if (memcmp(FLASH_PTR(CIRCUITPY_INTERNAL_NVM_OFFSET), FLASH_PTR(OLD_NVM_OFFSET), FLASH_SECTOR_SIZE) != 0) {
+            erase(CIRCUITPY_INTERNAL_NVM_OFFSET);
+            for (uint32_t at = 0; at < FLASH_SECTOR_SIZE; at += FLASH_PAGE_SIZE) {
+                program(CIRCUITPY_INTERNAL_NVM_OFFSET + at, FLASH_PTR(OLD_NVM_OFFSET + at));
+            }
+            // The old one is the only other copy: keep it, and the mark, until the new one reads back right.
+            if (memcmp(FLASH_PTR(CIRCUITPY_INTERNAL_NVM_OFFSET), FLASH_PTR(OLD_NVM_OFFSET), FLASH_SECTOR_SIZE) != 0) {
+                return;
+            }
+        }
+        uint8_t mark[FLASH_PAGE_SIZE];
+        memset(mark, 0xFF, sizeof(mark));
+        memcpy(mark, MOVED_MARK, 8);
+        program(MOVED_OFFSET, mark);
+    } else if (!is_store(CIRCUITPY_INTERNAL_NVM_OFFSET)) {
         erase(CIRCUITPY_INTERNAL_NVM_OFFSET);
-        // The first page, with the magic in it, last: a cut leaves no half Store that looks whole.
-        for (int32_t at = FLASH_SECTOR_SIZE - FLASH_PAGE_SIZE; old && at >= 0; at -= FLASH_PAGE_SIZE) {
-            program(CIRCUITPY_INTERNAL_NVM_OFFSET + at, OLD_NVM_OFFSET + at);
-        }
-        // The old one is the only other copy: keep it, and the mark, until the new one reads back right.
-        if (old && memcmp(FLASH_PTR(CIRCUITPY_INTERNAL_NVM_OFFSET), FLASH_PTR(OLD_NVM_OFFSET), FLASH_SECTOR_SIZE) != 0) {
-            return;
-        }
     }
-    erase(OLD_NVM_OFFSET);          // no old WiFi password left behind in slot A
-    erase(FRESH_OFFSET);
+    if (!used) {
+        erase(OLD_NVM_OFFSET);      // no old WiFi password left behind in slot A
+    }
+    erase(FRESH_OFFSET);            // both marks
 }

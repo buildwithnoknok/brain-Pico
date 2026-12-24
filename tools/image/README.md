@@ -92,7 +92,15 @@ Supply >= 5.0 V (DEV-107).
 | 8 | Drag the image onto a brain that runs an OLDER release | boots the new code; setup data in `/data` is gone (expected: whole filesystem replaced), Store kept |
 
 Known edge: RP2350-E10 - a Pico that once ran a firmware with a picotool **partition table**
-may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). Drag `flash_nuke.uf2` first.
+may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). `flash_nuke.uf2` first helps, but it **erases
+everything, also WiFi, settings and paired phones**. The two-slot image (below) has such a table; to install it again and
+keep the Store, use picotool instead of dragging (BOOTSEL, then):
+
+```
+picotool load --ignore-partitions -v -x noknok-brain-pico2w-<version>.uf2
+```
+
+Both ways are not tested on a board with the two-slot image yet (DEV-223).
 
 ## Use a published image
 
@@ -348,7 +356,7 @@ unless it confirms itself the next restart is the old one again.
   start the new image moves it to `0x3A2000` (`tools/cpbuild/boards/noknok_pico2w/board.c`). WiFi and settings survive,
   the drive is made new and the brain downloads its product again.
 - **After this image, a plain CircuitPython `.uf2` or one of the older noknok images does not install by dragging:** the
-  boot ROM finds no place for it in the partition table. To go back, drag `flash_nuke.uf2` first, or restore
+  boot ROM finds no place for it in the partition table. To go back, drag `flash_nuke.uf2` first (erases WiFi and settings too), or restore
   a full backup (`tools/bench/pico_flash_backup.py`).
 - **Write areas:** the software writes at real flash addresses, whichever slot it runs from. `dualbank.flash` refuses anything
   outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.

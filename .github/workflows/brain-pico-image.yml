@@ -45,6 +45,7 @@ jobs:
           curl -fsSL -o pt.tar.gz "$PICOTOOL_URL"
           echo "$PICOTOOL_SHA256  pt.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/pt" && tar xzf pt.tar.gz -C "$RUNNER_TEMP/pt" && rm pt.tar.gz
+          python3 -I tools/test_board_store_move.py
           python3 -I tools/test_brain_pico_slots.py "$RUNNER_TEMP/w/out/firmware.bin" "$(find "$RUNNER_TEMP/pt" -name picotool -type f)"
         env:
           PICOTOOL_URL: https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x86_64-lin.tar.gz
