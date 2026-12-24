@@ -4,6 +4,36 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.99, noknok_image_step 1.0.0 (new) - 2026-12-24
+
+- DEV-226 - **an ESP32-S3 brain can replace its own software.** The last part of a release (`updates.set` with
+  `release`): the new image is streamed over WiFi into the spare slot, never onto the drive. Size, sha256 and version
+  must match the signed record, the slot is read back, then the brain switches. The new software tests itself (Store,
+  the modules that were there before, WiFi) and confirms. If it crashes, hangs, loses power or fails the test, the old
+  software comes back by itself. That counts as one of the order's 3 attempts. A product, WiFi, roles and settings are
+  not touched. `hello.image` = slot, version and how the last update ended.
+- DEV-226 - `NOKNOK_BENCH_RELEASES` (settings.toml, bench only): another address for release records. Signatures are
+  checked all the same. noknok_release 1.3.0, noknok_update 1.1.0. CircuitPython patch 0004: an image that failed once
+  may be installed again. Breaking: no.
+
+## code.py 0.98, noknok 1.58, noknok_install 1.5.1, ESP32-S3 image - 2026-12-24
+
+- DEV-224 - **ESP32-S3: two copies of the brain software.** Own board `noknok_s3_zero`: two slots of 1856 KB, a 320 KB
+  drive. A new image has 45 s to call `dualbank.confirm()`, otherwise the brain restarts into the old one, also after a
+  hang. `dualbank.info()` tells slot, version and state. **Breaking for the ESP32-S3: every S3 brain is flashed once
+  over serial or the browser page (new partition table). WiFi and settings survive, the drive is made new and the
+  product is downloaded again.**
+- DEV-225 - **the noknok program is part of the ESP32-S3 image** and wins over files on the drive; the drive may be
+  empty. One command builds it (`tools/cpbuild/build_s3.sh`), two builds of one commit are byte-identical, the recovery
+  page is made from it (`build_brain_s3.py --board zero-slots`). A running product has about 57 KB more free memory
+  (in use 127 KB -> 70 KB). `noknok.own_image()` is true there, so automatic updates (DEV-409) are possible.
+- DEV-225 - **ESP32-S3: updates of I2C modules failed at the last check** ("timeout waiting for READY", module left in its
+  bootloader). On the S3 one status read blocks for 2 s while the module works on its flash, and the limit was 2 s
+  (measured: 2.03 s). `module_flasher.py` now waits up to 5 s and always looks once more after a slow read. The Pico was
+  not affected. Host test `tools/test_dev225_slow_read.py`. Breaking: no.
+- DEV-421 - ESP32-S3 with the USB host on: the filesystem is read-only to the program again after a hard restart
+  (CircuitPython opened it after `boot.py`). `noknok.lock_fs()` runs before anything else. Breaking: no.
+
 ## code.py 0.97, noknok 1.57, noknok_rpc 0.9.0, noknok_update 1.0.1, noknok_rewifi 1.0.0 (new) - 2026-12-24
 
 - DEV-418 - **new WiFi without a button.** A brain that could not get on its WiFi for 3 minutes after it was plugged in

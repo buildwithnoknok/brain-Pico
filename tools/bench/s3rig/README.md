@@ -119,6 +119,10 @@ USB keyboard workflow, NimBLE central/observer off does not link.
 
 ## Two slots + automatic fallback on the 4 MB S3-Zero (DEV-222 S5, ADR-009)
 
+**The product build has replaced this spike:** `tools/cpbuild/build_s3.sh` (image), `s3_slots.py` (switch / no confirm /
+hang / confirm, program from the image, read-only drive), `s3_update.py` (a real release over WiFi, also at night), `s3_night.py` (old files, empty drive, night update of the
+product) and `s3_recovery.sh` (erased chip, keep, restore). They need only the console: `PICO_PORT=... python3 s3_slots.py IMAGES http://<this host>:8099`. The rest of this section is the history.
+
 Throwaway spike tooling in `dev222_s5/` (not product code; the real patch is DEV-224). Results: Jira DEV-222.
 
 - **Build** (`pi4_build_s5.sh`, any host with the CP 11.0.0 espressif tree): the D-045 launch set (same flags as the

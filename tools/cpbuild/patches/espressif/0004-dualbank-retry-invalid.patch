@@ -1,0 +1,42 @@
+From 1afc29dd44fb803159424f36f3ba6f609981f67b Mon Sep 17 00:00:00 2001
+From: noknok <github@noknok.app>
+Date: Thu, 24 Dec 2026 17:46:47 +0100
+Subject: [PATCH] espressif: CIRCUITPY_DUALBANK_RETRY_INVALID, flash a firmware
+ again that did not confirm
+
+Reason: DEV-226. flash() refuses the version that failed last. A good firmware whose self-test failed
+once, for example because the router was off, could then never be installed. The noknok brain counts the
+attempts itself (3 per update). Default 0 = upstream behaviour.
+
+Test: brain-Pico tools/bench/s3rig/s3_slots.py on an ESP32-S3-Zero.
+Upstream: not offered yet.
+---
+ ports/espressif/common-hal/dualbank/__init__.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/ports/espressif/common-hal/dualbank/__init__.c b/ports/espressif/common-hal/dualbank/__init__.c
+index 69ae790..06f0cde 100644
+--- a/ports/espressif/common-hal/dualbank/__init__.c
++++ b/ports/espressif/common-hal/dualbank/__init__.c
+@@ -29,6 +29,12 @@ static const char *TAG = "dualbank";
+ #define CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS (45000)
+ #endif
+ 
++// 1 = a firmware that did not confirm may be flashed again (it may have failed for a reason outside
++// it, for example no WiFi). The program then has to limit the attempts.
++#ifndef CIRCUITPY_DUALBANK_RETRY_INVALID
++#define CIRCUITPY_DUALBANK_RETRY_INVALID (0)
++#endif
++
+ static bool running_is_pending(void) {
+     esp_ota_img_states_t state;
+     return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+@@ -170,7 +176,7 @@ void common_hal_dualbank_flash(const void *buf, const size_t len, const size_t o
+             }
+ 
+             // check new version with last invalid partition
+-            if (last_invalid != NULL) {
++            if (last_invalid != NULL && !CIRCUITPY_DUALBANK_RETRY_INVALID) {
+                 if (memcmp(new_app_info.version, invalid_app_info.version, sizeof(new_app_info.version)) == 0) {
+                     ESP_LOGW(TAG, "New version is the same as invalid version.");
+                     mp_raise_RuntimeError(MP_ERROR_TEXT("Firmware is invalid"));

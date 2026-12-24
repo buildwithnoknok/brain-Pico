@@ -69,10 +69,14 @@ BOARDS = {
                 "title": "ESP32-S3-DevKitC-1", "settings": "software/boards/esp32s3_devkitc/settings.toml"},
     "zero": {"cp_board": "waveshare_esp32_s3_zero", "flash": "4MB",
              "title": "Waveshare ESP32-S3-Zero", "settings": "software/boards/esp32s3_zero/settings.toml"},
+    # DEV-225: two slots, the noknok program inside the image (tools/cpbuild/build_s3.sh)
+    "zero-slots": {"cp_board": "noknok_s3_zero", "flash": "4MB", "frozen": True,
+                   "title": "Waveshare ESP32-S3-Zero",
+                   "settings": "software/boards/esp32s3_zero/settings.toml"},
 }
 
 # The S3 brain additionally carries the Bluetooth setup carrier (DEV-274); compiled to .mpy like the rest.
-S3_LIBS = pico.LIBS + ("noknok_ble", "noknok_ble_session", "x25519")
+S3_LIBS = pico.LIBS + ("noknok_ble", "noknok_ble_session", "x25519", "noknok_image_step")
 
 PAGE = os.path.join(HERE, "s3", "index.html")
 
@@ -145,13 +149,20 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     check_image_header(app, "CircuitPython app")
     if len(app) > ota0["size"]:
         raise SystemExit("CircuitPython app (%d B) is larger than ota_0 (%d B)" % (len(app), ota0["size"]))
-    if CP_VERSION.encode() not in app:
+    # "-dirty": build_s3.sh applies our patches to the pinned source without committing them
+    if CP_VERSION.encode() not in app and not (b.get("frozen") and b"%s-dirty on " % CP_TAG.encode() in app):
         raise SystemExit("this CircuitPython build is not the pinned release %s (version string not found)" % CP_TAG)
     if b["cp_board"].encode() not in app and b["cp_board"].split("_")[-1].encode() not in app:
         print("warning: board name %s not found in the app image" % b["cp_board"])
-    ver = subprocess.run([mpy_cross, "--version"], capture_output=True, text=True).stdout.strip()
-    if ("CircuitPython " + CP_VERSION) not in ver:
-        raise SystemExit("mpy-cross must come from the same CircuitPython tree (%s), got: %s" % (CP_TAG, ver))
+    frozen = b.get("frozen", False)
+    if frozen:
+        if ("noknok-" + pico.code_version()).encode() not in app:
+            raise SystemExit("this build does not hold noknok %s" % pico.code_version())
+        ver = "none (program frozen into CircuitPython)"
+    else:
+        ver = subprocess.run([mpy_cross, "--version"], capture_output=True, text=True).stdout.strip()
+        if ("CircuitPython " + CP_VERSION) not in ver:
+            raise SystemExit("mpy-cross must come from the same CircuitPython tree (%s), got: %s" % (CP_TAG, ver))
 
     commit = pico.git("rev-parse", "HEAD") or "unknown"
     dirty = bool(pico.git("status", "--porcelain", "--", "software", "tools/image"))
@@ -164,7 +175,13 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     saved = pico.LIBS
     pico.LIBS = S3_LIBS
     try:
-        tree, files = pico.collect(mpy_cross, settings_path)
+        if frozen:                    # the drive holds the settings only, the program is in the slot
+            data = open(settings_path, "rb").read()
+            tree = {"settings.toml": data, ".fseventsd": {"no_log": b""}}
+            files = [{"path": "settings.toml", "size": len(data), "sha256": sha256(data)},
+                     {"path": ".fseventsd/no_log", "size": 0, "sha256": sha256(b"")}]
+        else:
+            tree, files = pico.collect(mpy_cross, settings_path)
     finally:
         pico.LIBS = saved
     vol_id = int(sha256(json.dumps(files, sort_keys=True).encode())[:8], 16)
@@ -210,6 +227,13 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
         open(os.path.join(out_dir, fn), "w", newline="\n").write(txt)
         sums.append("%s  %s" % (sha256(txt.encode()), fn))
 
+    if frozen:                        # this platform's entry in release.json (Ecosystem release-record.md)
+        entry = {"esp32s3": {"version": code, "size": len(app), "sha256": sha256(app), "url":
+                 "https://github.com/buildwithnoknok/brain-Pico/releases/download/brain-s3-%s/%s-app.bin" % (code, name)}}
+        txt = json.dumps(entry, indent=2) + "\n"
+        open(os.path.join(out_dir, "release-entry.json"), "w", newline="\n").write(txt)
+        sums.append("%s  release-entry.json" % sha256(txt.encode()))
+
     manifest = {
         "image": name, "board": board, "code_version": code, "brain_pico_commit": commit, "dirty": dirty,
         "built_from_commit_time": epoch,
@@ -239,11 +263,13 @@ def main():
     ap = argparse.ArgumentParser(description="Build the browser-flashable ESP32-S3 brain image (DEV-322).")
     ap.add_argument("--board", required=True, choices=sorted(BOARDS))
     ap.add_argument("--cp-bin", required=True, help="CircuitPython firmware.bin from build_cp_usbhost.sh")
-    ap.add_argument("--mpy-cross", required=True, help="mpy-cross from the same CircuitPython tree")
+    ap.add_argument("--mpy-cross", help="mpy-cross from the same CircuitPython tree")
     ap.add_argument("--out", help="output dir (default build/s3-<board>/)")
     ap.add_argument("--settings", help="settings.toml to ship (default: software/boards/<board>/settings.toml)")
     ap.add_argument("--allow-dirty", action="store_true", help="test build from uncommitted files")
     a = ap.parse_args()
+    if not a.mpy_cross and not BOARDS[a.board].get("frozen"):
+        ap.error("--mpy-cross is needed for this board")
     out, m, _ = build(a.board, a.cp_bin, a.mpy_cross, a.out, a.settings, a.allow_dirty)
     print("wrote %s" % out)
     print("image %s from brain-Pico %s%s, CircuitPython %s, %s" % (

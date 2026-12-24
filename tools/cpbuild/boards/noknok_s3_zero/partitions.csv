@@ -1,0 +1,7 @@
+# noknok brain, ESP32-S3 with 4 MB flash (DEV-224, D-045): two slots for the brain software,
+# the Store (nvs) and the drive (user_fs) outside both. Changing this = every brain flashed by serial.
+nvs,      data, nvs,   0x9000,   20K
+otadata,  data, ota,   0xe000,   8K
+ota_0,    app,  ota_0, 0x10000,  1856K
+ota_1,    app,  ota_1, 0x1e0000, 1856K
+user_fs,  data, fat,   0x3b0000, 320K

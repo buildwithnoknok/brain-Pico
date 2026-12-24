@@ -148,22 +148,24 @@ class ModuleFlasher:
         so we probe it by a direct read."""
         return self._read_status() is not None
 
-    def _wait_ready(self, timeout=3.0):
-        """Poll status until READY. Raise FlashError on ERROR/timeout."""
+    def _wait_ready(self, timeout=5.0):
+        """Poll status until READY. Raise FlashError on ERROR/timeout. On an ESP32-S3 one read blocks
+        for 2 s when the module is busy with its flash (DEV-225): a limit near 2 s ran out before the
+        second look, and every module update failed at VERIFY."""
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
+            late = time.monotonic() >= deadline     # there is always one look after a slow read
             st = self._read_status()
-            if st is None:
-                time.sleep(0.002)
-                continue
-            state, err = st
-            if state == ST_READY:
-                return
-            if state == ST_ERROR:
-                raise FlashError("bootloader error: %s (code %d)" %
-                                 (_ERRMSG.get(err, "unknown"), err))
-            time.sleep(0.002)   # IDLE or BUSY — keep waiting
-        raise FlashError("timeout waiting for READY")
+            if st is not None:
+                state, err = st
+                if state == ST_READY:
+                    return
+                if state == ST_ERROR:
+                    raise FlashError("bootloader error: %s (code %d)" %
+                                     (_ERRMSG.get(err, "unknown"), err))
+            if late:
+                raise FlashError("timeout waiting for READY")
+            time.sleep(0.002)   # no answer, IDLE or BUSY - keep waiting
 
     # ── high-level steps ─────────────────────────────────────────────────────
     def enter_bootloader(self, runtime_addr, settle=0.20):
@@ -217,7 +219,7 @@ class ModuleFlasher:
         pkt  = bytes([CMD_WRITE, (offset >> 8) & 0xFF, offset & 0xFF]) + page
         if not self._write(BL_ADDR, pkt):
             raise FlashError("WRITE_CHUNK @0x%04X not acknowledged" % offset)
-        self._wait_ready(timeout=1.0)
+        self._wait_ready()
 
     def verify(self, length, crc):
         pkt = bytes([CMD_VERIFY,
@@ -227,7 +229,7 @@ class ModuleFlasher:
                      (crc >> 16) & 0xFF, (crc >> 24) & 0xFF])
         if not self._write(BL_ADDR, pkt):
             raise FlashError("VERIFY not acknowledged")
-        self._wait_ready(timeout=2.0)
+        self._wait_ready()
 
     def boot(self):
         """Jump to the freshly-flashed app. No status afterwards (module re-enumerates)."""
@@ -288,7 +290,7 @@ class ModuleFlasher:
                      (crc >> 16) & 0xFF, (crc >> 24) & 0xFF])
         if not self._write(BL_ADDR, pkt):
             raise FlashError("VERIFY_STAGE1 not acknowledged")
-        self._wait_ready(timeout=2.0)
+        self._wait_ready()
 
     def wait_for_bootloader_gone(self, timeout=2.0):
         """Block until 0x7E STOPS answering — the module has reset into stage-0.

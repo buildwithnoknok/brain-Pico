@@ -1,0 +1,96 @@
+From 130bf53cbaf60228e6dd1bb37d8176911a4c1304 Mon Sep 17 00:00:00 2001
+From: noknok <github@noknok.app>
+Date: Thu, 24 Dec 2026 15:57:51 +0100
+Subject: [PATCH 2/2] main: CIRCUITPY_FROZEN_FIRST, run and import frozen code
+ before files on the drive
+
+Reason: DEV-225. The noknok brain program is frozen into the firmware, so that program and
+CircuitPython always change together and a damaged drive cannot take the program with it. By default
+CircuitPython looks on the drive first and never runs a frozen code.py. With CIRCUITPY_FROZEN_FIRST = 1
+(board setting, default 0 = unchanged) frozen modules win, and frozen boot.py / code.py / safemode.py
+run instead of the files.
+
+Test: brain-Pico tools/bench/s3rig/s3_frozen.py (old files on the drive do not replace frozen code).
+Upstream: not offered yet.
+---
+ main.c                  | 27 +++++++++++++++++++++++++--
+ py/circuitpy_mpconfig.h |  6 ++++++
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/main.c b/main.c
+index 4891381..4df745b 100644
+--- a/main.c
++++ b/main.c
+@@ -210,9 +210,12 @@ static void start_mp(safe_mode_t safe_mode) {
+     background_callback_heap_ready();
+     mp_init();
+     mp_obj_list_init((mp_obj_list_t *)mp_sys_path, 0);
++    #if MICROPY_MODULE_FROZEN && CIRCUITPY_FROZEN_FIRST
++    mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__dot_frozen));
++    #endif
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_)); // current dir (or base dir of the script)
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_));
+-    #if MICROPY_MODULE_FROZEN
++    #if MICROPY_MODULE_FROZEN && !CIRCUITPY_FROZEN_FIRST
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__dot_frozen));
+     #endif
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_lib));
+@@ -301,9 +304,22 @@ pyexec_result_t *pyexec_result(void) {
+ }
+ #endif
+ 
++#if MICROPY_MODULE_FROZEN && CIRCUITPY_FROZEN_FIRST
++static bool is_frozen_file(const char *filename) {
++    return mp_find_frozen_module(filename, NULL, NULL) == MP_IMPORT_STAT_FILE;
++}
++#endif
++
+ // Look for the first file that exists in the list of filenames, using mp_import_stat().
+ // Return its index. If no file found, return -1.
+ static const char *first_existing_file_in_list(const char *const *filenames, size_t n_filenames) {
++    #if MICROPY_MODULE_FROZEN && CIRCUITPY_FROZEN_FIRST
++    for (size_t i = 0; i < n_filenames; i++) {
++        if (is_frozen_file(filenames[i])) {
++            return filenames[i];
++        }
++    }
++    #endif
+     for (size_t i = 0; i < n_filenames; i++) {
+         mp_import_stat_t stat = mp_import_stat(filenames[i]);
+         if (stat == MP_IMPORT_STAT_FILE) {
+@@ -333,7 +349,14 @@ static bool maybe_run_list(const char *const *filenames, size_t n_filenames) {
+     supervisor_status_bar_update();
+     #endif
+ 
+-    pyexec_file(_current_executing_filename, &_exec_result);
++    #if MICROPY_MODULE_FROZEN && CIRCUITPY_FROZEN_FIRST
++    if (is_frozen_file(_current_executing_filename)) {
++        pyexec_frozen_module(_current_executing_filename, true, &_exec_result);
++    } else
++    #endif
++    {
++        pyexec_file(_current_executing_filename, &_exec_result);
++    }
+ 
+     #if CIRCUITPY_ATEXIT
+     shared_module_atexit_execute(&_exec_result);
+diff --git a/py/circuitpy_mpconfig.h b/py/circuitpy_mpconfig.h
+index 99863af..bff4e1c 100644
+--- a/py/circuitpy_mpconfig.h
++++ b/py/circuitpy_mpconfig.h
+@@ -581,6 +581,12 @@ void background_callback_run_all(void);
+ 
+ #define CIRCUITPY_BOOT_OUTPUT_FILE "/boot_out.txt"
+ 
++// 1 = frozen modules win over files on CIRCUITPY, and a frozen boot.py, code.py or safemode.py
++// runs instead of the file. For products whose program is part of the firmware.
++#ifndef CIRCUITPY_FROZEN_FIRST
++#define CIRCUITPY_FROZEN_FIRST (0)
++#endif
++
+ #ifndef CIRCUITPY_BOOT_COUNTER
+ #define CIRCUITPY_BOOT_COUNTER 0
+ #endif
+-- 
+2.54.0.windows.1
+

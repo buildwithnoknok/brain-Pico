@@ -1,0 +1,233 @@
+From 587861c527ab0367316c13dc2f7ce9c508eae6d0 Mon Sep 17 00:00:00 2001
+From: noknok <github@noknok.app>
+Date: Thu, 24 Dec 2026 15:54:55 +0100
+Subject: [PATCH 1/2] espressif: dualbank.confirm(), dualbank.info() and a
+ watchdog for unconfirmed firmware
+
+Reason: DEV-224. With CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE the ESP-IDF bootloader goes back to the
+previous firmware when the new one did not confirm itself, but CircuitPython has no call to confirm.
+ESP-IDF also only goes back at the next reset, so a new firmware that hangs would hang for ever:
+with CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE the bootloader's RTC watchdog stays armed, gets 45 s
+for an unconfirmed firmware and is switched off for every other start. flash() is refused while the
+running firmware is unconfirmed, with a readable error instead of "Update failed".
+
+Test: brain-Pico tools/bench/s3rig/s3_slots.py (switch / no confirm / confirm / hang) on an ESP32-S3-Zero.
+Upstream: not offered yet.
+---
+ .../espressif/common-hal/dualbank/__init__.c  | 100 ++++++++++++++++++
+ .../espressif/common-hal/dualbank/__init__.h  |   1 +
+ ports/espressif/supervisor/port.c             |   5 +
+ shared-bindings/dualbank/__init__.c           |  30 ++++++
+ shared-bindings/dualbank/__init__.h           |   2 +
+ 5 files changed, 138 insertions(+)
+
+diff --git a/ports/espressif/common-hal/dualbank/__init__.c b/ports/espressif/common-hal/dualbank/__init__.c
+index c7f857e..69ae790 100644
+--- a/ports/espressif/common-hal/dualbank/__init__.c
++++ b/ports/espressif/common-hal/dualbank/__init__.c
+@@ -12,12 +12,107 @@
+ #include "esp_log.h"
+ #include "esp_ota_ops.h"
+ #include "esp_app_format.h"
++#include "hal/wdt_hal.h"
++#include "py/objtuple.h"
++
++extern uint32_t rtc_clk_slow_freq_get_hz(void);  // esp_hw_support
+ 
+ static const esp_partition_t *update_partition = NULL;
+ static esp_ota_handle_t update_handle = 0;
+ 
+ static const char *TAG = "dualbank";
+ 
++// A new firmware that was switched to but not confirmed runs under the RTC watchdog, which the
++// bootloader armed (CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE): if it hangs, or simply never calls
++// dualbank.confirm(), the chip restarts and the bootloader goes back to the previous firmware.
++#ifndef CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS
++#define CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS (45000)
++#endif
++
++static bool running_is_pending(void) {
++    esp_ota_img_states_t state;
++    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
++           state == ESP_OTA_IMG_PENDING_VERIFY;
++}
++
++#if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE && CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE
++static void confirm_watchdog(bool on) {
++    wdt_hal_context_t rwdt = RWDT_HAL_CONTEXT_DEFAULT();
++    wdt_hal_write_protect_disable(&rwdt);
++    if (on) {
++        uint32_t ticks = (uint32_t)(((uint64_t)CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS * rtc_clk_slow_freq_get_hz()) / 1000);
++        wdt_hal_config_stage(&rwdt, WDT_STAGE0, ticks, WDT_STAGE_ACTION_RESET_RTC);
++        wdt_hal_enable(&rwdt);
++        wdt_hal_feed(&rwdt);
++    } else {
++        wdt_hal_disable(&rwdt);
++    }
++    wdt_hal_write_protect_enable(&rwdt);
++}
++#else
++#define confirm_watchdog(on) ((void)(on))
++#endif
++
++void dualbank_init(void) {
++    confirm_watchdog(running_is_pending());
++}
++
++void common_hal_dualbank_confirm(void) {
++    if (!running_is_pending()) {
++        return;
++    }
++    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
++        mp_raise_RuntimeError(MP_ERROR_TEXT("Update failed"));
++    }
++    confirm_watchdog(false);
++}
++
++static mp_obj_t partition_info(const esp_partition_t *partition) {
++    esp_app_desc_t desc;
++    mp_obj_t version = mp_const_none;
++    if (partition == NULL) {
++        return mp_const_none;
++    }
++    if (esp_ota_get_partition_description(partition, &desc) == ESP_OK) {
++        version = mp_obj_new_str(desc.version, strnlen(desc.version, sizeof(desc.version)));
++    }
++    const char *text = "unknown";
++    esp_ota_img_states_t state;
++    if (esp_ota_get_state_partition(partition, &state) == ESP_OK) {
++        switch (state) {
++            case ESP_OTA_IMG_NEW:
++                text = "new";
++                break;
++            case ESP_OTA_IMG_PENDING_VERIFY:
++                text = "pending";
++                break;
++            case ESP_OTA_IMG_VALID:
++                text = "confirmed";
++                break;
++            case ESP_OTA_IMG_INVALID:
++                text = "invalid";
++                break;
++            case ESP_OTA_IMG_ABORTED:
++                text = "aborted";
++                break;
++            default:
++                break;
++        }
++    }
++    mp_obj_t items[3] = {
++        mp_obj_new_str(partition->label, strlen(partition->label)), version, mp_obj_new_str(text, strlen(text)),
++    };
++    return mp_obj_new_tuple(3, items);
++}
++
++mp_obj_t common_hal_dualbank_info(void) {
++    mp_obj_t items[2] = {
++        partition_info(esp_ota_get_running_partition()),
++        partition_info(esp_ota_get_next_update_partition(NULL)),
++    };
++    return mp_obj_new_tuple(2, items);
++}
++
+ void dualbank_reset(void) {
+     if (esp_ota_abort(update_handle) == ESP_OK) {
+         update_handle = 0;
+@@ -36,6 +131,11 @@ void common_hal_dualbank_flash(const void *buf, const size_t len, const size_t o
+     const esp_partition_t *running = esp_ota_get_running_partition();
+     const esp_partition_t *last_invalid = esp_ota_get_last_invalid_partition();
+ 
++    // The other partition still holds the firmware to go back to.
++    if (running_is_pending()) {
++        mp_raise_RuntimeError(MP_ERROR_TEXT("Firmware is not confirmed"));
++    }
++
+     if (update_partition == NULL) {
+         update_partition = esp_ota_get_next_update_partition(NULL);
+         assert(update_partition != NULL);
+diff --git a/ports/espressif/common-hal/dualbank/__init__.h b/ports/espressif/common-hal/dualbank/__init__.h
+index 54cf8cc..5daca86 100644
+--- a/ports/espressif/common-hal/dualbank/__init__.h
++++ b/ports/espressif/common-hal/dualbank/__init__.h
+@@ -6,4 +6,5 @@
+ 
+ #pragma once
+ 
++extern void dualbank_init(void);
+ extern void dualbank_reset(void);
+diff --git a/ports/espressif/supervisor/port.c b/ports/espressif/supervisor/port.c
+index d7b5268..b726a5e 100644
+--- a/ports/espressif/supervisor/port.c
++++ b/ports/espressif/supervisor/port.c
+@@ -251,6 +251,11 @@ safe_mode_t port_init(void) {
+ 
+     circuitpython_task = xTaskGetCurrentTaskHandle();
+ 
++    #if CIRCUITPY_DUALBANK
++    // Early, so that it also covers a new firmware that hangs while it starts.
++    dualbank_init();
++    #endif
++
+     #if !defined(DEBUG)
+     #define DEBUG (0)
+     #endif
+diff --git a/shared-bindings/dualbank/__init__.c b/shared-bindings/dualbank/__init__.c
+index 160ce49..d5d88e2 100644
+--- a/shared-bindings/dualbank/__init__.c
++++ b/shared-bindings/dualbank/__init__.c
+@@ -111,12 +111,42 @@ static mp_obj_t dualbank_switch(void) {
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_0(dualbank_switch_obj, dualbank_switch);
+ 
++//| def confirm() -> None:
++//|     """Keeps the running firmware after an update. Only does something the first time a new firmware runs.
++//|
++//|     On builds with rollback enabled, a new firmware that does not call this within 45 seconds, crashes or
++//|     loses power is replaced by the previous firmware at the next reset.
++//|     """
++//|     ...
++//|
++//|
++static mp_obj_t dualbank_confirm(void) {
++    common_hal_dualbank_confirm();
++    return mp_const_none;
++}
++static MP_DEFINE_CONST_FUN_OBJ_0(dualbank_confirm_obj, dualbank_confirm);
++
++//| def info() -> Tuple[Tuple[str, Optional[str], str], Optional[Tuple[str, Optional[str], str]]]:
++//|     """The running and the next-update partition, each as ``(label, version, state)``. ``state`` is
++//|     ``"new"``, ``"pending"`` (runs, not confirmed yet), ``"confirmed"``, ``"invalid"``, ``"aborted"``
++//|     (did not confirm, the previous firmware came back) or ``"unknown"`` (never updated with `flash`).
++//|     """
++//|     ...
++//|
++//|
++static mp_obj_t dualbank_info(void) {
++    return common_hal_dualbank_info();
++}
++static MP_DEFINE_CONST_FUN_OBJ_0(dualbank_info_obj, dualbank_info);
++
+ static const mp_rom_map_elem_t dualbank_module_globals_table[] = {
+     // module name
+     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_dualbank) },
+     // module functions
+     { MP_ROM_QSTR(MP_QSTR_flash), MP_ROM_PTR(&dualbank_flash_obj) },
+     { MP_ROM_QSTR(MP_QSTR_switch), MP_ROM_PTR(&dualbank_switch_obj) },
++    { MP_ROM_QSTR(MP_QSTR_confirm), MP_ROM_PTR(&dualbank_confirm_obj) },
++    { MP_ROM_QSTR(MP_QSTR_info), MP_ROM_PTR(&dualbank_info_obj) },
+ };
+ static MP_DEFINE_CONST_DICT(dualbank_module_globals, dualbank_module_globals_table);
+ 
+diff --git a/shared-bindings/dualbank/__init__.h b/shared-bindings/dualbank/__init__.h
+index fc06221..8ef0244 100644
+--- a/shared-bindings/dualbank/__init__.h
++++ b/shared-bindings/dualbank/__init__.h
+@@ -10,3 +10,5 @@
+ 
+ extern void common_hal_dualbank_switch(void);
+ extern void common_hal_dualbank_flash(const void *buf, const size_t len, const size_t offset);
++extern void common_hal_dualbank_confirm(void);
++extern mp_obj_t common_hal_dualbank_info(void);
+-- 
+2.54.0.windows.1
+

@@ -21,6 +21,7 @@
 #   Wire format v2 since brain code.py 0.59 / noknok_ble 2.0.0 (DEV-277); a 0.58 brain refuses this client.
 #   provision now also sends the DEV-141 ack and waits for the brain's pushed join events (code.py 0.58+):
 #   PASS = a "connected" event before the brain resets.
+#   --no-code (brain without a setup code), --manifest URL (provision: install this product too)
 #   common: --prefix noknok-setup-xxxx (pick one brain), --scan 10, --json out.json
 #   Before every run the standard bench code (~/.bench-ble-code, D-017) is written into the brain over the
 #   console (s3_pop.install, brain restarts); --no-install skips that (brain already has it, or no console).
@@ -134,7 +135,7 @@ async def find(prefix, scan_s):
     return d, {"name": a.local_name or d.name, "address": d.address, "rssi": a.rssi, "count": len(hits)}
 
 
-async def run(mode, prefix, scan_s, pop, ssid, res):
+async def run(mode, prefix, scan_s, pop, ssid, res, product=None):
     from bleak import BleakClient
     t0 = time.monotonic()
     dev, info = await find(prefix, scan_s)
@@ -152,7 +153,7 @@ async def run(mode, prefix, scan_s, pop, ssid, res):
             res["error"] = "session.start refused: %s" % json.dumps(r)
             return 1
         res["brain_pop"] = r.get("pop")
-        if r.get("pop") is not True:
+        if pop and r.get("pop") is not True:
             res["error"] = "brain has NO setup code configured (pop=false): set NOKNOK_BLE_POP (s3_pop.py install)"
             return 1
         s.finish(r["pub"], r["nonce"])
@@ -186,7 +187,7 @@ async def run(mode, prefix, scan_s, pop, ssid, res):
             good = r.get("error") == "bad frame" and (mode == "tamper" or res["first_ok"])
             return 0 if good else 1
         jid = "dev326-%d" % int(time.time())
-        p = await link.secure(s, 3, "provision", {"ssid": ssid, "password": "", "join_id": jid}, 60)
+        p = await link.secure(s, 3, "provision", dict({"ssid": ssid, "password": "", "join_id": jid}, **(product or {})), 60)
         res["provision"] = {k: p.get(k) for k in ("ok", "accepted", "mode", "join_id", "reason", "error") if k in p}
         if not (p.get("accepted") or p.get("ok")):
             return 1
@@ -304,11 +305,13 @@ def main():
     ap.add_argument("--pop-file", default=os.environ.get("S3RIG_POP_FILE") or c.get("pop_file", DEFAULT_POP_FILE))
     ap.add_argument("--json", help="write the result as JSON to this file")
     ap.add_argument("--no-install", action="store_true", help="do not write the bench code into the brain first")
+    ap.add_argument("--no-code", action="store_true", help="a brain without a setup code (fresh recovery image)")
+    ap.add_argument("--manifest", help="provision: also install this product (address of its manifest)")
     a = ap.parse_args()
     res = {"mode": a.mode, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "ssid": a.ssid if a.mode == "provision" else None}
     try:
-        pop = read_pop(a.pop_file)
-        if not a.no_install:
+        pop = b"" if a.no_code else read_pop(a.pop_file)
+        if not (a.no_install or a.no_code):
             import s3_pop
             s3_pop.POP_FILE = os.path.expanduser(a.pop_file)
             if s3_pop.install() != 0:
@@ -318,7 +321,7 @@ def main():
         if a.mode in ("plaintext", "lockout"):
             rc = asyncio.run(run_plain(a.mode, a.prefix, a.scan, pop, res))
         else:
-            rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res))
+            rc = asyncio.run(run(a.mode, a.prefix, a.scan, pop, a.ssid, res, {"manifest_url": a.manifest} if a.manifest else None))
     except SystemExit2 as e:
         res["error"], rc = str(e), 2
     except Exception as e:  # noqa: BLE001 - one verdict line, never a traceback with secrets in locals

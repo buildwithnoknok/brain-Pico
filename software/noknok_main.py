@@ -1,6 +1,11 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.99 (Sam): DEV-226 - new brain software as the last part of a release (noknok_image_step): into the spare slot, checked,
+#   switched, self-tested, confirmed, or back to the old one. hello.image.
+# v0.98 (Sam): DEV-421 - the filesystem is read-only again before anything runs (nk.lock_fs(); on the ESP32-S3 with
+#   USB host CircuitPython opened it after boot.py). DEV-225 - ESP32-S3 image: this program is part of the image and the
+#   drive may be empty (boot.py writes lost default settings back). noknok 1.58, noknok_install 1.5.1.
 # v0.97 (Sam): DEV-418 (D-049) - new WiFi without a button: not on the WiFi for 3 minutes since the plug-in -> the
 #   protected hotspot opens for 10 minutes beside the running product, once per plug-in, for changing the WiFi only
 #   (noknok_rewifi.py, loaded only then; op wifi.change; hello.setup.wifi_change). DEV-427 (D-052) - a Pico restarts
@@ -713,7 +718,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.97"
+CODE_VERSION = "0.99"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1679,6 +1684,7 @@ def _h_hello(args, msg):
                      "rpc": rpc.__version__,
                      "circuitpython": sys.version.split(" on ")[0]},
         "release": _release(),            # DEV-395
+        "image": _image_info(),           # DEV-226: slot, version, how the last new one ended
         "online": bool(wifi.radio.connected),
         "ap": bool(wifi.radio.ap_active),
         "config": _config_status(),     # DEV-74: pins in use + problems (app: "setup incomplete")
@@ -4610,7 +4616,7 @@ def _boot_hold_reset_check(given=None):
 # adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "traceback")
+BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "noknok_image_step", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4935,6 +4941,34 @@ BOOT_CRASH_RETRY_S = 60     # past CRASH_MAX: slow soft reloads, no nvm writes (
 # NOKNOK_FAST_BOOT = 0 switches the fast path off.
 OTA_DUE_KEY = "ota_due"
 
+def _image_step():
+    """DEV-226: noknok_image_step on a brain that can replace its own software, else None."""
+    if not nk.own_image():
+        return None
+    try:
+        import noknok_image_step
+        return noknok_image_step
+    except ImportError:
+        return None
+
+def _image_wanted():
+    s = _image_step()
+    return s is not None and s.wanted()
+
+_image_told = None
+
+def _image_info():
+    """hello.image, read once per start. None on a brain with one slot."""
+    global _image_told
+    s = _image_step() if _image_told is None else None
+    if s is not None:
+        try:
+            _image_told = s.report()
+        except Exception as e:
+            log(f"[upd] report skipped ({e!r})")
+        sys.modules.pop("noknok_image_step", None)
+    return _image_told
+
 def _fast_boot_wanted():
     """H0: True when nothing is due (see above). Reads no marker destructively."""
     try:
@@ -5036,6 +5070,7 @@ def _fast_boot(creds, fresh):
 
 def main():
     try:
+        nk.lock_fs()                 # DEV-421: before anything else runs
         _main()
     except Exception as e:
         _boot_crash(e)
@@ -5138,6 +5173,9 @@ def _main():
     _report_pin_config()                 # DEV-74: pins come only from settings.toml
 
     creds = load_wifi_credentials()
+    step = _image_step()
+    if step is not None:                 # DEV-226: new brain software on trial, or the old one came back
+        step.check(globals(), creds)
     if not creds:
         log("[boot] No credentials — starting AP provisioning")
         _set_crash_count(0)              # DEV-212: a new setup starts without old strikes
@@ -5155,7 +5193,7 @@ def _main():
         nk._print("[boot] power-on — reloading once (cold-boot WiFi workaround)")
         supervisor.reload()
 
-    if _release_got():                   # DEV-396: before the network, it is not needed any more
+    if _release_got() and not _image_wanted():   # DEV-396: before the network, it is not needed any more
         set_signal("busy")
         _install_release()
         return
@@ -5203,6 +5241,11 @@ def _main():
             sync_time_ntp(socketpool.SocketPool(wifi.radio))
         except Exception as e:
             log(f"[ntp] setup error (ignored): {e}")
+
+        if _release_got() and _image_wanted():   # DEV-226: the last part of a release, no Conductor yet
+            _need_tls_run("brain software")
+            set_signal("busy")
+            step.run(globals())              # ends in a restart
 
         # Pending product switch (provision over home WiFi): fetch + compile the
         # new script BEFORE any Conductor exists (DEV-32 rule) and only then

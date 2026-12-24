@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -93,6 +93,12 @@ def _shadow(stem):
     import sys
     if stem in _BUILTINS or stem in sys.modules:
         return True
+    try:                                          # DEV-225: the program is in the image, not on the drive
+        import noknok_image
+        if stem in noknok_image.MODULES:
+            return True
+    except ImportError:
+        pass
     for base in ("/", "/lib/"):
         for suffix in (".py", ".mpy", ""):
             try:
@@ -353,7 +359,9 @@ def _mpy_header():
                 return fh.read(2)
         except OSError:
             pass
-    return None
+    import sys
+    v = getattr(sys.implementation, "_mpy", None)   # no .mpy on the drive (DEV-225)
+    return None if v is None else bytes((67, v & 0xFF))
 
 
 def _check_file(path, dest, log):

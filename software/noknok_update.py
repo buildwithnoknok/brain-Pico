@@ -20,7 +20,7 @@ import json
 import sys
 import noknok as nk
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 KEY = "inst"                        # Store: {"src", "n", "why", "rel"}, the product install under way
 MAX_TRIES = 3
@@ -97,16 +97,20 @@ def bring(env, need, rec):
 
 def brain_now(env):
     import noknok_release as nr
-    return {"platform": nr.platform(), "version": env["CODE_VERSION"],
+    ver = env["CODE_VERSION"]
+    if nk.own_image():                  # the same number, except in a test image (freeze_set.py)
+        import noknok_image
+        ver = noknok_image.VERSION
+    return {"platform": nr.platform(), "version": ver,
             "circuitpython": "%d.%d.%d" % tuple(sys.implementation.version[:3])}
 
 
 def image_installer():
-    """The step that installs a brain image (DEV-226): noknok_image_step.install(rec, log) ->
-    (ok, reason). None until it is built: then a release that needs a newer brain is refused."""
+    """The step that installs a brain image (DEV-226), or None on a brain that cannot replace its
+    own software (one slot): a release that needs a newer brain is refused there."""
     try:
         import noknok_image_step
-        return noknok_image_step
+        return noknok_image_step if noknok_image_step.possible() else None
     except ImportError:
         return None
 
@@ -175,7 +179,8 @@ def _saved(to):
 
 
 def install(env, to):
-    """(ok, reason). ok None = a USB module needs a hard reset first, then call again."""
+    """(ok, reason). ok None = a restart first (USB module, or the brain image is
+    next), then go on."""
     import noknok_release as nr
     try:
         rec = _saved(to)
@@ -194,7 +199,7 @@ def install(env, to):
     left = nr.differs(rec, rows, brain)
     if len(left) == 1 and left[0]["part"] == "brain" and not left[0]["blocked"]:
         step = image_installer()                    # the brain image is always the last part
-        return step.install(rec, env["log"]) if step else (False, "brain software is too old")
+        return step.install(env, rec, rows) if step else (False, "brain software is too old")
     if not left:
         try:
             left = nr.finish(rec, rows, brain)

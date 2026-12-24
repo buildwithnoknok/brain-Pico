@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# DEV-224 / DEV-225: the ESP32-S3 brain image, built twice (must be byte-identical), plus on request
+# the images for the update tests. Manual start:
+#   gh workflow run brain-s3-image.yml -R buildwithnoknok/brain-Pico [-f tests=yes]
+name: brain-s3-image
+on:
+  push:                # work branches build everything, incl. the test images
+    branches: ["s3-image-**"]
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: also build the update test images (9.0.1 good, 9.0.2 hangs, 9.0.3 crashes)
+        default: "no"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON((github.event_name == 'push' || github.event.inputs.tests == 'yes') && '["a","b","good","hang","crash"]' || '["a","b"]') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: build
+        run: |
+          case "${{ matrix.run }}" in
+            good) X="--test-version 9.0.1" ;;
+            hang) X="--test-version 9.0.2 --test-hang" ;;
+            crash) X="--test-version 9.0.3 --test-crash" ;;
+            *) X="" ;;
+          esac
+          bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
+      - name: recovery image
+        if: matrix.run == 'a' || matrix.run == 'b'
+        run: |
+          python3 -I tools/image/build_brain_s3.py --board zero-slots --cp-bin "$RUNNER_TEMP/w/out/firmware.bin" --out "$RUNNER_TEMP/w/out/recovery"
+          python3 -I tools/test_brain_s3_image.py "$RUNNER_TEMP/w/out/recovery"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: brain-s3-${{ matrix.run }}
+          path: ${{ runner.temp }}/w/out/
+  same:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - run: |
+          for f in firmware.bin circuitpython-firmware.bin; do cmp brain-s3-a/$f brain-s3-b/$f; done
+          diff -r brain-s3-a/recovery brain-s3-b/recovery
+          echo "two builds are byte-identical"

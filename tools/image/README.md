@@ -298,6 +298,34 @@ Steps (build host, then this PC):
    commit, push; zip each folder for the release (`gh release create brain-s3-<v> --prerelease`).
 4. Check the live site: every file in `SHA256SUMS` downloaded from the live URL matches, both
    manifests parse and every part they name is reachable.
+## ESP32-S3 image with two slots (DEV-224, DEV-225)
+
+The launch image for the ESP32-S3 brain. The noknok program is **inside** the image (frozen), so a damaged or empty
+drive cannot take it away, and old files on the drive cannot replace it. There are two slots for the brain software: an
+update goes into the spare one and the old software stays until the new one has proved itself (`noknok_image_step.py`).
+
+| Flash | Partition | Written by the repair |
+|---|---|---|
+| `0x0` | bootloader + partition table | yes |
+| `0x9000` (20 KB) | `nvs` = the noknok **Store** | no (kept); the wipe variant blanks it |
+| `0xe000` (8 KB) | `otadata`: which slot starts, confirmed or not | yes, slot 0 |
+| `0x10000` (1856 KB) | `ota_0`, the image | yes |
+| `0x1e0000` (1856 KB) | `ota_1`, the spare slot | no |
+| `0x3b0000` (320 KB) | the drive: product, module firmware cache | yes, only `settings.toml` on it |
+
+Image size at code.py 0.99: **1,728,448 bytes, 172,096 bytes of the slot free** (the build fails below 100 KB).
+
+```
+tools/cpbuild/build_s3.sh WORKDIR          # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
+python3 -I tools/image/build_brain_s3.py --board zero-slots --cp-bin WORKDIR/out/firmware.bin
+```
+
+The GitHub workflow `brain-s3-image` does both, twice, and fails when the two results differ. The second command makes
+the browser page (recovery and wipe variant) and `release-entry.json`, the `brain` entry for a noknok release record.
+**Flashing it over an older S3 image:** WiFi and settings survive, the drive is made new, the brain downloads its product again.
+Host test: `tools/test_brain_s3_image.py`. Bench tests: `tools/bench/s3rig/s3_slots.py` (slots) and `s3_update.py` (a
+real update over WiFi).
+
 ## Still open
 
 - Consumer instructions (website support page, Max) and the optional "Recover my device"

@@ -52,10 +52,38 @@ def _usb_host_at_boot():
     noknok_board.usb_host_at_boot()
 
 
+def _image():
+    """DEV-225: the module noknok_image when the noknok program is part of the image, else None.
+    That program is never missing, so the drive may be empty: a lost settings.toml comes back
+    from the image. The only write in this file, and only when the settings are gone."""
+    try:
+        import noknok_image as im
+    except ImportError:
+        return None
+    if not getattr(im, "FROZEN", False):
+        return None
+    try:
+        lost = os.getenv("NOKNOK_USB_DRIVE") is None and os.getenv("NOKNOK_I2C_SDA") is None
+    except Exception:                                      # a damaged file
+        lost = True
+    if lost:
+        try:
+            if os.stat("settings.toml")[6]:                # somebody's own file: keep a copy
+                os.rename("settings.toml", "settings.old")
+        except OSError:
+            pass
+        with open("settings.toml", "w") as f:
+            f.write(im.SETTINGS)
+        print("noknok boot: settings.toml was missing, default settings written")
+    return im
+
+
 try:
+    _im = _image()
     v = os.getenv("NOKNOK_USB_DRIVE")                      # int 0/1, or None if absent
     hide = v is not None and int(v) == 0                   # absent key -> visible
-    os.stat("code.py")                                     # missing -> OSError -> visible
+    if _im is None:
+        os.stat("code.py")                                 # missing -> OSError -> visible
     # The libraries code.py imports on EVERY boot (without them code.py dies,
     # so the brain must fail open to be recoverable). Optional, lazily imported
     # ones (noknok_usb, module_flasher) are deliberately not checked. Each ships
@@ -64,7 +92,7 @@ try:
     # drive visible, every program write refused, the product download saved
     # nowhere (2 Oct 2026).
     # DEV-283: noknok_main = the program body (code.py is only a stub that imports it).
-    for lib in ("noknok", "noknok_rpc", "noknok_main"):
+    for lib in ("noknok", "noknok_rpc", "noknok_main") if _im is None else ():
         found = False
         for ext in (".mpy", ".py"):
             try:

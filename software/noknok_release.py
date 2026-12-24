@@ -22,11 +22,12 @@
 import json
 import noknok as nk
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 FORMAT = 1
 MAX_RECORD = 8 * 1024           # a 7 KB manifest once failed to download for lack of memory
 RECORD_URL = "https://raw.githubusercontent.com/buildwithnoknok/Ecosystem/main/software/releases/%s/release.json"
+BENCH_KEY = "NOKNOK_BENCH_RELEASES"  # settings.toml, bench only: another folder for the records (http too)
 KEY = "release"                 # Store; not in Conductor._RESET_KEYS: a factory reset keeps the parts
 UNKNOWN = "unknown"
 
@@ -94,6 +95,12 @@ def check_signature(data, sig):
         raise ReleaseError("release record refused: %s (%s)" % (e.args[1], e.args[0]), e.args[0])
 
 
+def _bench():
+    """DEV-226: base address of a local update server, or "" (every customer brain). The signature
+    of a record is checked all the same."""
+    return str(nk.env(BENCH_KEY, "") or "").strip()
+
+
 def fetch(session, number, keep=None):
     """Download and check the record of release `number`. ReleaseError when it is refused: not signed
     (see check_signature), not the release asked for, older than the installed one, another major.
@@ -107,6 +114,9 @@ def fetch(session, number, keep=None):
     if have and want[0] != have[0]:
         raise ReleaseError("release %s is another major than %s" % (number, installed()), "release_major")
     url = RECORD_URL % number
+    if _bench():
+        url = _bench() + url.rsplit("/releases", 1)[1]
+        nk._print("[release] BENCH address %s" % url)
     data = ns.get(session, url, MAX_RECORD)
     if data is None:
         raise ReleaseError("release %s is not published" % number)
@@ -136,7 +146,8 @@ def _part(name, e, layout):
             continue                                # only modules and bootloaders use it
         if not isinstance(v, str) or len(v) != n or any(ch not in "0123456789abcdef" for ch in v):
             raise ReleaseError("%s: bad %s" % (name, k))
-    if not isinstance(e.get("url"), str) or not e["url"].startswith("https://"):
+    if not isinstance(e.get("url"), str) or not (e["url"].startswith("https://") or
+                                               _bench() and e["url"].startswith(_bench())):
         raise ReleaseError("%s: bad url" % name)
     if layout:
         lay = e.get("layout", 0)

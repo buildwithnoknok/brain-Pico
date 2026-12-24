@@ -31,3 +31,31 @@ or `gh workflow run cp-build.yml -R buildwithnoknok/brain-Pico -f tag=10.3.1`. A
    then shows only the patched functions as different from the official image.
 4. Review triggers (ADR-007): more than 10 patches, an upgrade taking more than about a day, or more than a third
    of the patches failing to apply on a new tag.
+
+## ESP32-S3 brain image (DEV-224, DEV-225)
+
+One command builds the complete S3 brain software as one image: CircuitPython 11.0.0, our espressif patches, the
+noknok board with two slots, and the noknok program frozen in.
+
+```
+bash tools/cpbuild/build_s3.sh ~/s3build        # Linux, about 8 GB of disk; the first run fetches CircuitPython
+gh workflow run brain-s3-image.yml -R buildwithnoknok/brain-Pico [-f tests=yes]     # the same in CI, built twice
+```
+
+`out/circuitpython-firmware.bin` is one slot = what an update installs. `out/firmware.bin` also holds the bootloader
+and the partition table; `tools/image/build_brain_s3.py --board zero-slots` turns it into the recovery image.
+
+| Flash (4 MB) | What |
+|---|---|
+| `0x9000`, 20 KB | `nvs` = the Store |
+| `0xe000`, 8 KB | `otadata` = which slot starts |
+| `0x10000` and `0x1e0000`, 1856 KB each | slot `ota_0` and slot `ota_1` |
+| `0x3b0000`, 320 KB | the drive (settings, product files) |
+
+**Calls:** `dualbank.flash(data, offset=n)`, `dualbank.switch()`, restart. `dualbank.info()` gives (running, other),
+each as (slot, version, state). The new image must call `dualbank.confirm()` within 45 seconds. If it crashes,
+hangs, restarts or loses power before that, the old one comes back by itself. CircuitPython refuses an image with
+the same version as the running or the last failed one: the version is `noknok-<CODE_VERSION>`.
+
+**Test on a brain:** `tools/bench/s3rig/s3_slots.py` with the CI artifacts `brain-s3-good` (9.0.1) and
+`brain-s3-hang` (9.0.2).

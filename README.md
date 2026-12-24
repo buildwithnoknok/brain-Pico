@@ -32,6 +32,7 @@ over I2C.
 | `noknok_orders.py` | Loaded only when needed (DEV-409): when an update is installed. Orders with a time, the automatic-updates switch, the 6-month check. Ships as `.mpy`. |
 | `noknok_rewifi.py` | Loaded only when needed (DEV-418): the hotspot of a set-up brain that lost its WiFi, for changing the WiFi only. See [New WiFi without a button](#new-wifi-without-a-button-dev-418). Ships as `.mpy`. |
 | `noknok_update.py` | Loaded only for an install (DEV-396): counts the attempts, gets a release and installs it. Ships as `.mpy`. |
+| `noknok_image_step.py` | ESP32-S3 image only (DEV-226): new brain software into the spare slot, checked, switched, tested by itself, confirmed, or back to the old one. |
 | `noknok_sigverify.py` | Install-time only (DEV-397): the Ed25519 check itself, no keys inside. Ships as `.mpy`. |
 | `bench_flash.py` | Bench bring-up tool — flashes application firmware onto a blank module (bootloader only) one at a time from the REPL. See [Bench-flashing modules](#bench-flashing-modules-bring-up). |
 | `trio_demo.py` | Light & Sound Controller demo — uses all three I2C modules. |
@@ -130,6 +131,9 @@ shows up on a PC as a drive again (fail-open, below), so recovery is always poss
 [`tools/restore/`](tools/restore/README.md) reformats and rebuilds a brain from this checkout
 (`restore_brain.sh`, one command, backs up first), and
 [`tools/image/`](tools/image/README.md) builds the one-file `noknok-brain-<version>.uf2` that does it in one drag-and-drop (DEV-38).
+**Updating the brain:** a Pico 2 W gets new brain software by hand (the image above). An ESP32-S3 brain with the two-slot image
+does it by itself as part of a noknok release (`updates.set`): it keeps the old software until the new one has proved that
+it works. See [tools/image/README.md](tools/image/README.md#esp32-s3-image-with-two-slots-dev-224-dev-225).
 **Ready-made images (Pico 2 W):** every brain release is on the
 [Releases page](https://github.com/buildwithnoknok/brain-Pico/releases). The newest is always at
 [`noknok-brain-recovery.uf2`](https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2)
@@ -245,6 +249,7 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_MDNS` | `1` = advertise `noknok-XXXX.local` (default) · `0` = off | `code.py` app channel |
 | `NOKNOK_APP_CONTROLS` | `0` = off (default) · `1` = apps and tools on the home network may factory-reset the brain, switch its product, start a new module search and read the console log. Since code.py 0.91 (DEV-35) a brain with a paired phone has them on anyway (only signed requests of a paired phone reach them); this switch is for unpaired bench brains, where with `1` anyone on the same WiFi can. Needed for poc `tools/dev_install.py`. Details: `docs/provisioning-http-api.md`, *App controls* (code.py 0.81, DEV-356) | `code.py`, `noknok_controls.py` |
 | `NOKNOK_REQUIRE_SIGNED` | `0` = off (default) · `1` = install only products and module firmware signed by noknok (DEV-397). Keep `0` until the catalog products are signed: with `1` the brain refuses all of them today. See `tools/signing/README.md` |
+| `NOKNOK_BENCH_RELEASES` | none · bench only (DEV-226): the address of a local folder with `<number>/release.json`, used instead of the public one, `http` allowed. Signatures are checked all the same. Never on a customer brain |
 | `NOKNOK_SWITCH_RESETS` | `0` = a product switch keeps WiFi (default) · `1` = it is a factory reset (DEV-409). Keep `0` until the app tells the customer |
 | `NOKNOK_TEST_KEY` | none · public test key, 64 hex digits. **Bench brains only:** the brain then also accepts everything signed with that key |
 | `NOKNOK_BLE` | `1` = offer setup over Bluetooth LE next to the hotspot (default; only brains with native BLE, ESP32-S3) · `0` = off | setup mode (`docs/provisioning-http-api.md`, BLE section) |
