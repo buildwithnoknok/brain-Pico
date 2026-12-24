@@ -573,8 +573,9 @@ def latency(r):
     for _ in range(3):
         con = r.console("latency")
         stop_program(con)
+        at = con.mark()
         con.ser.write(TICKS.encode() + b"\x04")
-        at = con.wait(b"<A>", 10)
+        at = con.wait(b"<A>", 10, at)
         time.sleep(1)
         t = [float(x) for x in re.findall(rb"\n(\d+\.\d{3})", con.buf[at:])][-1]
         since = r.cut(con)
@@ -588,11 +589,12 @@ def latency(r):
 
 
 def stop_program(con):
+    at = con.mark()                                 # only what comes after the command counts
     for t in (b"\r\x03\x03", b"\r\x03\x02"):
         con.ser.write(t)
         time.sleep(0.4)
     con.ser.write(b"\x01")
-    if con.wait(b"raw REPL; CTRL-B to exit", 8) is None:
+    if con.wait(b"raw REPL; CTRL-B to exit", 8, at) is None:
         raise Setup("no REPL")
 
 
@@ -608,8 +610,9 @@ def sweep(r, name, prepare, action):
         before = r.look()
         con = prepare(r.other(before))              # both directions in turn
         d = max(0.02, wait + random.uniform(-step, step))
+        at = con.mark()
         con.ser.write((WINDOW % (d, action)).encode() + b"\x04")
-        at = con.wait(b"<A>", 10)
+        at = con.wait(b"<A>", 10, at)
         if at is None:
             con.close()
             raise Setup("the brain did not take the code")
@@ -650,9 +653,10 @@ def p4switch(r):
     def begin(new):
         con = r.console("p4switch")
         stop_program(con)
+        at = con.mark()
         con.ser.write((code % (True, r.a.url + "/" + new, "print('<B>')\ndualbank.switch()\nprint('<E>')\ntime.sleep(60)")).encode()
                       + b"\x04")
-        at = con.wait(b"<B>", 300)
+        at = con.wait(b"<B>", 300, at)
         if at is None:
             con.close()
             raise Setup("the image did not load")
@@ -690,8 +694,9 @@ def p4first(r):
         con = r.console("p4first")
         stop_program(con)
         d = max(0.0, lat + 0.05 - 1.5 * i / r.a.sweep)          # from "right at the reset" to 1.5 s after it
+        at = con.mark()
         con.ser.write(("import time, microcontroller\nprint('<A>')\ntime.sleep(%f)\nmicrocontroller.reset()\n" % d).encode() + b"\x04")
-        con.wait(b"<A>", 10)
+        con.wait(b"<A>", 10, at)
         since = r.cut(con)
         r.judge("p4 first start %d" % (i + 1), before, con, since, [r.base, r.good], "%.2f s after the reset" % (lat - d))
         if r.dead():
