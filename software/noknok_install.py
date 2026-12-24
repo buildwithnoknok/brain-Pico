@@ -385,10 +385,8 @@ def drive_broken():
                     os.remove(test)
                 except OSError:
                     pass
-    except OSError as err:
-        if err.args and err.args[0] in (28, 30):
-            return None
-        return "test: %r" % (err,)
+    except OSError as err:           # EIO: FAT or flash error, ENODEV: no filesystem. Nothing else counts
+        return "test: %r" % (err,) if err.args and err.args[0] in (5, 19) else None
     except UnicodeError as err:
         return "a file name is damaged: %r" % (err,)
     return None
@@ -399,40 +397,41 @@ def _crc(data, crc=0):
     return binascii.crc32(data, crc)
 
 
-def _join_crc(crcs):
-    """{file name: crc32} -> one short text for the slot record."""
-    return "%08x" % _crc("".join("%s:%08x\n" % (n, crcs[n]) for n in sorted(crcs)).encode())
-
-
-def slot_crc(folder):
-    """DEV-437: checksum over the files in a slot folder as they are on the drive now."""
-    crcs, buf = {}, bytearray(512)
+def file_crc(path):
+    c, buf = 0, bytearray(512)
     view = memoryview(buf)
-    for name in os.listdir(folder):
-        if name.endswith(".tmp"):
-            continue
-        c = 0
-        with open(folder + "/" + name, "rb") as fh:
-            while True:
-                n = fh.readinto(buf)
-                if not n:
-                    break
-                c = _crc(view[:n], c)
-        crcs[name] = c
-    return _join_crc(crcs)
+    with open(path, "rb") as fh:
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                return c
+            c = _crc(view[:n], c)
 
 
 def damaged(rec):
-    """DEV-437: the reason when the files of slot record `rec` are not the installed ones (a power
-    cut while the drive rewrote a neighbour), else None. An older record has no checksum."""
-    want = rec.get("crc")
-    if not want:
-        return None
+    """DEV-437: the reason when an installed file of slot record `rec` is not what was installed (a power
+    cut while the drive rewrote a neighbour), else None. Other files in the folder do not matter. An
+    older record has no checksums."""
+    for name, want in (rec.get("crc") or {}).items():
+        try:
+            if file_crc(SLOTS[rec["n"]] + "/" + name) != want:
+                return "%s is damaged" % name
+        except (OSError, ValueError) as err:
+            return "%s cannot be read: %r" % (name, err)
+    return None
+
+
+def _make_room(need, log):
+    """Too little room for `need` bytes: delete the module firmware cache (it is downloaded again)."""
     try:
-        have = slot_crc(SLOTS[rec["n"]])
-    except (OSError, ValueError) as err:         # ValueError: a file name that is no text any more
-        return "cannot read %s: %r" % (SLOTS[rec["n"]], err)
-    return None if have == want else "files in %s are damaged" % SLOTS[rec["n"]]
+        st = os.statvfs("/")
+    except (AttributeError, OSError):
+        return
+    if st[3] * st[0] >= need + 8 * 1024:
+        return
+    old = [nk.DATA_DIR + "/" + n for n in os.listdir(nk.DATA_DIR) if n.startswith("fw_")]
+    if old:
+        log("[install] little room: %d cached firmware files deleted" % nk.remove(*old))
 
 
 def _wipe(folder):
@@ -441,6 +440,11 @@ def _wipe(folder):
     except OSError:
         nk.ensure_dir(folder + "/x")
         return
+    for n in names:                               # a folder can only be a maker's own
+        if os.stat(folder + "/" + n)[0] & 0x4000:
+            _wipe(folder + "/" + n)
+            with nk.writable():
+                os.rmdir(folder + "/" + n)
     if names:
         nk.remove(*[folder + "/" + n for n in names])
 
@@ -573,6 +577,7 @@ def install(session, plan, src, log=print, limit=None):
     folder = SLOTS[n]
     try:
         _wipe(folder)
+        _make_room(sum(e["size"] for e in plan), log)
     except OSError as err:
         return False, _fs_reason(err)
     for e in plan:
@@ -589,8 +594,7 @@ def install(session, plan, src, log=print, limit=None):
                     pass
                 return False, "%s: %s" % (e["dest"], why)
             log("[install] optional %s left out: %s" % (e["dest"], why))
-    crcs = {e["dest"]: e["crc"] for e in plan if "crc" in e}
-    new = {"n": n, "src": src, "fp": fingerprint(plan), "crc": _join_crc(crcs)}
+    new = {"n": n, "src": src, "fp": fingerprint(plan), "crc": {e["dest"]: e["crc"] for e in plan if "crc" in e}}
     why = damaged(new)                            # DEV-437: read back what the drive really holds
     if why:
         log("[install] REFUSED: %s" % why)

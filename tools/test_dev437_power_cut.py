@@ -286,6 +286,8 @@ stub("adafruit_connection_manager", get_radio_socketpool=_Any, get_radio_ssl_con
 stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST")
 import noknok as nk                # noqa: E402
 import noknok_install as ni        # noqa: E402
+if not hasattr(os, "statvfs"):     # Windows
+    os.statvfs = lambda p: (512, 512, 700, 400)
 
 nk._print = lambda *a, **k: None
 tmp = tempfile.TemporaryDirectory()
@@ -299,14 +301,17 @@ im = SETTINGS = None
 BOOT = compile(open(os.path.join(SW, "boot.py"), encoding="utf-8").read(), "boot.py", "exec")
 
 
-def boot(settings, unreadable=False):
-    """Run the real boot.py; the settings file afterwards. unreadable: the file is there, reading fails."""
+def boot(settings, unreadable=False, locked=False, old_copy=None):
+    """Run the real boot.py; the settings file afterwards. unreadable: the file is there, reading fails.
+    locked: nothing can be written; returns whether the drive was hidden."""
     old, real = os.getcwd(), os.getenv
     with tempfile.TemporaryDirectory() as t:
         os.chdir(t)
         try:
             if settings is not None:
                 open("settings.toml", "wb").write(settings)
+            if old_copy is not None:
+                open("settings.old", "wb").write(old_copy)
 
             def getenv(k, default=None):
                 for ln in open("settings.toml", "rb").read().split(b"\n") if os.path.exists("settings.toml") else ():
@@ -316,9 +321,17 @@ def boot(settings, unreadable=False):
                 return default
             stub("storage", disable_usb_drive=lambda: None, remount=lambda *a, **k: None)
             stub("noknok_board", usb_host_at_boot=lambda: None)
+            calls = []
+            sys.modules["storage"].disable_usb_drive = lambda: calls.append("hide")
             sys.modules["noknok_image"] = im
             os.getenv = getenv
             env = {"__name__": "__main__"}
+            if locked:
+                def refuse(path, mode="r"):
+                    if "w" in mode:
+                        raise OSError(5)
+                    return open(path, mode)
+                env["open"] = refuse
             if unreadable:
                 def broken(path, mode="r"):
                     if "r" in mode:
@@ -331,6 +344,10 @@ def boot(settings, unreadable=False):
             finally:
                 sys.stdout.close()
                 sys.stdout = out
+            if locked:
+                return bool(calls)
+            if old_copy is not None:
+                return open("settings.old", "rb").read()
             return open("settings.toml", "rb").read().replace(b"\r\n", b"\n")   # Windows writes CRLF
         finally:
             os.getenv = real
@@ -341,7 +358,7 @@ def boot(settings, unreadable=False):
 
 
 def crc_of(files):
-    return ni._join_crc({n: ni._crc(files[n]) for n in files})
+    return {n: ni._crc(files[n]) for n in files}
 
 
 def slot_says(d):
@@ -419,6 +436,7 @@ env["log"] = env["event"] = lines.append
 env["_release_conductor"] = lambda: None
 root = tempfile.mkdtemp(dir=tmp.name).replace("\\", "/")
 nk.DATA_DIR = root
+env["WIFI_CREDENTIALS_FILE"], env["_LEGACY_WIFI_FILE"] = root + "/wifi.json", root + "/old_wifi.json"   # not the PC's own /data
 ni.SLOTS = (root + "/p0", root + "/p1")
 os.mkdir(root + "/p0")
 for f in P0:
@@ -452,26 +470,92 @@ own[0] = False
 check("brain software on the drive: not checked, as before", script() is not None)
 own[0] = True
 
+own_file = b"# my brain\nNOKNOK_USB_DRIVE = 1\nNOKNOK_I2C_SDA = \"GP8\"\n"
+for what, extra in (("plain", b""), ("umlaut in UTF-8", "# K\u00fcche\n".encode()), ("umlaut in ANSI", b"# K\xfcche\n"),
+                    ("form feed", b"# a\x0cb\n"), ("Windows line ends", b"# a\r\n")):
+    check("a maker's settings.toml stays: %s" % what, boot(own_file + extra) == (own_file + extra).replace(b"\r\n", b"\n"))
+check("the first settings.old is never overwritten", boot(own_file + bytes(9), old_copy=b"mine") == b"mine")
+check("no settings and none can be written: the drive is hidden all the same", boot(None, locked=True) is True)
+
+# a maker's changes in the slot
+for f in P0:
+    open(root + "/p0/" + f, "wb").write(P0[f])
+open(root + "/p0/notes.txt", "w").write("x")
+os.mkdir(root + "/p0/sub")
+check("one more file and a folder in the slot: runs", script() is not None)
+os.mkdir(root + "/p1")
+os.mkdir(root + "/p1/lib")
+open(root + "/p1/lib/a.py", "w").write("x")
+ni._wipe(root + "/p1")
+check("a maker's folder in the free slot is removed", os.listdir(root + "/p1") == [])
+open(root + "/p0/product.py", "ab").write(b"# mine\n")
+nk.usb_drive_visible = lambda: True
+check("product.py edited, drive visible to a PC: runs", script() is not None)
+nk.usb_drive_visible = lambda: False
+check("...drive hidden: damaged", script() is None)
+
+# the drive is made new
 stub("storage", erase_filesystem=lambda: erased.append(1))
-sealed = {"ssid": "x", "password": "p"}
-env["sec"] = types.SimpleNamespace(opened=lambda s: s)
-renew = lambda: env["_renew_drive"]("drive fault", lambda: order.append(len(erased)))
-nk.store().delete("wifi")
-renew()
-check("broken drive, WiFi data only on the drive: not made new", not erased)
-nk.store().set(env["WIFI_STORE_KEY"], sealed)
+sealed = {"ssid": "x", "password": "p", "manifest_url": URL}
+env["sec"] = types.SimpleNamespace(opened=lambda s: s, is_plain=lambda s: False)
+real_renew = env["_renew_drive"]
+WIFI_KEY = env["WIFI_STORE_KEY"]
+nvm[28] = 0xFF                                      # an unused byte
+
+
+def restart():
+    env["_drive_seen_now"] = False
+    env["_slot_seen"] = None
+    env["_drive_boot"]()
+
+
+def renew():
+    return real_renew("drive fault", lambda: order.append(len(erased)))
+
+
+nk.store().delete(WIFI_KEY)
+nk.remove(root + "/wifi.json")
+renew(), restart(), renew()
+check("broken drive, WiFi data only on the drive: not made new", not erased and nvm[28] == 0xFF)
+nk.store().set(WIFI_KEY, sealed)
 own[0] = False
-renew()
+renew(), restart(), renew()
 check("broken drive, brain software on it: not made new", not erased)
 own[0] = True
+for f in P0:
+    open(root + "/p0/" + f, "wb").write(P0[f])
+restart(), renew(), restart(), renew()
+check("broken drive, but the installed product is in order: not made new", not erased and nvm[28] == 0xFF)
+open(root + "/p0/product.py", "ab").write(b"\0")
+restart(), renew(), renew()
+check("fault seen in one start only: not made new", not erased and nvm[28] == env["DRIVE_SEEN"])
+restart(), renew()
+check("seen again after a restart: made new, the attempt given back before", erased == [1] and order == [0])
+restart()                                           # /data is still there: the power went before the format
+check("a power cut before the format does not use up the one try", nvm[28] == env["DRIVE_SEEN"])
 renew()
-check("broken drive, WiFi data in the Store: made new, the attempt given back before", erased == [1] and order == [0])
-renew()
-check("...only once", erased == [1])
-env["_drive_renewed"](False)
-renew()
-check("...again possible after an install that worked", erased == [1, 1])
-env["_drive_renewed"](False)
+keep, nk.DATA_DIR = nk.DATA_DIR, root + "/gone"      # now the drive is new
+restart()
+nk.DATA_DIR = keep
+renew(), restart(), renew()
+check("...once it is new: not a second time", erased == [1, 1] and nvm[28] == env["DRIVE_RENEWED"])
+env["_drive_ok"]()
+renew(), restart(), renew()
+check("...again possible after an install that worked", erased == [1, 1, 1])
+env["_drive_ok"]()
+nvm[29] = 0xFF
+check("failed downloads: 1, 2, 4, 8, 16 h, then once a day", [env["_failed_wait_s"]() // 3600 for _ in range(7)] == [1, 2, 4, 8, 16, 24, 24])
+env["_drive_ok"]()
+check("...from the start after an install", env["_failed_wait_s"]() == 3600)
+
+# too little room: the firmware cache goes first
+for n in ("fw_knob.bin", "fw_knob.json"):
+    open(root + "/" + n, "w").write("x")
+ni._make_room(1000, lambda *a: None)
+kept = os.path.exists(root + "/fw_knob.bin")
+ni._make_room(400 * 512, lambda *a: None)
+check("little room: the module firmware cache is deleted, only then", kept and not os.path.exists(root + "/fw_knob.bin")
+      and os.path.exists(root + "/p0/product.py"))
 
 import noknok_update as nu         # noqa: E402
 env.update(_heal_writes=lambda **k: True, install_product=lambda *a: False,
@@ -517,6 +601,8 @@ check("read-only: not broken", broken(fault=30) is None)
 check("full although 20 KB belong to no file: broken", "no file" in str(broken(free=10, extra=40)))
 check("...with plenty of room left: not broken", broken(extra=40) is None)
 check("writing fails with errno 5: broken", broken(fault=5) is not None)
+for n in (2, 12, 13, 16, 22):
+    check("errno %d: not broken" % n, broken(fault=n) is None)
 check("folders that contain themselves: broken", broken(loop=True) is not None)
 check("the test file is gone afterwards", not os.path.exists(root + "/drive.tmp"))
 

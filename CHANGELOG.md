@@ -4,16 +4,18 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
-## code.py 0.101, noknok_install 1.6.0, noknok_update 1.2.0, boot.py - 2026-12-25
+## code.py 0.102, noknok 1.58.1, noknok_install 1.6.0, noknok_update 1.2.0, boot.py - 2026-12-25
 
 - DEV-437 - **a power cut during an install repairs itself.** A Pico's drive rewrites 4 KB at a time, so a cut can damage
   files that were not being written, on an old Pico image even the noknok program itself. With the program inside the
-  image (ESP32-S3, new Pico 2 W image) only the drive is at risk, and the brain now repairs it over WiFi: the installed product
-  files are checked at every start (checksum saved at the install) and downloaded again when damaged; a drive that fails
-  its own test after a product, module firmware or release could not be saved is made new once (never for a network error); a settings.toml that is not clean text or cannot be read is replaced by the default
-  (the old one is kept as settings.old); a brain without its product tries the saved WiFi again every 5 minutes instead of
-  waiting in setup mode. Brains that run the program from the drive behave as before and are not protected: use the new image.
-  `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.
+  image (ESP32-S3, new Pico 2 W image) only the drive is at risk, and the brain now repairs it over WiFi. The installed
+  product files are checked at every start against checksums saved at the install and downloaded again when damaged (not
+  while the drive is visible to a PC). A drive that fails its own write test in two starts is made new, once, and
+  never while the installed product is in order; network errors and a full drive never count. A full drive first gives up the
+  module firmware cache. A settings.toml with bytes no editor writes, or that cannot be read, is replaced by the default (the
+  first old one stays as settings.old). A brain without its product tries the saved WiFi again after 5 minutes, after a failed
+  download in 1 hour, later once a day, instead of waiting in setup mode. Brains that run the program from the drive behave as before and are not protected: use the new image.
+  (0.101 was a build for review only.) `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.
 
 ## code.py 0.100, noknok_image_step 1.1.0, noknok_board 1.0.2, Pico 2 W image with two slots - 2026-12-24
 

@@ -75,6 +75,7 @@ class _W:
 
 nk.writable = _W
 root = tempfile.mkdtemp().replace("\\", "/")
+nm.WIFI_CREDENTIALS_FILE = root + "/wifi.json"   # not the PC's own /data
 nk.ensure_dir = lambda p: os.makedirs(p.rsplit("/", 1)[0], exist_ok=True)
 ni.SLOTS = (root + "/p0", root + "/p1")
 nk.write_json_atomic = lambda p, v: True

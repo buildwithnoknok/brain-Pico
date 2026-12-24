@@ -45,7 +45,7 @@ def attempt(env, url, approve=None):
     env["log"]("[install] attempt %d of %d" % (rec["n"], MAX_TRIES))
     if env["install_product"](url, approve):
         st.delete(KEY)
-        env["_drive_renewed"](False)
+        env["_drive_ok"]()
         return True
     env["_heal_writes"]()                           # DEV-408: saving refused = restart, try again
     why, code, need = env["_install_why"]

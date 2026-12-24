@@ -168,7 +168,7 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    `nvm[0]` crash strikes, `nvm[1:5]` last OTA check (unix time), `nvm[5]` post-OTA marker,
    `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason + self-heal
    flags (DEV-212, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25]` TLS check
-   running, `nvm[26]` WiFi repair marker, `nvm[27]` new-WiFi hotspot marker (DEV-418), `nvm[28:64]` free, `nvm[64:]` the Store.
+   running, `nvm[26]` WiFi repair marker, `nvm[27]` new-WiFi hotspot marker (DEV-418), `nvm[28]` broken-drive marker, `nvm[29]` failed setup rounds (DEV-437), `nvm[30:64]` free, `nvm[64:]` the Store.
    An **I2C FRAM at 0x50** (byte-atomic, wear-free, two slots written alternately — genuinely
    power-safe) is still implemented in `noknok.py` and would remove that last loss, but no
    noknok board fits one: the PicoHub FRAM story (DEV-40) was **cancelled**. The FRAM is
@@ -397,11 +397,11 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
   what stays is the brain itself (`noknok_main` ~51 KB, `noknok` ~68 KB as .mpy) and the app channel.
   A product that imports one of those libraries itself just loads it again.
-- **Repair after a power cut (code.py 0.101, DEV-437), only with the noknok program inside the image.** The drive
+- **Repair after a power cut (code.py 0.102, DEV-437), only with the noknok program inside the image.** The drive
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
-  `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails a write test after a failed install or update is made new once,
-  and a brain without its product tries the saved WiFi again every 5 minutes. All of it needs WiFi for the download. A brain that runs the
+  `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),
+  and a brain without its product tries the saved WiFi again every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
   Test: `tools/test_dev437_power_cut.py`.
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
