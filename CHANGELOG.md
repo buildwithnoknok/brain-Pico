@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Signing tools (no brain change) - 2026-12-24
+
+- DEV-401 - `tools/signing/nk_sign.py catalog` lists every catalog product without a good signature and signs them all in one
+  go, after showing product, version and every file. New `tools/signing/ci_verify.py`: the check that runs in the CI of
+  poc and Ecosystem, with the brain's own code. Missing signatures are warnings until the real keys exist. Host test
+  `tools/test_dev401_catalog.py`. Breaking: no.
+
 ## code.py 0.96, noknok 1.56, noknok_rpc 0.8.1 - 2026-12-24
 
 - DEV-399 - **date on every brain.** The date is valid after internet time (NTP after a join) or after the app sends its

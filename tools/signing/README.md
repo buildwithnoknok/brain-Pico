@@ -5,7 +5,8 @@ The default is `0`: nothing is checked and everything installs as before.
 
 | File | Runs on | What |
 |---|---|---|
-| `nk_sign.py` | the signer's PC | make keys, sign, check. Needs `pip install cryptography`. Its header lists the commands |
+| `nk_sign.py` | the signer's PC | make keys, sign one file or the whole catalog, check. Needs `pip install cryptography`. Its header lists the commands |
+| `ci_verify.py` | CI of poc and Ecosystem, any PC | checks every published signature. Python only, no packages, no secret |
 | `bench_sigverify.py` | brain | time and memory of one check |
 | `../../software/noknok_signed.py` | brain | the rules and the three public keys |
 | `../../software/noknok_sigverify.py` | brain and PC | the mathematics (Ed25519, check only) |
@@ -16,16 +17,47 @@ signature is a separate file next to the signed one, `<file>.sig`.
 **Private keys never go into a repository, CI, an agent session or a chat.** `nk_sign.py` refuses to write one inside a
 git folder.
 
+## Sign the catalog
+
+1. The changed products are committed on a branch of [poc](https://github.com/buildwithnoknok/poc). Check that branch out.
+2. See what needs a signature (no key needed): `python tools/signing/nk_sign.py catalog <poc folder>`
+3. Sign: `python tools/signing/nk_sign.py catalog <poc folder> <product key.pem>`. It shows product, version and every file
+   with its sha256, and signs after you type `SIGN` and the passphrase.
+4. Commit the `.sig` files on the same branch, then merge. A manifest and its `.sig` must reach `main` together.
+
+It signs nothing if one file is not committed, does not match its manifest, or if the key is not the product key in
+`noknok_signed.py`. After a key was replaced, add `--ecosystem <Ecosystem folder>`.
+
+A release record is signed with `nk_sign.py sign <release key.pem> release <release.json>`.
+
+GitHub can serve an old copy of a file for about 5 minutes after a push. A brain that gets a new manifest with an old
+`.sig` in that time refuses it; the next try works.
+
+## The CI check
+
+`ci_verify.py` runs the brain's own check (`noknok_signed.py`) with the public keys in that file.
+
+| Found | `--mode report` (today) | `--mode required` |
+|---|---|---|
+| signature missing | warning | error |
+| signature wrong, damaged, for another kind of file, or from an unknown key | error | error |
+| a listed file does not match its manifest; a `.sig` without its file | error | error |
+
+The mode is one line in the `signatures.yml` workflow of poc and of Ecosystem. It changes to `required` when every catalog
+product is signed with the real key.
+
+Host test of both tools: `python tools/test_dev401_catalog.py`.
+
 ## Test on a bench brain
 
 1. `python tools/signing/nk_sign.py testkey <folder outside every repository>`
 2. Put the printed `NOKNOK_TEST_KEY = "..."` line and `NOKNOK_REQUIRE_SIGNED = 1` into the bench brain's `settings.toml`.
    The brain logs `[sign] TEST KEY trusted` whenever it uses it.
-3. Sign the file with that key. The `.sig` file must be reachable at the same address plus `.sig`.
+3. Sign the file with that key, or a whole copy of poc: `nk_sign.py catalog <poc copy> <test key.pem> --test-key`. The `.sig` file must be reachable at the same address plus `.sig`.
 
 Remove both lines afterwards. A customer brain has neither.
 
-## The real keys (DEV-401)
+## The real keys
 
 Paste the three public keys into `ROOT`, `PRODUCT` and `RELEASE` in `noknok_signed.py`. Nothing else changes. They are
 empty today, so a brain with the switch on and no test key refuses every signature.
@@ -35,8 +67,8 @@ files go to the Ecosystem repo as `software/keys.json` and `software/keys.json.s
 
 ## Order for switching it on
 
-1. Real keys made and their public parts in the brain code (DEV-401).
-2. Every catalog manifest has its `.sig` in poc, and CI checks it (DEV-401).
+1. Real keys made and their public parts in the brain code (DEV-422).
+2. Every catalog manifest has its `.sig` in poc, and the CI check is on `required` (DEV-422).
 3. The hotspot has a password (DEV-398) and the app can show the approval of an unsigned product (DEV-400).
 4. The first release record is published and signed, and a brain can be brought to a release (DEV-396).
 5. Only then a brain release with `NOKNOK_REQUIRE_SIGNED = 1`.

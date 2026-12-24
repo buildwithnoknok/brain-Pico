@@ -5,8 +5,14 @@
   python tools/signing/nk_sign.py testkey <folder>              TEST key without a passphrase
   python tools/signing/nk_sign.py keygen <folder> <name>        key with a passphrase (asked)
   python tools/signing/nk_sign.py sign <key.pem> <kind> <file>  writes <file>.sig, shows what it signs
+  python tools/signing/nk_sign.py catalog <poc folder>          lists the products that need a signature
+  python tools/signing/nk_sign.py catalog <poc folder> <product key.pem>     ... and signs them all
   python tools/signing/nk_sign.py keysfile <seq> <product-pub> <release-pub> <file>
   python tools/signing/nk_sign.py verify <public-key> <file>    checks <file>.sig with the brain's code
+
+catalog shows every file it is about to sign and asks once. It signs only what is committed, and only with the
+product key the brains trust. Options: --ecosystem <folder> after a key was replaced (its software/keys.json),
+--test-key for a bench brain (any key; never push those signatures).
 
 kind: product (a manifest), release (release.json) or keys (keys.json).
 <file>.sig is JSON: {"v":1,"alg":"ed25519","kid":"<8 hex>","kind":"product","sha256":"<hex>","sig":"<128 hex>"}
@@ -19,12 +25,22 @@ import getpass
 import hashlib
 import json
 import os
+import subprocess
 import sys
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives import serialization
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = ("product", "release", "keys")
-SOFTWARE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "software")
+SOFTWARE = os.path.join(HERE, "..", "..", "software")
+
+
+def crypto():
+    """The signing library. Imported late: listing and checking work without it."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+    except ImportError:
+        sys.exit("The Python package 'cryptography' is missing. Run:  python -m pip install cryptography")
+    return Ed25519PrivateKey, serialization
 
 
 def refuse_repo(folder):
@@ -51,6 +67,7 @@ def keygen(out_dir, name, passphrase=None):
     path = os.path.join(out_dir, name + ".pem")
     if os.path.exists(path):
         sys.exit("NOT WRITTEN: %s exists" % path)
+    Ed25519PrivateKey, serialization = crypto()
     sk = Ed25519PrivateKey.generate()
     if passphrase is None:
         passphrase = getpass.getpass("Passphrase for %s: " % name)
@@ -70,18 +87,33 @@ def keygen(out_dir, name, passphrase=None):
 
 
 def load(pem_path, passphrase=None):
-    data = open(pem_path, "rb").read()
+    serialization = crypto()[1]
+    try:
+        data = open(pem_path, "rb").read()
+    except OSError as e:
+        sys.exit("cannot read the key: %s" % e)
     if passphrase is None and b"ENCRYPTED" in data:
         passphrase = getpass.getpass("Passphrase: ")
-    return serialization.load_pem_private_key(
-        data, passphrase.encode() if passphrase else None)
+    try:
+        return serialization.load_pem_private_key(
+            data, passphrase.encode() if passphrase else None)
+    except (ValueError, TypeError):
+        sys.exit("NOTHING SIGNED: wrong passphrase, or not a key file")
+
+
+def write_sig(sk, kind, file_path, data):
+    pub = sk.public_key().public_bytes_raw()
+    sha = hashlib.sha256(data).digest()
+    out = {"v": 1, "alg": "ed25519", "kid": kid_of(pub), "kind": kind,
+           "sha256": sha.hex(), "sig": sk.sign(envelope(kind, sha)).hex()}
+    with open(str(file_path) + ".sig", "w") as f:
+        json.dump(out, f, separators=(",", ":"))
 
 
 def sign(pem_path, kind, file_path, passphrase=None):
     if kind not in KINDS:
         sys.exit("kind must be one of %s" % (KINDS,))
     sk = load(pem_path, passphrase)
-    pub = sk.public_key().public_bytes_raw()
     data = open(file_path, "rb").read()
     sha = hashlib.sha256(data).digest()
     # show the human what is being signed: this is the approval gate
@@ -100,11 +132,7 @@ def sign(pem_path, kind, file_path, passphrase=None):
                 print("   ", f.get("dest"), f.get("size"), f.get("sha256"))
         except ValueError:
             pass
-    sig = sk.sign(envelope(kind, sha))
-    out = {"v": 1, "alg": "ed25519", "kid": kid_of(pub), "kind": kind,
-           "sha256": sha.hex(), "sig": sig.hex()}
-    with open(file_path + ".sig", "w") as f:
-        json.dump(out, f, separators=(",", ":"))
+    write_sig(sk, kind, file_path, data)
     print("wrote", file_path + ".sig")
 
 
@@ -119,6 +147,81 @@ def verify(pub_hex, file_path):
     return ok
 
 
+def git(folder, *args):
+    p = subprocess.run(("git", "-C", str(folder)) + args, capture_output=True)
+    return p.stdout if p.returncode == 0 else None
+
+
+def catalog(poc, pem_path=None, ecosystem=None, test_key=False, ask=input, passphrase=None):
+    """List every product whose signature is missing or no longer fits; with a key, sign them all.
+    Returns the number of products that still need a signature."""
+    sys.path.insert(0, HERE)
+    import ci_verify as cv
+    rules = cv.load_rules()
+    if ecosystem:
+        state = cv.use_replaced_keys(rules, ecosystem)
+        if state and state[0] != "ok":
+            sys.exit("NOTHING SIGNED: software/keys.json: %s" % state[1])
+    sk = None
+    if pem_path:
+        refuse_repo(os.path.dirname(os.path.abspath(pem_path)))
+        if test_key:                                    # trust this key, for this run only
+            sk = load(pem_path, passphrase)
+            pub = sk.public_key().public_bytes_raw().hex()
+            rules.nk.store().set(rules.KEYS_STORE, {"seq": 0, "product": pub, "release": pub})
+        elif not rules.keys("product"):
+            sys.exit("NOTHING SIGNED: software/noknok_signed.py has no product key yet, so no brain would "
+                     "accept the signatures. Paste the public keys there first")
+    found = cv.manifests(poc)
+    if not found:
+        sys.exit("no manifests in %s" % poc)
+    todo, bad = [], []
+    for path in found:
+        level, why = cv.signature(rules, path, "product")
+        if level == "ok":
+            continue
+        name = path.relative_to(poc).as_posix()
+        files, problems = cv.listed_files(poc, path)
+        for p in [path] + [f[1] for f in files]:
+            rel = p.relative_to(poc).as_posix()
+            if git(poc, "show", "HEAD:./" + rel) != p.read_bytes():
+                problems.append("%s is not the committed file (commit it first; line endings must be LF)" % rel)
+        bad += ["%s: %s" % (name, t) for t in problems]
+        todo.append((path, path.read_bytes()))
+        print("\n%s  (%s)" % (name, why))
+        if files:
+            m = json.loads(todo[-1][1])
+            print("  product %s, version %s" % (m.get("id"), m.get("version")))
+            print("  sha256 %s" % hashlib.sha256(todo[-1][1]).hexdigest())
+        for f, _ in files:
+            print("    %-28s %7s bytes  %s" % (f.get("dest"), f.get("size"), f.get("sha256")))
+    print("\n%d of %d products need a signature" % (len(todo), len(found)))
+    if bad:
+        sys.exit("NOTHING SIGNED:\n  " + "\n  ".join(bad))
+    if not todo or not pem_path:
+        return len(todo)
+    branch = (git(poc, "rev-parse", "--abbrev-ref", "HEAD") or b"?").decode().strip()
+    commit = (git(poc, "rev-parse", "--short", "HEAD") or b"?").decode().strip()
+    print("branch %s, commit %s" % (branch, commit))
+    if ask("Your signature lets every brain install these %d products. Type SIGN to sign them: "
+           % len(todo)).strip() != "SIGN":
+        sys.exit("NOTHING SIGNED")
+    if sk is None:
+        sk = load(pem_path, passphrase)
+        if sk.public_key().public_bytes_raw() not in rules.keys("product"):
+            sys.exit("NOTHING SIGNED: this is not the product key the brains trust (key id %s). Another key "
+                     "file, or a replaced key (--ecosystem)?" % kid_of(sk.public_key().public_bytes_raw()))
+    for path, data in todo:                             # the bytes that were shown, not a second read
+        write_sig(sk, "product", path, data)
+        level, why = cv.signature(rules, path, "product")
+        if level != "ok":
+            sys.exit("STOP: %s.sig does not check out: %s" % (path, why))
+    print("signed and checked: %d products" % len(todo))
+    if test_key:
+        print("TEST KEY: only bench brains accept these signatures. Do not push them")
+    return 0
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["keygen"] and len(a) == 3:
@@ -126,6 +229,15 @@ if __name__ == "__main__":
     elif a[:1] == ["testkey"] and len(a) == 2:
         pub = keygen(a[1], "noknok-TEST-key", "")
         print("bench brain, settings.toml:  NOKNOK_TEST_KEY = \"%s\"" % pub.hex())
+    elif a[:1] == ["catalog"]:
+        import argparse
+        ap = argparse.ArgumentParser(prog="nk_sign.py catalog")
+        ap.add_argument("poc")
+        ap.add_argument("key", nargs="?")
+        ap.add_argument("--ecosystem")
+        ap.add_argument("--test-key", action="store_true")
+        o = ap.parse_args(a[1:])
+        catalog(o.poc, o.key, o.ecosystem, o.test_key)
     elif a[:1] == ["keysfile"] and len(a) == 5:
         for k in a[2:4]:
             if len(bytes.fromhex(k)) != 32:
