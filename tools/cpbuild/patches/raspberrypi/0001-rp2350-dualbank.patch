@@ -1,4 +1,4 @@
-From 7e519beeeb13507ce10f22fc3284ccc95452f245 Mon Sep 17 00:00:00 2001
+From 248b2cdec33e1553f89bf290de0d4f5002b0cdde Mon Sep 17 00:00:00 2001
 From: noknok <github@noknok.app>
 Date: Thu, 24 Dec 2026 22:41:55 +0100
 Subject: [PATCH] raspberrypi: dualbank for RP2350 (two firmware slots, try
@@ -16,24 +16,24 @@ Test: brain-Pico tools/bench/pico_slots.py on a Pico 2 W (NOT RUN YET, 24 Dec 20
 Needs: the shared-bindings part of ../espressif/0002 (confirm, info).
 Upstream: not offered yet.
 ---
- .../common-hal/dualbank/__init__.c            | 249 ++++++++++++++++++
- .../common-hal/dualbank/__init__.h            |  25 ++
+ .../common-hal/dualbank/__init__.c            | 286 ++++++++++++++++++
+ .../common-hal/dualbank/__init__.h            |  29 ++
  .../common-hal/microcontroller/__init__.c     |   6 +
- ports/raspberrypi/common-hal/nvm/ByteArray.c  |   5 +-
+ ports/raspberrypi/common-hal/nvm/ByteArray.c  |  14 +-
  ports/raspberrypi/link-rp2350.ld              |   2 +
  ports/raspberrypi/mpconfigport.h              |  18 +-
- ports/raspberrypi/supervisor/internal_flash.c |   6 +-
+ ports/raspberrypi/supervisor/internal_flash.c |  17 +-
  ports/raspberrypi/supervisor/port.c           |   8 +
- 8 files changed, 309 insertions(+), 10 deletions(-)
+ 8 files changed, 370 insertions(+), 10 deletions(-)
  create mode 100644 ports/raspberrypi/common-hal/dualbank/__init__.c
  create mode 100644 ports/raspberrypi/common-hal/dualbank/__init__.h
 
 diff --git a/ports/raspberrypi/common-hal/dualbank/__init__.c b/ports/raspberrypi/common-hal/dualbank/__init__.c
 new file mode 100644
-index 0000000..36cdb27
+index 0000000..5908b66
 --- /dev/null
 +++ b/ports/raspberrypi/common-hal/dualbank/__init__.c
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,286 @@
 +// This file is part of the CircuitPython project: https://circuitpython.org
 +//
 +// SPDX-FileCopyrightText: Copyright (c) 2026 noknok (Christopher Houben)
@@ -73,6 +73,14 @@ index 0000000..36cdb27
 +#define FLASH_PTR(offset) ((const uint8_t *)(XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + (offset)))
 +#define HEAD_SIZE (4096)
 +#define HASH_SIZE (32)
++#ifndef CIRCUITPY_DUALBANK_FLASH_SIZE
++#define CIRCUITPY_DUALBANK_FLASH_SIZE (4 * 1024 * 1024)
++#endif
++
++#if CIRCUITPY_DUALBANK_SLOT_B < CIRCUITPY_DUALBANK_SLOT_A + CIRCUITPY_FIRMWARE_SIZE || \
++    CIRCUITPY_INTERNAL_NVM_OFFSET < CIRCUITPY_DUALBANK_SLOT_B + CIRCUITPY_FIRMWARE_SIZE
++#error "The slots and nvm overlap"
++#endif
 +
 +#ifndef CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS
 +#define CIRCUITPY_DUALBANK_CONFIRM_TIMEOUT_MS (45000)
@@ -131,6 +139,19 @@ index 0000000..36cdb27
 +void dualbank_reset(void) {
 +}
 +
++int dualbank_running_slot(void) {
++    return running;
++}
++
++static bool inside(uint32_t offset, uint32_t len, uint32_t start, uint32_t size) {
++    return offset >= start && len <= size && offset - start <= size - len;
++}
++
++bool dualbank_is_data(uint32_t offset, uint32_t len) {
++    return inside(offset, len, CIRCUITPY_INTERNAL_NVM_OFFSET,
++        CIRCUITPY_DUALBANK_FLASH_SIZE - CIRCUITPY_INTERNAL_NVM_OFFSET);
++}
++
 +static void check_slots(void) {
 +    if (running < 0) {
 +        mp_raise_RuntimeError(MP_ERROR_TEXT("Firmware does not run from a slot"));
@@ -182,6 +203,10 @@ index 0000000..36cdb27
 +    switched = false;
 +
 +    const uint32_t base = slot_offset[1 - running] + offset;
++    // Whole pages are written, and only into the other slot.
++    if (!inside(base, (len + FLASH_PAGE_SIZE - 1) & ~(FLASH_PAGE_SIZE - 1), slot_offset[1 - running], SLOT_SIZE)) {
++        mp_raise_RuntimeError(MP_ERROR_TEXT("Update failed"));
++    }
 +    for (size_t done = 0; done < len; done += FLASH_PAGE_SIZE) {
 +        // `buf` may be in flash, which cannot be read while it is written.
 +        uint8_t page[FLASH_PAGE_SIZE];
@@ -194,6 +219,10 @@ index 0000000..36cdb27
 +        }
 +        flash_range_program(base + done, page, FLASH_PAGE_SIZE);
 +        supervisor_flash_post_write();
++        // Read back at the real address.
++        if (memcmp(FLASH_PTR(base + done), page, FLASH_PAGE_SIZE) != 0) {
++            mp_raise_RuntimeError(MP_ERROR_TEXT("Update failed"));
++        }
 +    }
 +}
 +
@@ -234,8 +263,13 @@ index 0000000..36cdb27
 +    }
 +}
 +
-+// The flash cannot be read from the start of the buy until flash_start_xip() is through.
-+static int __no_inline_not_in_flash_func(buy)(rom_explicit_buy_fn explicit_buy, uint8_t *work) {
++// explicit_buy() sends plain serial commands to the flash. Stage 2 leaves the flash in continuous
++// read mode, where it does not understand them, so that mode is left first, as in the SDK's
++// flash_range_erase(). No code in flash can run from there until flash_start_xip() is through.
++static int __no_inline_not_in_flash_func(buy)(rom_connect_internal_flash_fn connect_internal_flash,
++    rom_flash_exit_xip_fn flash_exit_xip, rom_explicit_buy_fn explicit_buy, uint8_t *work) {
++    connect_internal_flash();
++    flash_exit_xip();
 +    int rc = explicit_buy(work, FLASH_SECTOR_SIZE);
 +    flash_start_xip();
 +    return rc;
@@ -247,10 +281,13 @@ index 0000000..36cdb27
 +    }
 +    uint32_t *work = m_new(uint32_t, FLASH_SECTOR_SIZE / sizeof(uint32_t));
 +    rom_explicit_buy_fn explicit_buy = (rom_explicit_buy_fn)rom_func_lookup(ROM_FUNC_EXPLICIT_BUY);
++    rom_connect_internal_flash_fn connect_internal_flash =
++        (rom_connect_internal_flash_fn)rom_func_lookup(ROM_FUNC_CONNECT_INTERNAL_FLASH);
++    rom_flash_exit_xip_fn flash_exit_xip = (rom_flash_exit_xip_fn)rom_func_lookup(ROM_FUNC_FLASH_EXIT_XIP);
 +    int rc = -1;
-+    if (explicit_buy != NULL) {
++    if (explicit_buy != NULL && connect_internal_flash != NULL && flash_exit_xip != NULL) {
 +        supervisor_flash_pre_write();
-+        rc = buy(explicit_buy, (uint8_t *)work);
++        rc = buy(connect_internal_flash, flash_exit_xip, explicit_buy, (uint8_t *)work);
 +        supervisor_flash_post_write();
 +    }
 +    m_del(uint32_t, work, FLASH_SECTOR_SIZE / sizeof(uint32_t));
@@ -285,10 +322,10 @@ index 0000000..36cdb27
 +}
 diff --git a/ports/raspberrypi/common-hal/dualbank/__init__.h b/ports/raspberrypi/common-hal/dualbank/__init__.h
 new file mode 100644
-index 0000000..3d08f27
+index 0000000..f96248e
 --- /dev/null
 +++ b/ports/raspberrypi/common-hal/dualbank/__init__.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,29 @@
 +// This file is part of the CircuitPython project: https://circuitpython.org
 +//
 +// SPDX-FileCopyrightText: Copyright (c) 2026 noknok (Christopher Houben)
@@ -314,6 +351,10 @@ index 0000000..3d08f27
 +extern void dualbank_reset(void);
 +// Restarts into the slot chosen with switch(). Returns when none was chosen.
 +extern void dualbank_reboot_if_switched(void);
++// The slot this firmware runs from: 0 = A, 1 = B, -1 = not started from a slot.
++extern int dualbank_running_slot(void);
++// Is this part of the flash nvm or the drive behind it? They must never write anywhere else.
++extern bool dualbank_is_data(uint32_t offset, uint32_t len);
 diff --git a/ports/raspberrypi/common-hal/microcontroller/__init__.c b/ports/raspberrypi/common-hal/microcontroller/__init__.c
 index 9021778..751cdf0 100644
 --- a/ports/raspberrypi/common-hal/microcontroller/__init__.c
@@ -339,12 +380,16 @@ index 9021778..751cdf0 100644
      }
  }
 diff --git a/ports/raspberrypi/common-hal/nvm/ByteArray.c b/ports/raspberrypi/common-hal/nvm/ByteArray.c
-index 558f382..29007e8 100644
+index 558f382..745304e 100644
 --- a/ports/raspberrypi/common-hal/nvm/ByteArray.c
 +++ b/ports/raspberrypi/common-hal/nvm/ByteArray.c
-@@ -14,10 +14,7 @@
+@@ -13,11 +13,11 @@
+ #include "hardware/flash.h"
  #include "shared-bindings/microcontroller/__init__.h"
  #include "supervisor/internal_flash.h"
++#if CIRCUITPY_DUALBANK
++#include "common-hal/dualbank/__init__.h"
++#endif
  
 -extern uint32_t __flash_binary_start;
 -static const uint32_t flash_binary_start = (uint32_t)&__flash_binary_start;
@@ -354,6 +399,19 @@ index 558f382..29007e8 100644
  
  uint32_t common_hal_nvm_bytearray_get_length(const nvm_bytearray_obj_t *self) {
      return self->len;
+@@ -71,6 +71,12 @@ void common_hal_nvm_bytearray_get_bytes(const nvm_bytearray_obj_t *self,
+ 
+ bool common_hal_nvm_bytearray_set_bytes(const nvm_bytearray_obj_t *self,
+     uint32_t start_index, uint8_t *values, uint32_t len) {
++    #if CIRCUITPY_DUALBANK
++    if (start_index + len > CIRCUITPY_INTERNAL_NVM_SIZE ||
++        !dualbank_is_data(RMV_OFFSET((uint32_t)self->start_address) + start_index, len)) {
++        return false;
++    }
++    #endif
+     uint8_t values_in[len];
+     common_hal_nvm_bytearray_get_bytes(self, start_index, len, values_in);
+ 
 diff --git a/ports/raspberrypi/link-rp2350.ld b/ports/raspberrypi/link-rp2350.ld
 index ec39f08..4a994cd 100644
 --- a/ports/raspberrypi/link-rp2350.ld
@@ -399,10 +457,35 @@ index 82c83ce..67f0c35 100644
  
  #define MICROPY_USE_INTERNAL_PRINTF         (1)
 diff --git a/ports/raspberrypi/supervisor/internal_flash.c b/ports/raspberrypi/supervisor/internal_flash.c
-index b189422..5cc1a98 100644
+index b189422..9553f51 100644
 --- a/ports/raspberrypi/supervisor/internal_flash.c
 +++ b/ports/raspberrypi/supervisor/internal_flash.c
-@@ -116,7 +116,7 @@ void port_internal_flash_flush(void) {
+@@ -23,6 +23,10 @@
+ #include "common-hal/microcontroller/Processor.h"
+ #include "supervisor/flash.h"
+ #include "supervisor/usb.h"
++#if CIRCUITPY_DUALBANK
++#include "common-hal/dualbank/__init__.h"
++#include "supervisor/shared/safe_mode.h"
++#endif
+ 
+ #if PICO_RP2350
+ #include "hardware/structs/qmi.h"
+@@ -106,6 +110,13 @@ void port_internal_flash_flush(void) {
+     if (_cache_lba == NO_CACHE) {
+         return;
+     }
++    #if CIRCUITPY_DUALBANK
++    // A block number outside the drive must never reach a firmware slot.
++    if (!dualbank_is_data(CIRCUITPY_CIRCUITPY_DRIVE_START_ADDR + _cache_lba, SECTOR_SIZE)) {
++        _cache_lba = NO_CACHE;
++        reset_into_safe_mode(SAFE_MODE_FLASH_WRITE_FAIL);
++    }
++    #endif
+     supervisor_flash_pre_write();
+     flash_range_erase(CIRCUITPY_CIRCUITPY_DRIVE_START_ADDR + _cache_lba, SECTOR_SIZE);
+     flash_range_program(CIRCUITPY_CIRCUITPY_DRIVE_START_ADDR + _cache_lba, _cache, SECTOR_SIZE);
+@@ -116,7 +127,7 @@ void port_internal_flash_flush(void) {
  mp_uint_t supervisor_flash_read_blocks(uint8_t *dest, uint32_t block, uint32_t num_blocks) {
      port_internal_flash_flush(); // we never read out of the cache, so we have to write it if dirty
      memcpy(dest,
@@ -411,7 +494,7 @@ index b189422..5cc1a98 100644
          num_blocks * FILESYSTEM_BLOCK_SIZE);
      return 0;
  }
-@@ -132,7 +132,7 @@ mp_uint_t supervisor_flash_write_blocks(const uint8_t *src, uint32_t lba, uint32
+@@ -132,7 +143,7 @@ mp_uint_t supervisor_flash_write_blocks(const uint8_t *src, uint32_t lba, uint32
          if (_cache_lba != sector_offset) {
              port_internal_flash_flush();
              memcpy(_cache,
@@ -420,7 +503,7 @@ index b189422..5cc1a98 100644
                  SECTOR_SIZE);
              _cache_lba = sector_offset;
          }
-@@ -158,6 +158,6 @@ void supervisor_flash_release_cache(void) {
+@@ -158,6 +169,6 @@ void supervisor_flash_release_cache(void) {
  // storage.map_file: the CIRCUITPY drive is execute-in-place on every RP2 board.
  const uint8_t *port_internal_flash_xip_address(uint32_t block, uint32_t *contiguous) {
      *contiguous = supervisor_flash_get_block_count() - block;

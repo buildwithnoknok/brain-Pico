@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "py/mpconfig.h"
+#include "common-hal/dualbank/__init__.h"
 #include "supervisor/internal_flash.h"
 #include "hardware/flash.h"
 
@@ -49,12 +50,20 @@ void board_init(void) {
     if (memcmp(FLASH_PTR(FRESH_OFFSET), FRESH_MARK, 8) != 0) {
         return;
     }
+    // The old Store lies inside slot A: never touch it when the program itself runs from there.
+    if (dualbank_running_slot() != 1) {
+        return;
+    }
     if (!is_store(CIRCUITPY_INTERNAL_NVM_OFFSET)) {
         bool old = is_store(OLD_NVM_OFFSET);
         erase(CIRCUITPY_INTERNAL_NVM_OFFSET);
         // The first page, with the magic in it, last: a cut leaves no half Store that looks whole.
         for (int32_t at = FLASH_SECTOR_SIZE - FLASH_PAGE_SIZE; old && at >= 0; at -= FLASH_PAGE_SIZE) {
             program(CIRCUITPY_INTERNAL_NVM_OFFSET + at, OLD_NVM_OFFSET + at);
+        }
+        // The old one is the only other copy: keep it, and the mark, until the new one reads back right.
+        if (old && memcmp(FLASH_PTR(CIRCUITPY_INTERNAL_NVM_OFFSET), FLASH_PTR(OLD_NVM_OFFSET), FLASH_SECTOR_SIZE) != 0) {
+            return;
         }
     }
     erase(OLD_NVM_OFFSET);          // no old WiFi password left behind in slot A
