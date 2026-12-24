@@ -3,8 +3,10 @@
 #
 # DEV-399 / DEV-224: build CircuitPython for the ESP32-S3-Zero brain from upstream at a tag + our espressif
 # patch series (tools/cpbuild/patches/espressif/*.patch, applied in name order). Stock board config
-# (waveshare_esp32_s3_zero), not the trimmed launch set: this is for testing a patch on the bench.
-# Manual start only:  gh workflow run cp-build-s3.yml -R buildwithnoknok/brain-Pico -f tag=11.0.0
+# (waveshare_esp32_s3_zero) by default; variant=s3launch1410 = the trimmed launch set the bench S3-Zero runs
+# (DEV-222 / D-045: UART console on GPIO43/44, display/audio/camera/... off, same flags as the Pi4 script
+# ~/dev222b/pi4_build_1410.sh), so a patch can be tested on the real bench brain.
+# Manual start only:  gh workflow run cp-build-s3.yml -R buildwithnoknok/brain-Pico -f tag=11.0.0 [-f variant=s3launch1410]
 name: cp-build-s3
 on:
   workflow_dispatch:
@@ -18,11 +20,15 @@ on:
       patches:
         description: apply tools/cpbuild/patches/espressif (yes/no)
         default: "yes"
+      variant:
+        description: stock or s3launch1410 (trimmed bench/launch set, UART console)
+        default: "stock"
 permissions:
   contents: read
 env:
   TAG: ${{ github.event.inputs.tag }}
   BOARD: ${{ github.event.inputs.board }}
+  VARIANT: ${{ github.event.inputs.variant }}
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -55,13 +61,27 @@ jobs:
           ./esp-idf/install.sh esp32s3 >/dev/null
           . ./esp-idf/export.sh >/dev/null
           pip install -q -r ../../requirements-dev.txt   # export.sh switched to the ESP-IDF venv
-          make BOARD="$BOARD" TRANSLATION=en_US -j4
+          if [ "$VARIANT" = "s3launch1410" ]; then
+            off() { for f in "$@"; do printf 'CIRCUITPY_%s=0 ' $f; done; }
+            G_DISPLAY="DISPLAYIO BUSDISPLAY EPAPERDISPLAY FOURWIRE I2CDISPLAYBUS PARALLELDISPLAYBUS VECTORIO TERMINALIO TERMINALIO_VT100 FRAMEBUFFERIO RGBMATRIX SHARPDISPLAY BITMAPTOOLS BITMAPFILTER GIFIO LVFONTIO FONTIO TILEPALETTEMAPPER _EVE PERSIST_USER_DISPLAY JPEGIO JPEGIO_FAST QRIO"
+            G_REST="WEB_WORKFLOW BLE_FILE_SERVICE BLE_SERIAL_SERVICE ESPCAMERA AUDIOBUSIO AUDIOBUSIO_I2SOUT AUDIOBUSIO_PDMIN AUDIOCORE AUDIOI2SIN AUDIOMIXER AUDIOMP3 AUDIOPWMIO SYNTHIO USB_AUDIO USB_MIDI ULAB CANIO ESPULP PS2IO ONEWIREIO SDCARDIO SDIOIO TOUCHIO COUNTIO ROTARYIO FREQUENCYIO PULSEIO ANALOGBUFIO BITBANGIO KEYPAD KEYPAD_DEMUX KEYPAD_KEYMATRIX KEYPAD_KEYS KEYPAD_SHIFTREGISTERKEYS PIXELMAP RAINBOWIO MSGPACK USB_HID"
+            BB=noknok_trim_1410
+            rm -rf boards/$BB; cp -r boards/"$BOARD" boards/$BB
+            printf '%s\n' "# CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA is not set" "# CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP is not set" \
+              "# CONFIG_MBEDTLS_SSL_PROTO_DTLS is not set" "# CONFIG_MBEDTLS_X509_CRL_PARSE_C is not set" \
+              "# CONFIG_MBEDTLS_X509_CSR_PARSE_C is not set" "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y" > boards/$BB/sdkconfig
+            COPTS="'-DCIRCUITPY_CONSOLE_UART_TX=(&pin_GPIO43)' '-DCIRCUITPY_CONSOLE_UART_RX=(&pin_GPIO44)'"
+            eval make BOARD=$BB BUILD=build-out TRANSLATION=en_US -j4 COPT=\"\$COPTS\" $(off $G_DISPLAY $G_REST)
+            grep -a -q usb_host build-out/firmware.bin || { echo "no usb_host in the image"; exit 1; }
+          else
+            make BOARD="$BOARD" BUILD=build-out TRANSLATION=en_US -j4
+          fi
           mkdir -p "$RUNNER_TEMP/out"
-          cp build-"$BOARD"/firmware.bin build-"$BOARD"/circuitpython-firmware.bin "$RUNNER_TEMP/out/" 2>/dev/null || true
-          cp build-"$BOARD"/firmware.uf2 "$RUNNER_TEMP/out/" 2>/dev/null || true
+          cp build-out/firmware.bin build-out/circuitpython-firmware.bin "$RUNNER_TEMP/out/" 2>/dev/null || true
+          cp build-out/firmware.uf2 build-out/firmware.elf "$RUNNER_TEMP/out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/patches.txt" "$RUNNER_TEMP/out/" 2>/dev/null || true
           (cd "$RUNNER_TEMP/out" && sha256sum * > SHA256SUMS && ls -l)
       - uses: actions/upload-artifact@v4
         with:
-          name: cp-${{ env.TAG }}-${{ env.BOARD }}-patches-${{ github.event.inputs.patches }}
+          name: cp-${{ env.TAG }}-${{ env.BOARD }}-${{ env.VARIANT }}-patches-${{ github.event.inputs.patches }}
           path: ${{ runner.temp }}/out/
