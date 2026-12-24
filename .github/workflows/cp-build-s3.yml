@@ -54,6 +54,7 @@ jobs:
           cd ports/espressif
           ./esp-idf/install.sh esp32s3 >/dev/null
           . ./esp-idf/export.sh >/dev/null
+          pip install -q -r ../../requirements-dev.txt   # export.sh switched to the ESP-IDF venv
           make BOARD="$BOARD" TRANSLATION=en_US -j4
           mkdir -p "$RUNNER_TEMP/out"
           cp build-"$BOARD"/firmware.bin build-"$BOARD"/circuitpython-firmware.bin "$RUNNER_TEMP/out/" 2>/dev/null || true
