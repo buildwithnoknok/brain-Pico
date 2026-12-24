@@ -326,6 +326,35 @@ the browser page (recovery and wipe variant) and `release-entry.json`, the `brai
 Host test: `tools/test_brain_s3_image.py`. Bench tests: `tools/bench/s3rig/s3_slots.py` (slots) and `s3_update.py` (a
 real update over WiFi).
 
+## Release of the whole set (DEV-227)
+
+A **noknok release** is one number for the brain images, the module firmware and the bootloaders
+([release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md)). The workflow
+`brain-release` prepares it. It publishes nothing and holds no key.
+
+```
+gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0 -f notes="What is new"
+```
+
+| Step | Who | What |
+|---|---|---|
+| 1 | GitHub | builds the images from the commit, twice; assembles the artifact `noknok-candidate` (`release_candidate.py make`) |
+| 2 | agent | tests the images on bench brains |
+| 3 | the owner of the release key | signs `release.json` on their own computer (`nk_sign.py sign`) |
+| 4 | agent | `python -I tools/image/release_candidate.py verify <folder>`: files and signature, with the brain's own check |
+| 5 | agent, after the owner's go | publishes the images as GitHub releases, then record + signature + `newest.json` in Ecosystem |
+
+`NEXT-STEPS.md` in the artifact has the exact commands of steps 3 to 5. The artifact is refused when an image is a test
+image, comes from another commit, holds a password, a key, a bench setting or a personal file, or when its tag already serves other bytes.
+Every new image needs a new `code.py` version.
+
+**Today only the ESP32-S3 image is in it.** The Pico 2 W joins when its two-slot image is proven (DEV-223): one job and one
+`--images` line in `brain-release.yml`. Until then the candidate says NOT COMPLETE and the Ecosystem check refuses the record.
+
+Publish these with `--latest=false`: the recovery links of the Pico 2 W point to the newest `brain-<version>` release.
+
+Host test: `python tools/test_dev227_candidate.py` (needs an Ecosystem clone next to this one).
+
 ## Still open
 
 - Consumer instructions (website support page, Max) and the optional "Recover my device"

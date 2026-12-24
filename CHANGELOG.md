@@ -11,6 +11,12 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   data is now a failed self-test: the old software comes back and the product runs on. A brain that was never set up,
   or that the customer reset, still confirms as before. Works for updates from 0.99 on. Breaking: no.
 
+## Release pipeline (no brain change) - 2026-12-24
+
+- DEV-227 - workflow `brain-release` + `tools/image/release_candidate.py`: builds the ESP32-S3 slot image, puts it into an
+  unsigned release record with all module firmware and leaves everything ready to sign as an artifact. It publishes
+  nothing. `verify` checks files and signature after signing. Breaking: no.
+
 ## Signing tools (no brain change) - 2026-12-24 (2)
 
 - DEV-424 - `nk_sign.py keygen` refuses an empty passphrase; only `testkey` writes a key without one. `nk_sign.py` and

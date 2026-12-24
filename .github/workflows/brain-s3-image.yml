@@ -8,6 +8,7 @@ name: brain-s3-image
 on:
   push:                # work branches build everything, incl. the test images
     branches: ["s3-image-**"]
+  workflow_call:       # brain-release.yml (DEV-227): builds a and b, no test images
   workflow_dispatch:
     inputs:
       tests:
