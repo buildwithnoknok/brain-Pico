@@ -118,7 +118,7 @@ def main():
     ns.print = lambda *a, **k: None
     PW = "only for this run"
     pub = {n: ns.keygen(str(KEYS), n, PW).hex() for n in ("root", "product", "release", "product2")}
-    pub["test"] = ns.keygen(str(KEYS), "test", "").hex()
+    pub["test"] = ns.keygen(str(KEYS), "test", test=True).hex()
     lamp, game = POC / "manifests/lamp.json", POC / "manifests/more/game.json"
     lamp_sig = POC / "manifests/lamp.json.sig"
 
@@ -227,6 +227,62 @@ def main():
     check("catalog refuses the old key, takes the new one", "not the product key" in sign_all(ecosystem=str(ECO))
           and sign_all("product2", ecosystem=str(ECO)) == "")
     expect("signed with the new key", ci("required", "--ecosystem", ECO), 0, "2 signed")
+
+    print("DEV-424: passphrase and display")
+    lamp_ok = lamp.read_bytes()
+    for name, answers, text in (("empty", ["", ""], "is empty"), ("only spaces", ["  ", "  "], "is empty"),
+                                ("two different ones", ["a", "b"], "differ")):
+        left = list(answers)
+        ns.getpass.getpass = lambda q: left.pop(0)
+        try:
+            ns.keygen(str(KEYS), "real")
+            why = ""
+        except SystemExit as err:
+            why = str(err)
+        check("keygen, passphrase %s: refused, no file" % name, text in why and not (KEYS / "real.pem").exists(), why)
+    ns.getpass.getpass = lambda q: PW
+    ns.keygen(str(KEYS), "real")
+    check("keygen with a passphrase: the file is encrypted", b"BEGIN ENCRYPTED" in (KEYS / "real.pem").read_bytes())
+    r = run("nk_sign.py", "testkey", KEYS)
+    expect("testkey still needs no passphrase", r, 0, "NOKNOK_TEST_KEY")
+
+    evil = "1.0\r\x1b[2K\x1b[1A\x9b2K\n  product good\u202e\u2028\x00\x7f\u0430" + " " * 90 + "sha256 fake"
+    m = json.loads(lamp_ok)
+    m["version"] = m["id"] = evil
+    m["files"][0]["dest"] = evil
+    lamp.write_text(json.dumps(m))
+    commit()
+
+    def clean(text):
+        return all(" " <= c <= "~" or c == "\n" for c in text) and "\n  product good" not in text and " " * 60 not in text
+    r = run("nk_sign.py", "catalog", POC)
+    check("catalog: control characters, line breaks and padding are shown escaped",
+          r[0] == 0 and clean(r[1]) and r[1].count("\\x1b[2K") == 3, repr(r[1]))
+    r = run("nk_sign.py", "sign", KEYS / "test.pem", "product", lamp)
+    check("sign product: the same", r[0] == 0 and clean(r[1].replace("\r\n", "\n")) and r[1].count("\\x1b[2K") == 3, repr(r[1]))
+    m["files"][0]["url"] = "x\n::error::fake\x1b[2K"
+    lamp.write_text(json.dumps(m))
+    commit()
+    r = ci()
+    check("ci_verify: a manifest cannot write its own log line", r[0] == 1 and clean(r[1]) and "\n::error" not in r[1], repr(r[1]))
+    r = run("nk_sign.py", "catalog", POC)
+    check("catalog: nor through an error text", clean(r[1]) and "\n::error" not in r[1], repr(r[1]))
+    rec.write_text(json.dumps({"noknok": evil, "notes": evil, "brain": {evil: {"version": evil, "sha256": evil}}}))
+    r = run("nk_sign.py", "sign", KEYS / "test.pem", "release", rec)
+    check("sign release: the same", r[0] == 0 and clean(r[1]) and r[1].count("\\x1b[2K") == 5, repr(r[1]))
+    lamp.write_text("not json")
+    lamp_sig.unlink()
+    expect("sign: a manifest that cannot be shown is not signed", run("nk_sign.py", "sign", KEYS / "test.pem", "product", lamp),
+           1, "NOTHING SIGNED")
+    check("  no signature file", not lamp_sig.exists())
+    lamp.write_bytes(lamp_ok)
+    sub = POC / "manifests/more/catalog.json"
+    sub.write_bytes(lamp_ok)
+    commit()
+    expect("catalog.json in a subfolder is a product: checked", ci(), 1, "more/catalog.json")
+    expect("  and listed", run("nk_sign.py", "catalog", POC), 0, "more/catalog.json")
+    sub.unlink()
+    commit()
 
     print("bench test key")
     e = run("nk_sign.py", "catalog", POC, KEYS / "test.pem", "--test-key", stdin="SIGN\n")

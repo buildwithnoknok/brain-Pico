@@ -15,7 +15,7 @@ The default is `0`: nothing is checked and everything installs as before.
 signature is a separate file next to the signed one, `<file>.sig`.
 
 **Private keys never go into a repository, CI, an agent session or a chat.** `nk_sign.py` refuses to write one inside a
-git folder.
+git folder, and refuses an empty passphrase (only `testkey` makes a key without one).
 
 ## Sign the catalog
 
@@ -24,6 +24,9 @@ git folder.
 3. Sign: `python tools/signing/nk_sign.py catalog <poc folder> <product key.pem>`. It shows product, version and every file
    with its sha256, and signs after you type `SIGN` and the passphrase.
 4. Commit the `.sig` files on the same branch, then merge. A manifest and its `.sig` must reach `main` together.
+
+Text from a file is shown with everything but plain ASCII escaped (`\x1b`, `\n`), so a manifest cannot hide or fake a
+line of that list. **If you see a `\x`, `\u` or `\n` in it, do not sign.**
 
 It signs nothing if one file is not committed, does not match its manifest, or if the key is not the product key in
 `noknok_signed.py`. After a key was replaced, add `--ecosystem <Ecosystem folder>`.

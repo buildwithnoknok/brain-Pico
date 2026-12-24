@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Signing tools (no brain change) - 2026-12-24 (2)
+
+- DEV-424 - `nk_sign.py keygen` refuses an empty passphrase; only `testkey` writes a key without one. `nk_sign.py` and
+  `ci_verify.py` show text from a file escaped, so a manifest cannot erase, fake or pad away a line of the list that is
+  approved, or write its own line into the CI log. `sign` refuses a manifest or record that is not JSON. Only `manifests/catalog.json` is skipped,
+  not every file of that name. Breaking: no.
+
 ## code.py 0.99.1, noknok_rpc 0.9.1 - 2026-12-24
 
 - DEV-418 - **ESP32-S3: a corrected WiFi password works.** After a wrong password the S3's radio kept trying it and

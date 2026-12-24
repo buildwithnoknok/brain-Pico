@@ -5,7 +5,7 @@
   python -I tools/signing/ci_verify.py products <poc folder> [--mode report|required] [--ecosystem <folder>]
   python -I tools/signing/ci_verify.py releases <Ecosystem folder> [--mode report|required]
 
-products: every manifests/**.json except catalog.json, and size + sha256 of every file it lists.
+products: every manifests/**.json except manifests/catalog.json, and size + sha256 of every file it lists.
 releases: every software/releases/**/release.json, and software/keys.json.
 
 --mode report (default): a missing signature is a warning. For the time until the real keys exist.
@@ -30,6 +30,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 POC_URL = re.compile(r"^https://raw\.githubusercontent\.com/buildwithnoknok/poc/main/([\w./-]+)$")
 
 
+def safe(value, limit=120):
+    """Text from a file, fit to be shown: a manifest must not move the cursor, wipe or fake a line of the list a
+    person approves, or give GitHub Actions a command. Everything but visible ASCII and single spaces is escaped."""
+    out, last = [], ""
+    for c in str(value):
+        plain = "!" <= c <= "~" or (c == " " and last != " ")
+        out.append(c if plain else c.encode("unicode_escape", "surrogatepass").decode() if c != " " else "\\x20")
+        last = c
+    text = "".join(out)
+    return text if len(text) <= limit else "%s... (%d characters)" % (text[:limit], len(text))
+
+
 class _Store(dict):
     """Stands in for the brain's store: here it only remembers replaced keys."""
     def set(self, key, value):
@@ -44,7 +56,7 @@ def load_rules():
     nk = types.ModuleType("noknok")
     nk.env = lambda key, default=None: default
     nk.store = lambda: store
-    nk._print = lambda *a: print(" ", *a)
+    nk._print = lambda *a: print(" ", safe(" ".join(str(x) for x in a), 400))
     sys.modules["noknok"] = nk
     sys.path.insert(0, os.path.join(HERE, "..", "..", "software"))
     import noknok_signed
@@ -92,7 +104,8 @@ def use_replaced_keys(rules, ecosystem):
 
 
 def manifests(poc):
-    return sorted(p for p in Path(poc, "manifests").rglob("*.json") if p.name != "catalog.json")
+    top = Path(poc, "manifests")
+    return sorted(p for p in top.rglob("*.json") if p != top / "catalog.json")
 
 
 def listed_files(poc, manifest):
@@ -125,7 +138,7 @@ class Report:
         self.good = self.missing = self.errors = 0
 
     def add(self, path, level, text=""):
-        name = path.relative_to(self.root).as_posix()
+        name, text = safe(path.relative_to(self.root).as_posix(), 200), safe(text, 400)
         if level == "ok":
             self.good += 1
             print("  ok       %s" % name)
