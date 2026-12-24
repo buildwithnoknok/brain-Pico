@@ -354,7 +354,7 @@ unless it confirms itself the next restart is the old one again.
   outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.
 - The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
 
-Image size at code.py 0.100: **1,780,948 bytes, 119,596 bytes of the slot free** (the build fails below 100 KB).
+Image size at code.py 0.100: **1,781,268 bytes, 119,276 bytes of the slot free** (the build fails below 100 KB).
 
 ```
 tools/cpbuild/build_pico.sh WORKDIR        # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
