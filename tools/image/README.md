@@ -313,7 +313,7 @@ update goes into the spare one and the old software stays until the new one has 
 | `0x1e0000` (1856 KB) | `ota_1`, the spare slot | no |
 | `0x3b0000` (320 KB) | the drive: product, module firmware cache | yes, only `settings.toml` on it |
 
-Image size at code.py 0.99: **1,728,448 bytes, 172,096 bytes of the slot free** (the build fails below 100 KB).
+Image size at code.py 0.99: **1,735,344 bytes, 165,200 bytes of the slot free** (the build fails below 100 KB).
 
 ```
 tools/cpbuild/build_s3.sh WORKDIR          # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
