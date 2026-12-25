@@ -55,10 +55,9 @@ SW = pico.SW
 # Since DEV-301 (13 Dec 2026) the official release tag 11.0.0: the first tag that contains both
 # adafruit/circuitpython#12026 (USB host on for both boards, was the pin 22f8155) and #11995 (hashlib frees its
 # PSA operation, so noknok_ble_session uses hashlib on it). A tag build says "11.0.0 on <date>" in its version
-# string, a build from main "11.0.0-beta.0-64-g22f815517 on <date>": the checks below look for CP_VERSION.
+# string, a build from main "11.0.0-beta.0-64-g22f815517 on <date>": the checks below look for "<tag> on ".
 CP_COMMIT = "490c2d0460ba38a6e25a71f16db35cf96d3fe7e5"   # = tag 11.0.0
 CP_TAG = "11.0.0"
-CP_VERSION = "%s on " % CP_TAG                           # exact start of the tag build's version string
 
 ESP32S3_CHIP_ID = 9                           # esp_image_header_t.chip_id
 FLASH_SIZE_CODE = {"2MB": 1, "4MB": 2, "8MB": 3, "16MB": 4}
@@ -71,6 +70,7 @@ BOARDS = {
              "title": "Waveshare ESP32-S3-Zero", "settings": "software/boards/esp32s3_zero/settings.toml"},
     # DEV-225: two slots, the noknok program inside the image (tools/cpbuild/build_s3.sh)
     "zero-slots": {"cp_board": "noknok_s3_zero", "flash": "4MB", "frozen": True,
+                   "cp": ("11.0.1", "228e03512682270807d8d6384144f4b55b30454d"),    # DEV-445, = build_s3.sh
                    "title": "Waveshare ESP32-S3-Zero",
                    "settings": "software/boards/esp32s3_zero/settings.toml"},
 }
@@ -127,6 +127,7 @@ def otadata_select_ota0(size):
 
 def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirty=False):
     b = BOARDS[board]
+    cp_tag, cp_commit = b.get("cp", (CP_TAG, CP_COMMIT))
     settings_path = settings_path or os.path.join(REPO, b["settings"])
     out_dir = out_dir or os.path.join(REPO, "build", "s3-" + board)
     cp = open(cp_bin, "rb").read()
@@ -150,8 +151,8 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     if len(app) > ota0["size"]:
         raise SystemExit("CircuitPython app (%d B) is larger than ota_0 (%d B)" % (len(app), ota0["size"]))
     # "-dirty": build_s3.sh applies our patches to the pinned source without committing them
-    if CP_VERSION.encode() not in app and not (b.get("frozen") and b"%s-dirty on " % CP_TAG.encode() in app):
-        raise SystemExit("this CircuitPython build is not the pinned release %s (version string not found)" % CP_TAG)
+    if b"%s on " % cp_tag.encode() not in app and not (b.get("frozen") and b"%s-dirty on " % cp_tag.encode() in app):
+        raise SystemExit("this CircuitPython build is not the pinned release %s (version string not found)" % cp_tag)
     if b["cp_board"].encode() not in app and b["cp_board"].split("_")[-1].encode() not in app:
         print("warning: board name %s not found in the app image" % b["cp_board"])
     frozen = b.get("frozen", False)
@@ -161,8 +162,8 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
         ver = "none (program frozen into CircuitPython)"
     else:
         ver = subprocess.run([mpy_cross, "--version"], capture_output=True, text=True).stdout.strip()
-        if ("CircuitPython " + CP_VERSION) not in ver:
-            raise SystemExit("mpy-cross must come from the same CircuitPython tree (%s), got: %s" % (CP_TAG, ver))
+        if "CircuitPython %s on " % cp_tag not in ver:
+            raise SystemExit("mpy-cross must come from the same CircuitPython tree (%s), got: %s" % (cp_tag, ver))
 
     commit = pico.git("rev-parse", "HEAD") or "unknown"
     dirty = bool(pico.git("status", "--porcelain", "--", "software", "tools/image"))
@@ -191,7 +192,7 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     used = -(-fs.used_bytes() // 4096) * 4096
 
     code = pico.code_version()
-    name = "noknok-brain-s3-%s-%s-cp%s" % (board, code, CP_TAG)
+    name = "noknok-brain-s3-%s-%s-cp%s" % (board, code, cp_tag)
     parts = [
         ("boot", 0x0, cp[0:nvs["offset"]]),                         # bootloader + partition table
         ("otadata", otadata["offset"], otadata_select_ota0(otadata["size"])),  # boot ota_0, not factory
@@ -237,7 +238,7 @@ def build(board, cp_bin, mpy_cross, out_dir=None, settings_path=None, allow_dirt
     manifest = {
         "image": name, "board": board, "code_version": code, "brain_pico_commit": commit, "dirty": dirty,
         "built_from_commit_time": epoch,
-        "circuitpython": {"commit": CP_COMMIT, "board": b["cp_board"], "firmware_bin_sha256": sha256(cp),
+        "circuitpython": {"commit": cp_commit, "board": b["cp_board"], "firmware_bin_sha256": sha256(cp),
                           "flags": "upstream board config (USB host on), console UART0 GPIO43/44"},
         "mpy_cross": ver,
         "partitions": {k: {"offset": "0x%x" % v["offset"], "size": v["size"]} for k, v in pt.items()},
@@ -273,7 +274,7 @@ def main():
     out, m, _ = build(a.board, a.cp_bin, a.mpy_cross, a.out, a.settings, a.allow_dirty)
     print("wrote %s" % out)
     print("image %s from brain-Pico %s%s, CircuitPython %s, %s" % (
-        m["image"], m["brain_pico_commit"][:7], " (DIRTY)" if m["dirty"] else "", CP_TAG, m["mpy_cross"]))
+        m["image"], m["brain_pico_commit"][:7], " (DIRTY)" if m["dirty"] else "", BOARDS[a.board].get("cp", (CP_TAG,))[0], m["mpy_cross"]))
     print("filesystem: %d files, %s" % (len(m["files"]), m["fat"]))
     for p in m["parts"]:
         print("  %-9s @ %-9s %8d B  %s" % (p["part"], p["offset"], p["size"], p["sha256"][:16]))

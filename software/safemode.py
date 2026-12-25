@@ -29,6 +29,8 @@ SM_MAX = 2
 SM_REASON_LEN = 16
 
 try:
+    if len(microcontroller.nvm) > 4096 and microcontroller.nvm[4096] == 0:
+        microcontroller.nvm[4096] = 0xA5     # ESP32-S3, DEV-445: see noknok.nvm_ready()
     b = microcontroller.nvm[SM_NVM_INDEX]
     n = (b & 0x0F) if (b & 0xF0) == SM_MAGIC else 0
     reason = str(supervisor.runtime.safe_mode_reason).split(".")[-1]

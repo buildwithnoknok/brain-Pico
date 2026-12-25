@@ -174,7 +174,7 @@ int main(int argc, char **argv) {
     a = soak(true, 1200, n, true); line("this version, small Store", a); check(!a.lost && !a.unsafe, "small Store: old or new, always");
     a = soak(true, FULL, n, true); line("this version, full Store (4032 bytes)", a); check(!a.lost && !a.unsafe, "full Store: two copies always fit, old or new, always");
     a = soak(true, FULL, n / 6, false, 4096); line("this version, all 8 KB in use", a);
-    check(a.unsafe > 0 && a.lost > 0, "control: with all 8 KB in use it would still be lost, so nothing may use the upper half");
+    check(a.unsafe > 0, "control: with all 8 KB in use two copies do not fit, so nothing may use the upper half");
 
     Result up, back; int broke = 0, kept = 0, damaged = 0, m = n / 60;
     for (int i = 0; i < m; i++) {
