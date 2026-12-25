@@ -169,6 +169,7 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    `nvm[6]` safe-mode count, `nvm[7:23]` safe-mode reason, `nvm[23]` park reason + self-heal
    flags (DEV-212, written in the same write as the 3rd strike), `nvm[24]` USB-crash marker (DEV-303), `nvm[25]` TLS check
    running, `nvm[26]` WiFi repair marker, `nvm[27]` new-WiFi hotspot marker (DEV-418), `nvm[28]` broken-drive marker, `nvm[29]` failed setup rounds (DEV-437), `nvm[30:64]` free, `nvm[64:]` the Store.
+   ESP32-S3 (8 KB nvm): `nvm[4096]` holds a fixed mark, everything behind it stays empty and must not be used (DEV-445).
    An **I2C FRAM at 0x50** (byte-atomic, wear-free, two slots written alternately — genuinely
    power-safe) is still implemented in `noknok.py` and would remove that last loss, but no
    noknok board fits one: the PicoHub FRAM story (DEV-40) was **cancelled**. The FRAM is
@@ -848,7 +849,7 @@ compiled — `noknok.py` 184 KB → `noknok.mpy` 45 KB — so it loads with a fr
   that compile left the brain joined to WiFi but deaf (no ARP / ping / HTTP). The program lives
   in `software/noknok_main.py` and ships as `noknok_main.mpy`. Never add code to `code.py`;
   `CODE_VERSION` (what `hello` reports as `code`) is in `noknok_main.py`.
-- **The brain runs CircuitPython 11.0.0** (pinned launch version, DEV-357; images built with
+- **The Pico 2 W brain runs CircuitPython 11.0.0; the ESP32-S3 two-slot image is built on 11.0.1** (DEV-445). (Launch pin DEV-357; Pico images built with
   `tools/image/build_brain_uf2.py`, whose `CP_DEFAULT` is the pin). Brains still on 10.3.1 keep
   working: same flash layout, the Store survives the upgrade.
 - **`mpy-cross` must match the Pico's CircuitPython version** (11.0.0 → mpy v6.3). Official

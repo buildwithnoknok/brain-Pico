@@ -4,6 +4,16 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.108, noknok 1.58.3, safemode.py, ESP32-S3 image on CircuitPython 11.0.1 - 2026-12-25
+
+- DEV-445 - **ESP32-S3: a power cut during a save no longer loses WiFi, pairing and settings.** CircuitPython 11.0.0 erased
+  everything saved before it wrote the new version. The image is now built on 11.0.1, which writes the new version first,
+  plus two official fixes that came too late for 11.0.1: Espressif's for a second way to lose the data (patch 0006) and
+  CircuitPython's for a crash at power-on (patch 0007). `noknok.nvm_ready()` keeps the upper half of the 8 KB empty, so two
+  copies always fit, and makes going back to an older image safe. The first start after the update writes once.
+  The Pico is not affected and stays on 11.0.0. Checked in a simulation with the real code and a power cut at every step
+  (`tools/nvm_cut`), not yet on a brain. Breaking: no.
+
 ## code.py 0.107, noknok 1.58.2, noknok_install 1.6.2 - 2026-12-25
 
 - DEV-443 - **a damaged drive is repaired, not only the product on it.** After a power cut damaged the file table, the brain

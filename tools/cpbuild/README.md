@@ -52,8 +52,8 @@ Flash layout and status: [tools/image/README.md](../image/README.md#pico-2-w-ima
 
 ## ESP32-S3 brain image (DEV-224, DEV-225)
 
-One command builds the complete S3 brain software as one image: CircuitPython 11.0.0, our espressif patches, the
-noknok board with two slots, and the noknok program frozen in.
+One command builds the complete S3 brain software as one image: CircuitPython 11.0.1 (DEV-445; the Pico
+image stays on 11.0.0), our espressif patches, the noknok board with two slots, and the noknok program frozen in.
 
 ```
 bash tools/cpbuild/build_s3.sh ~/s3build        # Linux, about 8 GB of disk; the first run fetches CircuitPython
