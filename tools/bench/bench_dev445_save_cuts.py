@@ -10,7 +10,7 @@
 # The brain's program is stopped and saves one test entry again and again, in turn with a full and with a normal Store.
 # It says <B n> before and <E n> after save n: a cut with <B n> as the last word hit the save. Counts only such cuts.
 # After every power-on the brain must hold test entry n-1 or n, undamaged, and WiFi, roles, settings and pairing unchanged
-# (compared by salted hash, no value is printed). Stops at the first loss. The test entry is removed at the end.
+# (compared by salted hash, no value is printed). A start through safe mode is a fault too (patch 0007). Stops at the first loss. The test entry is removed at the end.
 # On an image with CircuitPython 11.0.0 a loss after a few cuts is what DEV-445 describes. Exit 0 PASS, 1 FAIL, 2 SETUP.
 import argparse
 import json
@@ -74,11 +74,12 @@ def one(r, n, full, keep):
     said = re.findall(rb"<([BE]) (\d+)>", con.buf[at:since])
     word, last = said[-1][0], int(said[-1][1])
     ran = con.wait(b.PRODUCT, 420, since)
+    safe = b"safe mode (" in con.buf[since:]        # said by safemode.py; every round is a cold start
     con.close()
     got, _ = r.entry()
     now = r.look()["keep"]
     inside = word == b"B"
-    why = [] if ran else ["the product did not start"]
+    why = ([] if ran else ["the product did not start"]) + (["the start went through safe mode"] if safe else [])
     # the last words may still have been on their way to the console: one more save is allowed
     low, high = (last - 1 if inside else last), last + 1
     if got == -1:

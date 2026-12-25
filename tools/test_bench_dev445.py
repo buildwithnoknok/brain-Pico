@@ -69,6 +69,8 @@ class Rig(t.Rig):
                 B.keep = dict(B.keep, wifi="zz")
         B.out += b"rst:0x1 (POWERON"
         at = len(B.out) - con.start
+        if B.lose == "safe" and B.cuts == B.at:
+            B.out += b"noknok safemode.py: safe mode (HARD_FAULT) - restart 1 of 2"
         if not (B.lose == "dead" and B.cuts == B.at):
             B.out += t.b.PRODUCT
         return at
@@ -95,7 +97,8 @@ full = B.sizes
 ok = full[0] and not full[1]
 fails += not ok
 print("%s  full and normal Store in turn" % ("PASS" if ok else "FAIL"))
-for lose, word in (("all", "GONE"), ("old", "holds save"), ("damaged", "damaged"), ("wifi", "'wifi' changed"), ("dead", "did not start")):
+for lose, word in (("all", "GONE"), ("old", "holds save"), ("damaged", "damaged"), ("wifi", "'wifi' changed"), ("dead", "did not start"),
+                   ("safe", "through safe mode")):
     run(Brain(lose), 1, "RESULT FAIL", word, what="caught: %s" % lose)
 run(Brain(never=True), 2, "RESULT SETUP", "no verdict", what="cuts that never hit a save give no verdict")
 
