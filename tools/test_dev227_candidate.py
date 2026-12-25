@@ -175,6 +175,13 @@ def main():
     sys.modules.pop("noknok_signed", None)
     rules = rc.ci_verify.load_rules()
     rules.nk.env = lambda k, d=None: 1 if k == "NOKNOK_REQUIRE_SIGNED" else d
+    shown = io.StringIO()
+    with contextlib.redirect_stdout(shown):
+        nk_sign.show("release", rec)
+    check("DEV-433: the person who signs sees every image customers install by hand",
+          all(n in shown.getvalue() and s in shown.getvalue() for _, n, s in listed))
+    check("DEV-433: a damaged image list is not signed", "" != nk_sign.misfit("release", dict(rec, downloads=["x"]))
+          and nk_sign.misfit("release", rec) == "")
     rules.nk.store().set(rules.KEYS_STORE, {"seq": 0, "product": pub, "release": pub})
     import noknok_release as nr
     data, sig = path.read_bytes(), path.with_name("release.json.sig").read_bytes()

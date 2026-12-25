@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -37,7 +38,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "signing"))
 import ci_verify as cv      # noqa: E402
 
 REPO = "buildwithnoknok/brain-Pico"
-API = "https://api.github.com/repos/%s/releases?per_page=100&page=%d"
+API = "https://api.github.com/repos/%s/releases?per_page=%d&page=%d"
+PAGE = 30       # GitHub needs 10 s and more for 100 releases, and gives up at times (HTTP 504)
 PUBLISHED = os.path.join(HERE, "published.json")
 HARMLESS = (".json", ".sha256", ".txt", "sha256sums")     # everything else in a release can end up on a brain
 ASSET = re.compile(r"https://github\.com/%s/releases/download/([\w.-]+)/([\w.-]+)" % re.escape(REPO))
@@ -58,15 +60,17 @@ def get(url):
                 return r.read()
         except (urllib.error.URLError, OSError) as e:
             why = e
+            if attempt < 3:
+                time.sleep(5 * attempt)
     raise CannotCheck("%s: %s" % (url, why))
 
 
 def releases(get=get):
     out, page = [], 1
     while True:
-        part = json.loads(get(API % (REPO, page)))
+        part = json.loads(get(API % (REPO, PAGE, page)))
         out += [r for r in part if not r.get("draft")]
-        if len(part) < 100:
+        if len(part) < PAGE:
             return out
         page += 1
 
