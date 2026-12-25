@@ -291,6 +291,7 @@ def check(what, ok, text=""):
 
 
 CLOCK = Clock()
+SHELLY_REAL = b.Shelly
 b.time, b.Console, b.Web, b.Hand, b.Shelly, b.Rig = CLOCK, Con, Web, Power, lambda a: Power(), FakeRig
 os.environ["PICO_PORT"] = "/dev/null"
 IMG = tempfile.mkdtemp()
@@ -332,6 +333,34 @@ for what, c, fault, want, word in (
         continue
     code, text = go(c, *SHELLY, **fault)
     check("%s -> %s" % (what, "FAIL" if want == 1 else "SETUP"), code == want and word in text, "%s %s" % (code, text))
+
+
+class Plug(SHELLY_REAL):
+    """Follows only the command number `obey`, `late` seconds after it."""
+    def __init__(self, obey, late=0):
+        self.hub, self.obey, self.late, self.sent, self.out, self.at = None, obey, late, 0, True, None
+
+    def get(self, path, tries=1):
+        if "Set" in path:
+            self.sent += 1
+            if self.sent == self.obey:
+                self.at = CLOCK.t + self.late
+            return {"was_on": self.out}
+        if self.at is not None and CLOCK.t >= self.at:
+            self.out = False
+        return {"output": self.out}
+
+
+for what, plug, word, slow in (("a plug that follows late", Plug(1, 1.5), "off after 1.5 s, 1 command(s)", True),
+                               ("a plug that ignores one command", Plug(2), "off after 3.", True),
+                               ("a plug that never follows", Plug(9), "asked twice", False)):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            plug.off()
+        except b.Setup as x:
+            print(x)
+    check("%s: seen in the log" % what, word in out.getvalue() and (not slow or plug.took > 0.5), out.getvalue())
 code, text = go("p4")
 check("the p4 sweep by hand is refused", code == 2 and "need --cut shelly" in text, text)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")

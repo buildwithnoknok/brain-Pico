@@ -247,28 +247,36 @@ class Shelly:
         """Both supplies at the same moment. The plug comes back by itself after 60 s if this program dies."""
         t = threading.Thread(target=self.usb, args=(False,))
         t.start()
-        said = self.get("/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
-        t.join()
-        self.confirm(False, said)
+        try:
+            self.switch(False, "/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
+        finally:
+            t.join()
 
     def on(self):
-        said = self.get("/rpc/Switch.Set?id=0&on=true", 30)
         self.usb(True)
-        self.confirm(True, said)
+        self.switch(True, "/rpc/Switch.Set?id=0&on=true", 30)
 
-    def confirm(self, on, said):
-        """The plug must say itself that it switched. Its status seems to follow Switch.Set a moment late (25 Dec
-        2026: twice a stop for nothing), so it gets 3 s. Its own words go into the message."""
-        end = time.time() + 3
-        while True:
-            s = self.get("/rpc/Switch.GetStatus?id=0", 5)
-            if s.get("output") is on:
-                return
-            if time.time() > end:
-                break
-            time.sleep(0.1)
-        raise Setup("the plug did not switch %s: Switch.Set said %s, status now %s" % ("on" if on else "off", said, {
-            k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}))
+    def switch(self, on, path, tries):
+        """The plug must say itself that it switched: read for 3 s, then one more command, then stop with its own words.
+        On 25 Dec 2026 it did not follow 2 of about 45 commands; in 24 tries on their own it always did, within 1.1 s.
+        `took` = seconds from the command to the right status: how exactly the moment of a cut is known."""
+        t0, word = time.time(), "on" if on else "off"
+        for n in (1, 2):
+            said = self.get(path, tries)
+            end = time.time() + 3
+            while True:
+                s = self.get("/rpc/Switch.GetStatus?id=0", 5)
+                if s.get("output") is on:
+                    self.took = time.time() - t0
+                    if n > 1 or self.took > 0.5:
+                        print("        plug: %s after %.1f s, %d command(s)" % (word, self.took, n), flush=True)
+                    return
+                if time.time() > end:
+                    break
+                time.sleep(0.05)
+            print("        plug: NOT %s 3 s after command %d: Switch.Set said %s, status now %s" % (word, n, said, {
+                k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}), flush=True)
+        raise Setup("the plug did not switch %s, asked twice" % word)
 
     def wait_on(self, _con):
         time.sleep(6)
@@ -762,9 +770,13 @@ def p4switch(r):
 
 def p4first(r):
     """The bootloader itself notes "started once" in the slot record during the first start of a new image: cuts spread
-    over the first 1.5 s after the reset. No line marks that write, so nothing is proven inside, only spread."""
+    over the first 1.5 s after the reset. No line marks that write, so nothing is proven inside, only spread.
+    This is the only case that trusts the clock: a cut the plug confirmed after more than 0.5 s does not count."""
     lat, _ = latency(r)
-    for i in range(r.a.sweep):
+    i = 0
+    for _ in range(2 * r.a.sweep):
+        if i == r.a.sweep:
+            break
         before = r.look()
         r.load(r.other(before))
         con = r.console("p4first")
@@ -774,9 +786,14 @@ def p4first(r):
         con.ser.write(("import time, microcontroller\nprint('<A>')\ntime.sleep(%f)\nmicrocontroller.reset()\n" % d).encode() + b"\x04")
         con.wait(b"<A>", 10, at)
         since = r.cut(con)
-        r.judge("p4 first start %d" % (i + 1), before, con, since, [r.base, r.good], "%.2f s after the reset" % (lat - d))
+        clear = getattr(r.power, "took", 0) <= 0.5
+        r.judge("p4 first start %d" % (i + 1), before, con, since, [r.base, r.good],
+                "%.2f s after the reset" % (lat - d) if clear else "not counted: moment of the cut unclear")
+        i += clear
         if r.dead():
             return
+    if i < r.a.sweep and not r.bad:
+        raise Setup("p4first: only %d cuts at a known moment, no verdict" % i)
 
 
 def p5(r):
