@@ -36,6 +36,14 @@ KEEP = ("MODULE]", "[fit]", "[boot]", "[maxi] up", "[alert]", "RESCUE]", "[rescu
         "Error", "search ended", "[FW] ", "joined (", "[wifi]", "found")
 
 
+def pico_port():
+    """The brain's console. PICO_SERIAL=<serial> names it; with two Picos and no name: stop, never guess."""
+    found = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00" % os.environ.get("PICO_SERIAL", ""))
+    if len(found) > 1:
+        raise SystemExit("%d Picos on this Pi: name yours with PICO_SERIAL=<serial>" % len(found))
+    return found[0]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode")
@@ -47,6 +55,7 @@ def main():
     o = ap.parse_args()
     if (o.mode == "floor" and not o.min) or (o.mode == "online" and not o.ssid):
         ap.error("floor needs --min, online needs --ssid")
+    pico_port()                          # refuse an unnamed brain before anything is written
     pre = {
         "normal": "",
         "missing": SET + "m['%s']=[1,'i2c']\n" % FAKE + SAVE,
@@ -79,7 +88,7 @@ def main():
     while time.time() - t < o.secs:
         try:
             if p is None:
-                p = serial.Serial(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*")[0], 115200, timeout=0.5)
+                p = serial.Serial(pico_port(), 115200, timeout=0.5)
             out += p.read(400)
         except Exception:
             p = None

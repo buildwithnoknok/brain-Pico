@@ -16,11 +16,19 @@
 #   G2 flag removed + hard reset: hello answers "provisioned" again. The console proof that
 #      code.py kept running (knob loop) is read separately with a serial capture.
 # One result line per run + a final PASS/FAIL count. Needs BENCH_SUDO_PW? No. Never touches files.
-import json, os, socket, subprocess, sys, time
+import glob, json, os, socket, subprocess, sys, time
 
 IP = sys.argv[1]
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
 PICO = os.path.expanduser("~/dev/pico/pico.py")
+
+
+def pico_port():
+    """The brain's console. PICO_SERIAL=<serial> names it; with two Picos and no name: stop, never guess."""
+    found = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00" % os.environ.get("PICO_SERIAL", ""))
+    if len(found) > 1:
+        raise SystemExit("%d Picos on this Pi: name yours with PICO_SERIAL=<serial>" % len(found))
+    return found[0]
 
 
 def rpc(op, args=None, timeout=4.0):
@@ -65,9 +73,9 @@ def reset_soft():
     if not CAPTURE:
         subprocess.run([sys.executable, PICO, "reset"], capture_output=True, timeout=30)
         return
-    import glob, serial, threading
+    import serial, threading
     os.makedirs(CAPTURE, exist_ok=True)
-    port = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0]
+    port = pico_port()
     s = serial.Serial(port, 115200, timeout=0.5)
     s.write(b"\x02\x03\x03")
     time.sleep(0.3)
@@ -113,6 +121,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "guard":
            "open('/settings.toml', 'w').write(t.replace('" + FLAG + "\\n', ''))\n"
            "storage.remount('/', readonly=True)\n"
            "print('FLAG', '" + FLAG + "' in open('/settings.toml').read())\n")
+    pico_port()
     pico(SET)
     reset_soft()
     t, h = wait_hello(45)
@@ -127,6 +136,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "guard":
     sys.exit(0 if res["pass"] else 1)
 
 ok = 0
+pico_port()                              # refuse an unnamed brain before anything is written
 for n in range(1, RUNS + 1):
     time.sleep(20)                       # let a freshly booted product settle before Ctrl-C
     set_out = ""
