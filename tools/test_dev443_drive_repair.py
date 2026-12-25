@@ -411,6 +411,8 @@ for board in sys.argv[1:] or sorted(BOARDS):
             c = d.tree()["/data/p0/product.py"][0]
             o = BLK + (2 * c if d.bits == 16 else c * 3 // 2) + 4
             d.f[o:o + 300] = bytes(300)
+        elif how == "table":                               # all of it, as pico_flash_backup.py damage fat
+            d.f[BLK:BLK * d.root] = bytes(BLK * (d.root - 1))
         elif how == "cross":                               # two files on one cluster, no chain broken
             a, b = d.tree()["/data/p0/product.py"], d.tree()["/data/fw_knob.bin"]
             d.entry("/data/p0/product.py", b[0], min(a[1], b[1]))
@@ -427,9 +429,9 @@ for board in sys.argv[1:] or sorted(BOARDS):
                 and nk.store().get(env["WIFI_STORE_KEY"]) == WIFI and nk.store().get(nk.OWN_SETTINGS_KEY) is None
                 and b"open-sesame" not in bytes(nvm))
 
-    for how in ("fat", "cross", "folder"):
+    for how in ("table", "fat", "cross", "folder"):
         for what, img, settings in (("default settings", plain, DEFAULT), ("own settings", maker, MAKER_LINES)):
-            if how == "fat":
+            if how in ("table", "fat"):
                 d = Drive(hurt(img, how))
                 if d.read("/settings.toml") not in (DEFAULT, MAKER):
                     settings = DEFAULT                     # they were lost with the tables, before the repair
