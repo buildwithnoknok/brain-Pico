@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Signing tools (no brain change) - 2026-12-25
+
+- DEV-438 - `nk_sign.py sign` shows the whole file first (for `keys` the number and both new key ids), refuses a file that
+  does not fit the kind, asks for `SIGN`, and only then for the passphrase. `sign`, `catalog` and `keygen` need a person at a
+  keyboard. Test keys have their own way: `sign ... --test-key` asks nothing and takes only a key without a passphrase.
+  `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
+  without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
+
 ## code.py 0.99.2, noknok_image_step 1.0.1 - 2026-12-24
 
 - DEV-436 - **new brain software that cannot read the saved WiFi data falls back.** Its self-test took the brain for

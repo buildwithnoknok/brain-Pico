@@ -208,7 +208,8 @@ def steps(release, tags, sha, lacks):
     out += ["1. **Test it.** Install the images on bench brains (brain-Pico `tools/image/README.md`).",
             "2. **Sign it** (only the owner of the release key, on their own computer, never in CI or an agent session):", "",
             "   ```", "   python tools/signing/nk_sign.py sign <release key.pem> release %s" % path, "   ```", "",
-            "   The sha256 it shows must be `%s`." % sha,
+            "   It shows the whole record first. Compare the sha256: it must be `%s`." % sha,
+            "   Only then type `SIGN` and the passphrase. Any other answer signs nothing.",
             "3. **Check it:** `python -I tools/image/release_candidate.py verify <this folder>` must say PASS.",
             "4. **Publish the images** (after the owner's go). `--latest=false` keeps the Pico recovery links working:", "", "   ```"]
     out += ["   gh release create %s --repo buildwithnoknok/brain-Pico --target %s --latest=false --title \"noknok %s: %s\" "

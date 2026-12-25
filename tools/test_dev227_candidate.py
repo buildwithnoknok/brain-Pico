@@ -162,7 +162,7 @@ def main():
     code, text = verify("--test-key", pub)
     check("not signed yet: refused", code == 1 and "not signed" in text, text)
     with contextlib.redirect_stdout(io.StringIO()):
-        nk_sign.sign(str(T / "release.pem"), "release", str(path), "only for this run")
+        nk_sign.sign(str(T / "release.pem"), "release", str(path), "only for this run", ask=lambda q: "SIGN")
     code, text = verify("--test-key", pub)
     check("signed: PASS", code == 0, text)
     code, text = verify()

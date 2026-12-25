@@ -340,7 +340,7 @@ gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0
 |---|---|---|
 | 1 | GitHub | builds the images from the commit, twice; assembles the artifact `noknok-candidate` (`release_candidate.py make`) |
 | 2 | agent | tests the images on bench brains |
-| 3 | the owner of the release key | signs `release.json` on their own computer (`nk_sign.py sign`) |
+| 3 | the owner of the release key | signs `release.json` on their own computer (`nk_sign.py sign`): compares the sha256, then types `SIGN` and the passphrase |
 | 4 | agent | `python -I tools/image/release_candidate.py verify <folder>`: files and signature, with the brain's own check |
 | 5 | agent, after the owner's go | publishes the images as GitHub releases, then record + signature + `newest.json` in Ecosystem |
 
