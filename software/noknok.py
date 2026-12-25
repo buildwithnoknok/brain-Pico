@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.58.3"   # 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.58.4"   # 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -1778,6 +1778,7 @@ class Conductor:
 
     ENUM_ADDR  = 0x7F
     NEWCOMER_GRACE_MS = 300   # DEV-388: quiet listened after the last expected module
+    KNOCK_BY_S = 2.9          # DEV-415: ... but at least until this long after a hard reset (a module knocks within 2.8 s)
     ASSIGN_REG = 0x1D
 
     TYPE_BUZZER    = 0x01
@@ -3095,18 +3096,19 @@ class Conductor:
                          - set(self._unknown)) if learned else None
         t_sweep       = time.monotonic()
         # Once every expected module has answered, listen only NEWCOMER_GRACE_MS of
-        # quiet more: a module added since (already knocking at 0x7F - on a cold boot
-        # every module knocks within 2.8 s, before the brain gets here) is still taken
-        # in. A newcomer that knocks later is the known limit until T10 (H6).
+        # quiet more: a module added since is still taken in. On a cold boot every module knocks
+        # within 2.8 s of getting power; an image that starts without CircuitPython's safe-mode wait
+        # (DEV-415) can be here earlier, so listen at least until KNOCK_BY_S. No effect later on.
+        knock_until = self.KNOCK_BY_S if learned else 0
         if learned and not expected:
             no_resp_limit = self.NEWCOMER_GRACE_MS
             _print("  all %d expected module(s) restored" % len(_active_expected(act, "i2c")))
 
-        while (any(q < no_resp_limit for q in quiet_ms.values())
+        while ((any(q < no_resp_limit for q in quiet_ms.values()) or time.monotonic() < knock_until)
                and time.monotonic() < deadline):
 
             for bus_name, bus in buses:
-                if quiet_ms[bus_name] >= no_resp_limit:
+                if quiet_ms[bus_name] >= no_resp_limit and time.monotonic() >= knock_until:
                     continue                    # this bus is done; keep polling the other
 
                 buf = self._read(self.ENUM_ADDR, 10, bus)
