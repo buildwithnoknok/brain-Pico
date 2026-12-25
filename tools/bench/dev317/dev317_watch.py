@@ -12,8 +12,13 @@
 #   4 = the test channel was not reachable (X035 stage-1 index fetch failed / not listed)
 import glob, re, sys, time
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 N = float(sys.argv[1]) if len(sys.argv) > 1 else 540
 s = None
 buf = ""
@@ -23,7 +28,7 @@ def port():
     global s
     while s is None:
         try:
-            s = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.3)
+            s = serial.Serial(picoport.ports()[0], 115200, timeout=0.3)
         except Exception:
             time.sleep(0.2)
     return s

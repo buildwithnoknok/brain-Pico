@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Bench tools (no brain change) - 2026-12-25
+
+- DEV-442 - **bench scripts no longer take the first Pico they find.** `tools/pico.py` holds one rule: with two Picos
+  and no `PICO_SERIAL` it stops, and a script stays on its board while that board resets. New: `pico.py serial` for shell
+  scripts. Breaking: only on a host with two Picos, where the name is now required. A copied bench script needs the
+  current `pico.py`.
+
 ## Image check (no brain change) - 2026-12-25 (3)
 
 - DEV-440 - **a red image check reaches somebody.** When the job `brain-images` fails, it opens one issue in this repository

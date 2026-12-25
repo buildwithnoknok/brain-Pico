@@ -31,7 +31,11 @@ scripts. Nothing here ships to a customer brain. MIT, like the rest of this repo
 
 Rules that cost time to learn:
 - Only **one** program may read the Pico's serial port at a time (pico.py, a listener, Thonny).
-- Find the port by id (`/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00`): a WCH-LinkE also has a serial port.
+- Find the port by id, never `ttyACM*`: a WCH-LinkE also has a serial port.
+- **Two Picos on one host: name yours with `PICO_SERIAL=<serial>`.** Without a name the scripts and `pico.py` stop
+  instead of guessing (DEV-442). A new script asks `tools/pico.py` (`import pico as picoport`, `picoport.ports()`),
+  a shell script `python3 pico.py serial`; it never globs for a Pico itself (`tools/test_pico_port.py` checks).
+  A copied script needs the current `pico.py` beside it or in `~/dev/pico`.
 - After a power-on a brain needs ~25 s before the product runs; leave the console alone until then.
 - Keep logs and backups in `~/` on the Pi, not `/tmp` (wiped on reboot).
 - `wifi.json` holds a real WiFi password: never print it, delete host copies after a test.

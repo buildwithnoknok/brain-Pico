@@ -11,6 +11,7 @@
 #   pico.py put  <local> [<remote>]   copy a file onto the Pico's filesystem
 #   pico.py ls   [<dir>]              list the Pico's filesystem
 #   pico.py reset                     soft-reboot (Ctrl-D) so code.py runs again
+#   pico.py serial                    print the board's name (for shell scripts)
 #
 # Uses CircuitPython's raw-REPL mode (the same protocol Thonny/mpremote use):
 #   Ctrl-C  interrupt whatever is running (code.py)
@@ -33,28 +34,64 @@
 
 import os, sys, time, glob, signal, serial
 
-# PICO_SERIAL=<serial> picks one board when several Picos are plugged in (else the first found).
+# WHICH BOARD (DEV-442, the one rule for every bench script: use brain_port()/ports() below):
+# PICO_SERIAL=<serial> names it. Without a name there must be exactly one Pico: with two, stop, never guess.
+# The first board picked is remembered in PICO_SERIAL, so a script (and the pico.py calls it makes) never
+# moves to another Pico while its own is resetting.
 # PICO_PORT=<path> (or PICO_SERIAL=/<absolute path>) uses that port as is: ESP32-S3 brain on a UART adapter, or the
 # S3 rig's console keeper pty link (DEV-350, e.g. /home/agents/s3rig/console).
-PORT_GLOB = '/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00' % ('' if os.environ.get('PICO_SERIAL', '').startswith('/') else os.environ.get('PICO_SERIAL', ''))
+PORT_DIR  = '/dev/serial/by-id/'
 BAUD      = 115200
 
 CTRL_A, CTRL_B, CTRL_C, CTRL_D = b'\x01', b'\x02', b'\x03', b'\x04'
 
 
-def find_port():
+def _ambiguous(hits, pattern):
+    msg = '%d boards match %s:\n  %s\nName yours with PICO_SERIAL=<serial>' % (len(hits), pattern, '\n  '.join(hits))
+    # Printed as well: Python ends a background thread on SystemExit without saying anything.
+    print(msg, file=sys.stderr, flush=True)
+    sys.exit(2)
+
+
+def brain_port(any_device=False):
+    """The brain's console port, or None while it is not there. Never guesses between two boards.
+    any_device=True: match PICO_SERIAL against every serial device (a brain on a USB-UART adapter)."""
     # DEV-326: a board on a USB-UART adapter (ESP32-S3 brain, UART0 console) has no Pico by-id name.
     # PICO_PORT=/dev/serial/by-id/... (or PICO_SERIAL given as a full /dev/ path, so rig profiles of
     # the app-flow runner work unchanged) names the port directly.
-    direct = os.environ.get('PICO_PORT') or (os.environ.get('PICO_SERIAL', '') if os.environ.get('PICO_SERIAL', '').startswith('/') else '')
+    name = os.environ.get('PICO_SERIAL', '')
+    direct = os.environ.get('PICO_PORT') or (name if name.startswith('/') else '')
     if direct:
-        if not os.path.exists(direct):
-            sys.exit('serial port %s not found - is the USB-UART adapter plugged in?' % direct)
-        return direct
-    hits = glob.glob(PORT_GLOB)
+        return direct if os.path.exists(direct) else None
+    if any_device and not name:
+        sys.exit('name the board: PICO_SERIAL=<serial>')
+    pattern = PORT_DIR + ('*%s*' % name if any_device else 'usb-Raspberry_Pi_Pico*%s-if00' % name)
+    hits = sorted(glob.glob(pattern))
+    if any_device:
+        hits = [h for h in hits if '-if00' in h] or hits     # one board may list a second interface
+    if len(hits) > 1:
+        _ambiguous(hits, pattern)
     if not hits:
-        sys.exit('no Pico serial port found (%s) — is it plugged into the Pi?' % PORT_GLOB)
+        return None
+    if not name:
+        # usb-Raspberry_Pi_Pico_2_W_<serial>-if00: remember the serial, not the path (the model part can change)
+        os.environ['PICO_SERIAL'] = hits[0].rsplit('-if', 1)[0].rsplit('_', 1)[-1]
     return hits[0]
+
+
+def ports(any_device=False):
+    """brain_port() as a list ([] or one port), the drop-in for glob.glob() in the bench scripts."""
+    p = brain_port(any_device)
+    return [p] if p else []
+
+
+def find_port():
+    """The brain's console port; stops with a message when it is not there."""
+    p = brain_port()
+    if not p:
+        sys.exit('no Pico serial port found (PICO_SERIAL=%r, PICO_PORT=%r) - is it plugged into the Pi?'
+                 % (os.environ.get('PICO_SERIAL', ''), os.environ.get('PICO_PORT', '')))
+    return p
 
 
 class Pico:
@@ -266,6 +303,12 @@ def main(argv):
         print(__doc__ or 'usage: pico.py run|exec|put|ls|reset ...')
         return 2
     cmd, args = argv[1], argv[2:]
+    if cmd == 'serial':
+        # For shell scripts: PICO_SERIAL=$(python3 pico.py serial) || exit 2. Prints the board's name, or
+        # nothing when no Pico is there (a power-cycle script must still run then). Exit 2 with two Picos.
+        ports()
+        print(os.environ.get('PICO_SERIAL', ''))
+        return 0
     p = Pico()
 
     def _leave_raw(signum, frame):

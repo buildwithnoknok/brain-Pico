@@ -10,18 +10,20 @@ import re
 import statistics
 import sys
 import time
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 
 def log(path):
-    import glob
     import serial
-    pat = "/dev/serial/by-id/*%s*" % os.environ["PICO_SERIAL"]
     with open(path, "a", buffering=1) as f:
         while True:
             try:
-                s = serial.Serial(glob.glob(pat)[0], 115200, timeout=1)
+                s = serial.Serial(picoport.ports(any_device=True)[0], 115200, timeout=1)
                 f.write("%.1f == port open\n" % time.time())
                 while True:
                     ln = s.readline()

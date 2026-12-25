@@ -19,12 +19,16 @@
 # pyserial. Reserve the rig first. Logs: ~/dev199/<mode>.log
 import glob, os, re, subprocess, sys, threading, time
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "same"
 LIMIT = float(os.environ.get("SECONDS_CAP", "180"))
 PICO = os.path.expanduser(os.environ.get("PICO_PY", "~/dev/pico/pico.py"))
 OUT = os.path.expanduser("~/dev199")
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 os.makedirs(OUT, exist_ok=True)
 BENCH_LINE = "# dev199 bench: this copy differs from the published one"
 
@@ -57,7 +61,7 @@ if MODE == "changed" and not before["bench_line"]:
 pico("import microcontroller as m; m.nvm[0] = 0xC3; m.nvm[23] = 0xBB")
 
 log_path = os.path.join(OUT, MODE + ".log")
-s = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.5)
+s = serial.Serial(picoport.ports()[0], 115200, timeout=0.5)
 s.write(b"\x02\x03\x03")
 time.sleep(0.3)
 s.write(b"\x04")                         # soft reboot: keeps the strikes -> parked

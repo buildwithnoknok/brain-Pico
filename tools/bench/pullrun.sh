@@ -7,9 +7,11 @@
 # Log: ~/bob/pullrun.log (one line per round) and ~/bob/pr/r_<n>.txt. Tally at the end.
 ROUNDS=${1:-5}; MIN=${2:-0.05}; MAX=${3:-1.8}   # MIN/MAX: random delay AFTER the PR START marker
 cd /home/noknok/dev/pico || exit 1
+# Which Pico is mine (DEV-442, tools/pico.py): two Picos and no PICO_SERIAL = stop, never guess.
+PICO_SERIAL=$(python3 pico.py serial) || exit 2; export PICO_SERIAL
 mkdir -p ~/bob/pr; : > ~/bob/pullrun.log
 usb() { echo "$BENCH_SUDO_PW" | sudo -S /usr/sbin/uhubctl -l 2 -a "$1" >/dev/null 2>&1; }
-wait_port() { i=0; while [ $i -lt 40 ]; do ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00 >/dev/null 2>&1 && return 0; i=$((i+1)); sleep 1; done; return 1; }
+wait_port() { i=0; while [ $i -lt 40 ]; do ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*"$PICO_SERIAL"-if00 >/dev/null 2>&1 && return 0; i=$((i+1)); sleep 1; done; return 1; }
 classify() { for t in 1 2 3 4; do o=$(timeout 40 python3 pico.py run pr_check.py 30 2>&1 | grep "PR STATE"); [ -n "$o" ] && { echo "$o"; return; }; sleep 4; done; echo "PR STATE unreadable"; }
 n=0; hit=0; clean=0; early=0; parked=0; brick=0; old=0; new=0
 while [ $n -lt $ROUNDS ]; do

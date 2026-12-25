@@ -17,11 +17,15 @@
 # must stay online during the AP-off (another AP, or LAN), else the probes say nothing.
 import glob, json, os, sys, threading, time, urllib.request
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 MIN = float(sys.argv[2]) if len(sys.argv) > 2 else 40
 OUT = os.path.expanduser(sys.argv[3] if len(sys.argv) > 3 else "~/dev168")
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -42,7 +46,7 @@ def console():
     s, bol = None, True
     while True:
         if s is None:
-            p = glob.glob(PORT)
+            p = picoport.ports()
             try:
                 s = serial.Serial(p[0], 115200, timeout=0.2) if p else None
             except Exception:

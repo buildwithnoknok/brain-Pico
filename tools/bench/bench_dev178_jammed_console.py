@@ -13,6 +13,12 @@
 # Run on the bench Pi with nothing else on the console (reserve the rig: ~/BENCH_IN_USE).
 import glob, json, socket, sys, time
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 MIN = float(sys.argv[2]) if len(sys.argv) > 2 else 10.0
@@ -40,7 +46,7 @@ def rpc(op, args=None, timeout=4):
 
 import os
 BASELINE = os.environ.get("DEV178_BASELINE") == "1"    # same traffic, console NOT opened
-port = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0]
+port = picoport.ports()[0]
 con = None
 if not BASELINE:
     con = serial.Serial(port, 115200, timeout=0.2)  # opens with DTR on: the brain sees a host

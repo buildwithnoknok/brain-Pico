@@ -21,12 +21,16 @@
 #   python3 tools/bench/bench_dev305_hub_visit.py            (log: ~/dev305/boot.log)
 import glob, os, re, subprocess, sys, time
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 UIDS = sys.argv[1:] or ["cdab03263abc0a8e", "cdabc35528beb8bf"]
 SECONDS = float(os.environ.get("SECONDS_CAP", "170"))
 PICO = os.path.expanduser(os.environ.get("PICO_PY", "~/dev/pico/pico.py"))
 OUT = os.path.expanduser("~/dev305")
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 os.makedirs(OUT, exist_ok=True)
 
 ARM = """import microcontroller, noknok
@@ -64,7 +68,7 @@ def capture(seconds, logpath):
         while time.time() < end:
             try:
                 if p is None:
-                    p = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.2)
+                    p = serial.Serial(picoport.ports()[0], 115200, timeout=0.2)
                     out.write(time.strftime("%T") + " == port open\n")
                 buf += p.read(512)
                 while b"\n" in buf:

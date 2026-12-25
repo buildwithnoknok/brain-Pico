@@ -17,6 +17,11 @@
 #      code.py kept running (knob loop) is read separately with a serial capture.
 # One result line per run + a final PASS/FAIL count. Needs BENCH_SUDO_PW? No. Never touches files.
 import glob, json, os, socket, subprocess, sys, time
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -24,11 +29,8 @@ PICO = os.path.expanduser("~/dev/pico/pico.py")
 
 
 def pico_port():
-    """The brain's console. PICO_SERIAL=<serial> names it; with two Picos and no name: stop, never guess."""
-    found = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00" % os.environ.get("PICO_SERIAL", ""))
-    if len(found) > 1:
-        raise SystemExit("%d Picos on this Pi: name yours with PICO_SERIAL=<serial>" % len(found))
-    return found[0]
+    """The brain's console (pico.py: never guesses between two boards)."""
+    return picoport.ports()[0]
 
 
 def rpc(op, args=None, timeout=4.0):

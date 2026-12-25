@@ -9,10 +9,16 @@
 # product (reset the brain afterwards). Needs the console (no other listener).
 import glob, json, socket, sys, threading, time
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 BG = sys.argv[2] if len(sys.argv) > 2 else "settings"
-con = serial.Serial(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0], 115200, timeout=0.2)
+con = serial.Serial(picoport.ports()[0], 115200, timeout=0.2)
 con.read(5000)
 
 

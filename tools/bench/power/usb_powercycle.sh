@@ -12,6 +12,9 @@
 OFF=${1:-3}; HUB=${2:-2}; PORT=${3:-}
 UHUB=$(command -v uhubctl || ls /usr/sbin/uhubctl 2>/dev/null)
 [ -z "$UHUB" ] && { echo "FAIL: uhubctl not found"; exit 1; }
+# Which Pico is mine (DEV-442, tools/pico.py): two Picos and no PICO_SERIAL = stop, never guess.
+PICO_PY=$(dirname "$0")/../../pico.py; [ -f "$PICO_PY" ] || PICO_PY=$HOME/dev/pico/pico.py
+PICO_SERIAL=$(python3 "$PICO_PY" serial) || exit 2; export PICO_SERIAL
 sudo_() { if [ -n "$BENCH_SUDO_PW" ]; then printf '%s\n' "$BENCH_SUDO_PW" | sudo -S -p '' "$@"; else sudo -n "$@"; fi; }
 P=""; [ -n "$PORT" ] && P="-p $PORT"
 echo "uhubctl -l $HUB $P  off_time=${OFF}s  $(date '+%F %T')"
@@ -21,7 +24,7 @@ echo "serial during off: $(ls /dev/serial/by-id/ 2>/dev/null | tr '\n' ' ')"
 echo "--- power ON ---"; sudo_ "$UHUB" -l "$HUB" $P -a on 2>&1 | tail -n 3
 i=0
 while [ $i -lt 30 ]; do
-  if ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00 >/dev/null 2>&1; then echo "BACK after ${i}s"; exit 0; fi
+  if ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*"$PICO_SERIAL"-if00 >/dev/null 2>&1; then echo "BACK after ${i}s"; exit 0; fi
   i=$((i+1)); sleep 1
 done
 echo "FAIL: Pico serial port not back after 30 s"; exit 2

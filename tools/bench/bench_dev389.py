@@ -24,6 +24,12 @@ import subprocess
 import time
 
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 PICO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico.py")
 FAKE, FAKE2 = "cdab000000000001", "cdab000000000002"
@@ -37,11 +43,8 @@ KEEP = ("MODULE]", "[fit]", "[boot]", "[maxi] up", "[alert]", "RESCUE]", "[rescu
 
 
 def pico_port():
-    """The brain's console. PICO_SERIAL=<serial> names it; with two Picos and no name: stop, never guess."""
-    found = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*%s-if00" % os.environ.get("PICO_SERIAL", ""))
-    if len(found) > 1:
-        raise SystemExit("%d Picos on this Pi: name yours with PICO_SERIAL=<serial>" % len(found))
-    return found[0]
+    """The brain's console (pico.py: never guesses between two boards)."""
+    return picoport.ports()[0]
 
 
 def main():

@@ -13,6 +13,12 @@
 import argparse, glob, json, os, statistics, subprocess, sys, time, urllib.request
 import serial
 from serial.tools import list_ports
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+if not any(x.startswith("--port") for x in sys.argv):
+    picoport.ports()  # pins the board now
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--runs", type=int, default=10)
@@ -30,7 +36,6 @@ OUT = os.path.join(HERE, ("soft_" if a.soft else "cold_") + time.strftime("%H%M%
 os.makedirs(OUT)
 if os.name == "posix":
     os.chmod(OUT, 0o777)
-PAT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 
 
 def port():
@@ -39,7 +44,7 @@ def port():
         if a.port.upper().startswith("COM"):
             return a.port if a.port.upper() in [p.device.upper() for p in list_ports.comports()] else None
         return a.port if os.path.exists(a.port) else None
-    hits = glob.glob(PAT)
+    hits = picoport.ports()
     return hits[0] if hits else None
 
 

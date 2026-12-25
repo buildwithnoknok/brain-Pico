@@ -23,6 +23,10 @@ import threading
 import time
 
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
 
 HOME_CON, IFACE, CON = "KK-MSK", "wlan0", "sam418"
 AP_IP = "192.168.4.1"
@@ -51,7 +55,7 @@ def reader(stop):
             s = serial.Serial(None, 115200, timeout=0.5)
             if S3:                              # these lines reset an ESP32
                 s.dtr = s.rts = False
-            s.port = glob.glob("/dev/serial/by-id/*%s*" % ser_id)[0]
+            s.port = picoport.ports(any_device=True)[0]
             s.open()
             if S3:
                 s.write(b"\x02"); time.sleep(0.5); s.write(b"\x03\x03"); time.sleep(3)
