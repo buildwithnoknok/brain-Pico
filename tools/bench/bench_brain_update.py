@@ -247,14 +247,21 @@ class Shelly:
         """Both supplies at the same moment. The plug comes back by itself after 60 s if this program dies."""
         t = threading.Thread(target=self.usb, args=(False,))
         t.start()
-        self.get("/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
+        said = self.get("/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
         t.join()
-        if self.get("/rpc/Switch.GetStatus?id=0", 5)["output"]:
-            raise Setup("the plug did not switch off")
+        self.confirm(False, said)
 
     def on(self):
-        self.get("/rpc/Switch.Set?id=0&on=true", 30)
+        said = self.get("/rpc/Switch.Set?id=0&on=true", 30)
         self.usb(True)
+        self.confirm(True, said)
+
+    def confirm(self, on, said):
+        """The plug must say itself that it switched. Its own words go into the message (25 Dec 2026: once it did not)."""
+        s = self.get("/rpc/Switch.GetStatus?id=0", 5)
+        if s.get("output") is not on:
+            raise Setup("the plug did not switch %s: Switch.Set said %s, status now %s" % ("on" if on else "off", said, {
+                k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}))
 
     def wait_on(self, _con):
         time.sleep(6)
