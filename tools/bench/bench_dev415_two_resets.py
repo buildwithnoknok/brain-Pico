@@ -22,6 +22,7 @@
 # Result 25 Dec 2026, S3-Zero, image 0.99.2: plain 0/20, early 20/20, dip 20/20 in "user" safe mode, dark for 2 min.
 #
 # Writes nothing to the drive. The dip case makes safemode.py count in nvm[6]; nvm[0:64] is put back at the end.
+# The saved event history (Store "events", 30 lines) is NOT put back: the dip case fills it with [SAFE] BROWNOUT lines.
 import os
 import re
 import sys
