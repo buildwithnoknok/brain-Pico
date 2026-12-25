@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # bench_brain_update.py - DEV-229: real power cuts and failures while a brain replaces its own software (ADR-009).
-# Run on a real ESP32-S3-Zero on 25 Dec 2026: nowifi p7 p9 p11 p12 p13. NOT yet: every case that cuts power (dark, p1 to p5)
-# and the Pico 2 W; only their logic is tested (tools/test_bench_brain_update.py). Start those with `dark`.
+# Run on a real ESP32-S3-Zero on 25 Dec 2026: dark nowifi p3 p5 p7 p9 p11 p12 p13. p1, p2 and p4switch aim again since then
+# (the S3 lives on for 4.3 s after the plug is off): NOT yet run on a board with that, nor anything on the Pico 2 W.
 # Runs on the Linux bench host (Pi). The cases are T-BRAIN-111 to 122 and 178 to 180 in the QA-Testing catalog.
 #
 #   PICO_PORT=<console> python3 bench_brain_update.py CASES --images DIR --url http://<this host>:8099 --cut WAY [...]
@@ -525,21 +525,40 @@ def again(text, s):
     return [("[upd] get" in text, "the download was not started again")]
 
 
+def cut_in_download(r, name, sent, rate):
+    """Start an update and give the cut command when the part `sent` (0 to 1) of the image is out. `rate` bytes/s."""
+    hit = []
+    r.web.rate = rate
+    before, con, start = r.start_release(name)
+    r.web.at = (min(1.0, max(0.005, sent)), lambda: hit.append(1))
+    end = time.time() + 300
+    while not hit and time.time() < end:
+        time.sleep(0.01)
+    if not hit:
+        con.close()
+        raise Setup("the download did not reach %d %%" % (sent * 100))
+    return before, con, start
+
+
 def p1(r):
-    r.web.rate = 20000 if r.a.cut == "hand" else 60000      # 85 s or 30 s for one image
+    """The S3's supply keeps it alive for seconds after the plug is off (4.3 s on 25 Dec 2026): the command comes
+    earlier by that time. A download that was complete before the power was gone does not count."""
+    lat = latency(r)[0] if r.a.cut == "shelly" else 0
+    rate = 20000                                             # 85 s for one image: 4.3 s are 5 %
+    lead = lat * rate / os.path.getsize(os.path.join(r.a.images, "good.bin"))
     for part in (0.10, 0.50, 0.99) * r.a.rounds:
-        hit = []
-        before, con, _ = r.start_release("p1")
-        r.web.at = (part, lambda: hit.append(1))
-        end = time.time() + 300
-        while not hit and time.time() < end:
-            time.sleep(0.01)
-        if not hit:
+        for shift in (0, 0.02, 0.04):
+            before, con, start = cut_in_download(r, "p1", part - lead - shift, rate)
+            since = r.cut(con)
+            r.web.rate = None
+            if b"[upd] downloaded and checked" not in con.buf[start:since]:
+                break
+            print("        not counted: the download was complete before the power was gone", flush=True)
             con.close()
-            raise Setup("the download did not reach %d %%" % (part * 100))
-        since = r.cut(con)
+            r.to_base()
+        else:
+            raise Setup("no cut inside the download at %d %%" % (part * 100))
         r.judge("p1 download %d %%" % (part * 100), before, con, since, [r.good], "download repeated", again)
-    r.web.rate = None
 
 
 def at_marker(r, name, marker, delays, want, extra=None, proof=None):
@@ -563,7 +582,32 @@ def at_marker(r, name, marker, delays, want, extra=None, proof=None):
 
 
 def p2(r):
-    at_marker(r, "p2", b"[upd] downloaded and checked", [0, 0.3, 0.6, 1.0, 1.5] * r.a.rounds, [r.base, r.good])
+    """Between "downloaded and checked" and the restart (about 0.6 s). The console proves where the power was gone; the
+    aim follows. Counts: 5 cuts inside per --rounds, at least 3."""
+    lat = latency(r)[0] if r.a.cut == "shelly" else 0
+    rate = 60000
+    long = os.path.getsize(os.path.join(r.a.images, "good.bin")) / rate
+    offs, bias, tally = [0.05, 0.15, 0.3, 0.4, 0.5] * r.a.rounds, 0.0, {"early": 0, "inside": 0, "late": 0}
+    for _ in range(3 * len(offs)):
+        if tally["inside"] == len(offs):
+            break
+        wait = offs[tally["inside"]] + bias - lat            # after the last byte; mostly negative = before it
+        before, con, start = cut_in_download(r, "p2", 1 + min(0, wait) / long, rate)
+        time.sleep(max(0, wait))
+        since = r.cut(con)
+        r.web.rate = None
+        was = con.buf[start:since]
+        at = was.find(b"[upd] downloaded and checked")
+        after = was[at:].replace(b"rst:0x1 (POWERON", b"")
+        where = "early" if at < 0 else "late" if b"rst:0x" in after else "inside"
+        tally[where] += 1
+        bias += {"early": 0.2, "inside": 0, "late": -0.2}[where]
+        r.judge("p2 check and switch", before, con, since, [r.base, r.good], "power gone: %s" % where)
+        if r.dead():
+            return
+    print("        p2: %s" % tally, flush=True)
+    if tally["inside"] < 3 and not r.bad:
+        raise Setup("p2: only %d cuts proven between the check and the restart, no verdict" % tally["inside"])
 
 
 def p3(r):
@@ -660,12 +704,13 @@ def p4switch(r):
     after it, so "inside" here means inside switch(), not surely inside the write."""
     code = LOAD
     lat, spread = latency(r)
+    ahead = lat + 1                                 # the brain waits this long: the cut command needs its time
 
     def begin(new):
         con = r.console("p4switch")
         stop_program(con)
         at = con.mark()
-        con.ser.write((code % (True, r.a.url + "/" + new, "print('<B>')\ndualbank.switch()\nprint('<E>')\ntime.sleep(60)")).encode()
+        con.ser.write((code % (True, r.a.url + "/" + new, "print('<B>')\ntime.sleep(%.2f)\nprint('<S>')\ndualbank.switch()\nprint('<E>')\ntime.sleep(60)" % ahead)).encode()
                       + b"\x04")
         at = con.wait(b"<B>", 300, at)
         if at is None:
@@ -676,23 +721,26 @@ def p4switch(r):
     con, at = begin(new)
     t = time.time()
     end = con.wait(b"<E>", 60, at)
-    long = time.time() - t
+    long = time.time() - t                          # with the wait
     con.close()
     if end is None:
         raise Setup("switch() did not end")
-    print("        switch() takes %.2f s" % long, flush=True)
-    tally = {"inside": 0, "after": 0}
+    print("        switch() takes %.2f s" % (long - ahead), flush=True)
+    tally = {"before": 0, "inside": 0, "after": 0}
     for i in range(r.a.sweep):
         before = r.look()
         con, at = begin(r.other(before))
         time.sleep(max(0, long - lat + random.uniform(-0.3 - spread, 0.1 + spread)))
         since = r.cut(con)
-        where = "after" if b"<E>" in con.buf[at:since] else "inside"
+        was = con.buf[at:since]
+        where = "after" if b"<E>" in was else "inside" if b"<S>" in was else "before"
         tally[where] += 1
         r.judge("p4 switch %d" % (i + 1), before, con, since, [r.base, r.good], "cut %s switch()" % where)
         if r.dead():
             return
     print("        p4 switch: %s" % tally, flush=True)
+    if tally["inside"] < 3 and not r.bad:
+        raise Setup("p4switch: only %d cuts proven inside switch(), no verdict" % tally["inside"])
 
 
 def p4first(r):
