@@ -1,0 +1,35 @@
+From 609d9a99115093571a31e5778df9389332808f0d Mon Sep 17 00:00:00 2001
+From: noknok <github@noknok.app>
+Date: Fri, 25 Dec 2026 03:49:20 +0100
+Subject: [PATCH] cyw43-driver: WPA2 access point without the WPA1 element
+
+Reason: DEV-428. cyw43_ll_wifi_ap_init() turned on WPA1 and WPA2 for CYW43_AUTH_WPA2_AES_PSK, so the
+protected setup hotspot also announced WPA-PSK-CCMP. WPA2 AES now means WPA2 only. WPA1 + WPA2 is
+still there under its own name, CYW43_AUTH_WPA2_MIXED_PSK. CircuitPython always asks for WPA2_AES_PSK.
+The file is in the submodule lib/cyw43-driver (adafruit/cyw43-driver a117ced).
+
+Test: Android scan of the protected hotspot shows no WPA-PSK entry, and a phone still joins
+(NOT RUN YET, 25 Dec 2026).
+Upstream: not offered yet; georgerobotics/cyw43-driver has the same line.
+---
+ ports/raspberrypi/lib/cyw43-driver/src/cyw43_ll.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/ports/raspberrypi/lib/cyw43-driver/src/cyw43_ll.c b/ports/raspberrypi/lib/cyw43-driver/src/cyw43_ll.c
+index 7ebdeeb..f538c73 100644
+--- a/ports/raspberrypi/lib/cyw43-driver/src/cyw43_ll.c
++++ b/ports/raspberrypi/lib/cyw43-driver/src/cyw43_ll.c
+@@ -2408,7 +2408,9 @@ int cyw43_ll_wifi_ap_init(cyw43_ll_t *self_in, size_t ssid_len, const uint8_t *s
+         uint32_t val = 0;
+         if (auth == CYW43_AUTH_WPA_TKIP_PSK) {
+             val = CYW43_WPA_AUTH_PSK;
+-        } else if (auth == CYW43_AUTH_WPA2_AES_PSK || auth == CYW43_AUTH_WPA2_MIXED_PSK) {
++        } else if (auth == CYW43_AUTH_WPA2_AES_PSK) {
++            val = CYW43_WPA2_AUTH_PSK;
++        } else if (auth == CYW43_AUTH_WPA2_MIXED_PSK) {
+             val = CYW43_WPA_AUTH_PSK | CYW43_WPA2_AUTH_PSK;
+         } else if (auth == CYW43_AUTH_WPA3_SAE_AES_PSK) {
+             val = CYW43_WPA3_AUTH_SAE_PSK;
+-- 
+2.54.0.windows.1
+

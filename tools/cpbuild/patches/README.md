@@ -15,4 +15,5 @@ flashed again (board setting `CIRCUITPY_DUALBANK_RETRY_INVALID`, default off); t
 
 `raspberrypi/`: the Pico 2 W build with two slots (`../build_pico.sh`, board `../boards/noknok_pico2w/`; not applied by
 `../build.sh`). `0001-rp2350-dualbank.patch` = DEV-223: `dualbank` for the RP2350 with the boot ROM's A/B partitions, nvm
-and drive behind both slots. That build also takes the API part of `espressif/0002` and the whole of `espressif/0003`.
+and drive behind both slots. `0002-cyw43-ap-wpa2-only.patch` = DEV-428: the protected setup hotspot announces WPA2 only, no
+WPA1 element (one line in the submodule `lib/cyw43-driver`). That build also takes the API part of `espressif/0002` and the whole of `espressif/0003`.
