@@ -264,6 +264,7 @@ env["_release_conductor"] = lambda: None
 root = tempfile.mkdtemp(dir=tmp.name).replace("\\", "/")
 nk.DATA_DIR = root
 env["WIFI_CREDENTIALS_FILE"], env["_LEGACY_WIFI_FILE"] = root + "/wifi.json", root + "/old_wifi.json"   # not the PC's own /data
+env["PRODUCT_SCRIPT_FILE"], env["_LEGACY_PRODUCT_FILE"] = root + "/product.py", root + "/old_product.py"
 ni.SLOTS = (root + "/p0", root + "/p1")
 os.mkdir(root + "/p0")
 for f in P0:
