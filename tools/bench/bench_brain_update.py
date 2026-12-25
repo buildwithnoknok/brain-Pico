@@ -742,7 +742,9 @@ def p4switch(r):
         raise Setup("switch() did not end")
     print("        switch() takes %.2f s" % (long - ahead), flush=True)
     tally = {"before": 0, "inside": 0, "after": 0}
-    for i in range(r.a.sweep):
+    for i in range(3 * r.a.sweep):                  # at least --sweep cuts and 3 inside, like sweep()
+        if i >= r.a.sweep and tally["inside"] >= 3:
+            break
         before = r.look()
         con, at = begin(r.other(before))
         time.sleep(max(0, long - lat + random.uniform(-0.3 - spread, 0.1 + spread)))
