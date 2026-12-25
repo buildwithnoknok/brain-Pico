@@ -229,14 +229,24 @@ class Shelly:
         if self.get("/shelly").get("id") != a.plug_id:
             raise Setup("another plug answers at %s" % a.plug)
 
-    def get(self, path, tries=1):
-        for t in range(tries):
+    def get(self, path, tries=1, wait=0):
+        """`wait` = seconds to sit out when the network is gone (25 Dec 2026: the bench WiFi went away for up to 10 min).
+        A cut that had to wait is late by that time: `took` shows it, and the cases that trust the clock do not count it."""
+        t0, n = time.time(), 0
+        while True:
             try:
-                return json.load(urllib.request.urlopen("http://%s%s" % (self.ip, path), timeout=4))
+                d = self.ask(path)
+                if n >= tries:
+                    print("        plug: back after %.0f s without network" % (time.time() - t0), flush=True)
+                return d
             except OSError:
-                if t == tries - 1:
+                n += 1
+                if n >= tries and time.time() - t0 >= wait:
                     raise
                 time.sleep(2)
+
+    def ask(self, path):
+        return json.load(urllib.request.urlopen("http://%s%s" % (self.ip, path), timeout=4))
 
     def usb(self, on):
         if self.hub:
@@ -259,17 +269,19 @@ class Shelly:
     def switch(self, on, path, tries):
         """The plug must say itself that it switched: read for 3 s, then one more command, then stop with its own words.
         On 25 Dec 2026 it did not follow 2 of about 45 commands; in 24 tries on their own it always did, within 1.1 s.
-        `took` = seconds from the command to the right status: how exactly the moment of a cut is known."""
+        `took` = seconds from the OFF command to the right status: how exactly the moment of a cut is known."""
         t0, word = time.time(), "on" if on else "off"
         for n in (1, 2):
-            said = self.get(path, tries)
+            said = self.get(path, tries, 900)
             end = time.time() + 3
             while True:
-                s = self.get("/rpc/Switch.GetStatus?id=0", 5)
+                s = self.get("/rpc/Switch.GetStatus?id=0", 5, 900)
                 if s.get("output") is on:
-                    self.took = time.time() - t0
-                    if n > 1 or self.took > 0.5:
-                        print("        plug: %s after %.1f s, %d command(s)" % (word, self.took, n), flush=True)
+                    took = time.time() - t0
+                    if not on:                          # r.cut() switches on again before anybody reads it
+                        self.took = took
+                    if n > 1 or took > 0.5:
+                        print("        plug: %s after %.1f s, %d command(s)" % (word, took, n), flush=True)
                     return
                 if time.time() > end:
                     break
@@ -648,7 +660,9 @@ def p3(r):
 def latency(r):
     """Seconds from the cut command to the brain's last sign of life: (middle, spread)."""
     seen = []
-    for _ in range(3):
+    for _ in range(9):
+        if len(seen) == 3:
+            break
         con = r.console("latency")
         stop_program(con)
         at = con.mark()
@@ -658,9 +672,12 @@ def latency(r):
         t = [float(x) for x in re.findall(rb"\n(\d+\.\d{3})", con.buf[at:])][-1]
         since = r.cut(con)
         rows = re.findall(rb"\n(\d+\.\d{3})\r", con.buf[at:since])
-        seen.append(float(rows[-1]) - t)
+        if getattr(r.power, "took", 0) <= 1.5:          # a command that sat out a network gap measures the gap
+            seen.append(float(rows[-1]) - t)
         con.wait(PRODUCT, 120, since)
         con.close()
+    if len(seen) < 3:
+        raise Setup("the plug is too slow to measure the cut")
     seen.sort()
     print("        cut latency %s s" % ["%.2f" % x for x in seen], flush=True)
     return seen[1], max(0.05, seen[-1] - seen[0])

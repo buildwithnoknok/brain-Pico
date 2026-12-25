@@ -337,10 +337,13 @@ for what, c, fault, want, word in (
 
 class Plug(SHELLY_REAL):
     """Follows only the command number `obey`, `late` seconds after it."""
-    def __init__(self, obey, late=0):
+    def __init__(self, obey, late=0, gap=0):
+        self.gone = (CLOCK.t, CLOCK.t + gap)
         self.hub, self.obey, self.late, self.sent, self.out, self.at = None, obey, late, 0, True, None
 
-    def get(self, path, tries=1):
+    def ask(self, path):
+        if self.gone[0] <= CLOCK.t < self.gone[1]:
+            raise OSError(113, "No route to host")
         if "Set" in path:
             self.sent += 1
             if self.sent == self.obey:
@@ -353,6 +356,7 @@ class Plug(SHELLY_REAL):
 
 for what, plug, word, slow in (("a plug that follows late", Plug(1, 1.5), "off after 1.5 s, 1 command(s)", True),
                                ("a plug that ignores one command", Plug(2), "off after 3.", True),
+                               ("no network for 5 minutes", Plug(1, 0, 300), "without network", True),
                                ("a plug that never follows", Plug(9), "asked twice", False)):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -361,6 +365,18 @@ for what, plug, word, slow in (("a plug that follows late", Plug(1, 1.5), "off a
         except b.Setup as x:
             print(x)
     check("%s: seen in the log" % what, word in out.getvalue() and (not slow or plug.took > 0.5), out.getvalue())
+plug = Plug(1)
+plug.off()
+plug.obey, plug.at, plug.out, plug.late = 0, None, True, 0
+quick, plug.gone = plug.took, (CLOCK.t, CLOCK.t + 120)
+with contextlib.redirect_stdout(io.StringIO()):
+    plug.on()
+check("a slow switch-on says nothing about the moment of the cut", plug.took == quick <= 0.5)
+try:
+    Plug(1, 0, 5000).off()
+    check("no network for longer than 15 minutes: stops", False)
+except OSError:
+    check("no network for longer than 15 minutes: stops", True)
 code, text = go("p4")
 check("the p4 sweep by hand is refused", code == 2 and "need --cut shelly" in text, text)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
