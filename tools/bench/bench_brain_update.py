@@ -257,11 +257,18 @@ class Shelly:
         self.confirm(True, said)
 
     def confirm(self, on, said):
-        """The plug must say itself that it switched. Its own words go into the message (25 Dec 2026: once it did not)."""
-        s = self.get("/rpc/Switch.GetStatus?id=0", 5)
-        if s.get("output") is not on:
-            raise Setup("the plug did not switch %s: Switch.Set said %s, status now %s" % ("on" if on else "off", said, {
-                k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}))
+        """The plug must say itself that it switched. Its status seems to follow Switch.Set a moment late (25 Dec
+        2026: twice a stop for nothing), so it gets 3 s. Its own words go into the message."""
+        end = time.time() + 3
+        while True:
+            s = self.get("/rpc/Switch.GetStatus?id=0", 5)
+            if s.get("output") is on:
+                return
+            if time.time() > end:
+                break
+            time.sleep(0.1)
+        raise Setup("the plug did not switch %s: Switch.Set said %s, status now %s" % ("on" if on else "off", said, {
+            k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}))
 
     def wait_on(self, _con):
         time.sleep(6)
