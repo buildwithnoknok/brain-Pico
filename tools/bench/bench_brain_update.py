@@ -389,7 +389,8 @@ class Rig:
         return json.loads(re.search(r"LOOK (\{.*\})", out).group(1))
 
     def console(self, name):
-        return Console(os.environ["PICO_PORT"], os.path.join(self.a.logs, "%s_%s.log" % (time.strftime("%H%M%S"), name)))
+        self.con = Console(os.environ["PICO_PORT"], os.path.join(self.a.logs, "%s_%s.log" % (time.strftime("%H%M%S"), name)))
+        return self.con
 
     def publish(self, image="good.bin", sig=None, **change):
         """A new release record with `image` as the brain software. Returns the release number."""
@@ -958,14 +959,16 @@ def main(argv=None):
         code = 1 if r.bad else 0
         print("RESULT %s %s: %d rounds, %d bad%s" % ("FAIL" if r.bad else "PASS", a.cases, r.rounds, len(r.bad),
                                                      "" if not r.bad else " - " + " | ".join(r.bad)[:600]))
-    except (Setup, OSError, TimeoutError, subprocess.CalledProcessError) as x:
+    except (Setup, OSError, TimeoutError, subprocess.CalledProcessError, KeyboardInterrupt) as x:
         code = 1 if r and r.bad else 2
-        print("RESULT %s %s: %s (%d rounds, %d bad)" % ("FAIL" if code == 1 else "SETUP", a.cases, x,
+        print("RESULT %s %s: %s (%d rounds, %d bad)" % ("FAIL" if code == 1 else "SETUP", a.cases, x or "stopped by hand",
                                                         r.rounds if r else 0, len(r.bad) if r else 0))
     finally:
         try:
             if power and a.cut:
                 power.on()
+            if r and getattr(r, "con", None):
+                r.con.close()                       # a case that stopped halfway still reads the console
             if first:
                 r.to_base()
                 r.must(CLEAN % (first["orders"], first["release"], first["auto"]), "CLEAN", "Store")
