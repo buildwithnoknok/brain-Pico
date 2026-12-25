@@ -14,16 +14,19 @@ and compares it with what was written down when it was built:
   2. tools/image/published.json, for releases that belong to no release record
 
 Reported as an error: another file under a known name, also in its .sha256 file; a listed image or release that is gone;
-an image in a normal (not pre-) release that is on no list; two lists that disagree; a record with a wrong signature.
-Images on no list in a PRE-release are test builds: shown, no error.
+an image on no list in a normal (not pre-) release, or in any release that has listed images; two lists that disagree; a record with a wrong signature.
+Images on no list in a pre-release with no listed image are test builds: shown, no error.
+(A finished release that was switched to pre-release has listed images, so an added file is still an error.)
 --mode required: a record without a signature is an error too. For the time after the real keys exist (DEV-401).
 
 `list` is for a new image: it reads the files of OUR build, never the uploaded ones. Its output goes into the release
 record (release_record.py build --downloads) or into published.json, in the same step as the release.
-Standard library only. Exit code: 0 good, 1 errors, 2 could not check (network).
+Standard library only. Exit code: 0 good, 1 errors, 2 could not check (network, cut-off or unreadable answer).
+In a GitHub job it also writes what differs to $GITHUB_OUTPUT, for alert.py.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -58,7 +61,7 @@ def get(url):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=60) as r:
                 return r.read()
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:     # the last: cut off in the middle
             why = e
             if attempt < 3:
                 time.sleep(5 * attempt)
@@ -68,8 +71,14 @@ def get(url):
 def releases(get=get):
     out, page = [], 1
     while True:
-        part = json.loads(get(API % (REPO, PAGE, page)))
-        out += [r for r in part if not r.get("draft")]
+        url = API % (REPO, PAGE, page)
+        try:
+            part = json.loads(get(url))
+            out += [r for r in part if not r.get("draft")]
+            for r in part:      # everything compare() reads, so that a strange answer ends here
+                r["tag_name"], [(a["name"], a["browser_download_url"]) for a in r["assets"]]
+        except (ValueError, AttributeError, KeyError, TypeError):
+            raise CannotCheck("%s: not a list of releases" % url)
         if len(part) < PAGE:
             return out
         page += 1
@@ -136,8 +145,15 @@ def records(ecosystem, mode, say):
     return out
 
 
-def compare(want, rels, say, get=get):
+def compare(want, rels, say, get=get, differs=None):
     seen = set()
+    listed = {tag for tag, _ in want}
+
+    def bad(tag, name, what, text):
+        say("ERROR", text)
+        if differs is not None:     # for the public alert: which image and what kind, nothing else
+            differs.append("%s %s: %s" % (cv.safe(tag), cv.safe(name), what))
+
     for r in rels:
         tag, pre = r["tag_name"], bool(r.get("prerelease"))
         assets = {a["name"]: a["browser_download_url"] for a in r["assets"]}
@@ -145,27 +161,31 @@ def compare(want, rels, say, get=get):
             key = (tag, name)
             if key not in want:
                 if not name.lower().endswith(HARMLESS):
-                    say("note" if pre else "ERROR", "%s %s: on no list%s" % (
-                        cv.safe(tag), cv.safe(name), " (test build)" if pre else ". Nobody wrote down that we published it"))
+                    text = "%s %s: on no list" % (cv.safe(tag), cv.safe(name))
+                    if pre and tag not in listed:
+                        say("note", text + " (test build)")
+                    else:
+                        bad(tag, name, "on no list", text + ". Nobody wrote down that we published it")
                 continue
             seen.add(key)
             sha, size, source = want[key]
             data = get(assets[name])
             have = hashlib.sha256(data).hexdigest()
             if have != sha or len(data) != size:
-                say("ERROR", "%s %s: REPLACED. sha256 is %s, %s says %s" % (tag, name, have, source, sha))
+                bad(tag, name, "replaced", "%s %s: REPLACED. sha256 is %s, %s says %s" % (tag, name, have, source, sha))
                 continue
             if name + ".sha256" in assets:
                 line = get(assets[name + ".sha256"]).decode("ascii", "replace").split()
                 if line[:1] != [sha]:
-                    say("ERROR", "%s %s.sha256: does not show the sha256 of %s" % (tag, name, source))
+                    bad(tag, name + ".sha256", "does not fit the image",
+                        "%s %s.sha256: does not show the sha256 of %s" % (tag, name, source))
                     continue
             say("ok", "%s %s (%s)" % (tag, name, source))
     for tag, name in sorted(set(want) - seen):
-        say("ERROR", "%s %s: listed in %s, but not in the release" % (tag, name, want[(tag, name)][2]))
+        bad(tag, name, "missing", "%s %s: listed in %s, but not in the release" % (tag, name, want[(tag, name)][2]))
 
 
-def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get):
+def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get, differs=None):
     """Number of errors."""
     errors = []
 
@@ -178,7 +198,7 @@ def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get
     if ecosystem:
         sources += records(ecosystem, mode, say)
     want = expected(sources, say)
-    compare(want, releases(get) if rels is None else rels, say, get)
+    compare(want, releases(get) if rels is None else rels, say, get, differs)
     print("\n%s: %d images on the lists, %d errors" % ("FAIL" if errors else "PASS", len(want), len(errors)))
     return len(errors)
 
@@ -223,11 +243,16 @@ def main(argv=None):
         out.write_bytes(text.encode())
         print(text + "wrote %s" % out)
         return 0
+    differs, code = [], 2
     try:
-        return 1 if check(a.ecosystem, a.mode) else 0
+        code = 1 if check(a.ecosystem, a.mode, differs=differs) else 0
     except CannotCheck as e:
         print("COULD NOT CHECK: %s" % e)
-        return 2
+    finally:        # also after a program error: what was found so far goes into the alert
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                f.write("code=%d\ndiffers=%s\n" % (code, json.dumps(differs)))
+    return code
 
 
 if __name__ == "__main__":

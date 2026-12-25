@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Image check (no brain change) - 2026-12-25 (3)
+
+- DEV-440 - **a red image check reaches somebody.** When the job `brain-images` fails, it opens one issue in this repository
+  or comments on the open one. A file added to a finished release that was switched to pre-release is now reported. A
+  cut-off or unreadable answer from GitHub ends as "COULD NOT CHECK", not as a program error. Breaking: no.
+- DEV-439 - `tools/test_dev409_orders.py` uses its own temporary folder, not the `/data` of the PC. Breaking: no.
+
 ## Image check (no brain change) - 2026-12-25 (2)
 
 - DEV-433 - **a replaced recovery image is noticed.** `tools/image/check_images.py` compares every image of the releases with

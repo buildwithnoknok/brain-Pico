@@ -180,8 +180,15 @@ write access to this repository can replace a file of a release. Two things guar
   releases without a record, in [`published.json`](published.json). It is made from our own build, never from the upload.
 - **The daily check.** The workflow `brain-images` downloads every image and compares it:
   `python -I tools/image/check_images.py check --ecosystem <Ecosystem folder>`. An image that was replaced, added or
-  deleted turns it red, also when its `.sha256` file was changed along with it. Pre-releases that are on no list are test
-  builds and only shown.
+  deleted turns it red, also when its `.sha256` file was changed along with it. Images of a pre-release that has no image on
+  any list are test builds and only shown. A release with listed images stays strict: an added file is an error, also when
+  the release was switched to pre-release.
+- **The alert.** A red run opens one issue in this repository, "brain-images: the check of the published brain images
+  failed", or adds a comment to the open one (`alert.py`, job `alert`, the only job that may write and only issues). The
+  issue is public and says only which file differs, or that the check could not run. It is assigned to `TunalunaORG`.
+  Close it by hand when the matter is settled; a green run does not close it.
+- **Could not check.** No answer, a cut-off download or an unreadable answer from GitHub ends as `COULD NOT CHECK` (exit
+  code 2). That is red too, because nothing was checked.
 
 **If it is red:** do not download or promote anything. Compare the file with our build, find out who changed it (release page,
 audit log), then delete the wrong file and publish a new release. Never edit the list to make the check green.

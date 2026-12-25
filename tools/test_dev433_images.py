@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# test_dev433_images.py - DEV-433, tier S (host Python): check_images.py finds a replaced brain image. GitHub is made up.
+# test_dev433_images.py - DEV-433 and DEV-440, tier S (host Python): check_images.py finds a replaced brain image. GitHub is made up.
 # Run from the repo root:   python -I tools/test_dev433_images.py
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "image"))
 import check_images as ci      # noqa: E402
+import alert                   # noqa: E402
 
 fails = 0
 GOOD, WIPE, EVIL = b"recovery image" * 99, b"wipe image" * 99, b"another image" * 99
@@ -86,6 +88,8 @@ check("a pre-release on no list is a test build, no error", n == 0 and "test bui
 w["brain-0.99"]["pre"] = True
 w["brain-0.99"][F][REC] = EVIL
 check("a listed image is checked in a pre-release too", run(w)[0] == 1)
+broken("a finished release switched to pre-release: an added image is reported",
+       lambda w: (w["brain-0.99"].update(pre=True), w["brain-0.99"][F].update({"noknok-new.uf2": EVIL})), "on no list")
 broken("a damaged list entry is reported", lambda w: None, "bad sha256", listed=[dict(entry(REC, GOOD), sha256="x"), entry(WIP, WIPE)])
 
 BRAIN = {"esp32s3": {"version": "0.99", "size": len(GOOD), "sha256": sha(GOOD),
@@ -123,6 +127,82 @@ with tempfile.TemporaryDirectory() as d:
     Path(d, REC).write_bytes(GOOD)
     check("list: a build with uncommitted changes is refused", refused(lambda: Path(d, "a.json").write_text(
         json.dumps({"image": "a.uf2", "sha256": sha(GOOD), "code_version": "0.99", "dirty": True}))))
+print("cut off or unreadable (DEV-440)")
+
+
+def cannot(fetch, **k):
+    """True if the check ends with exit code 2, not with a program error."""
+    real = ci.urllib.request.urlopen, ci.time.sleep
+    ci.urllib.request.urlopen, ci.time.sleep = fetch, lambda s: None
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            return ci.main(["check"]) == 2 and "COULD NOT CHECK" in out.getvalue()
+    except Exception as e:
+        print("  program error:", repr(e))
+        return False
+    finally:
+        ci.urllib.request.urlopen, ci.time.sleep = real
+
+
+class Answer(io.BytesIO):
+    def __init__(self, data, cut=False):
+        super().__init__(data)
+        self.cut = cut
+
+    def read(self, *a):
+        if self.cut:
+            raise http.client.IncompleteRead(super().read(), 100)
+        return super().read(*a)
+
+
+saved_output = os.environ.pop("GITHUB_OUTPUT", None)
+check("a cut-off release list", cannot(lambda *a, **k: Answer(b"[{", cut=True)))
+for name, data in (("an answer that is not JSON", b"<html>busy</html>"), ("an answer cut off without a trace", b'[{"tag_name": "a"'),
+                   ("a JSON answer that is no list", b'{"message": "rate limit"}'), ("a list of something else", b'[{"a": 1}]')):
+    check(name, cannot(lambda *a, **k: Answer(data)))
+one = json.dumps([{"tag_name": "brain-0.56", "prerelease": False, "assets": [
+    {"name": "noknok-brain-recovery.uf2", "browser_download_url": "https://x/a"}]}]).encode()
+check("a cut-off image download", cannot(lambda req, **k: Answer(one, cut=not req.full_url.startswith("https://api."))))
+
+print("alert (DEV-440)")
+with tempfile.TemporaryDirectory() as d:
+    os.environ["GITHUB_OUTPUT"] = str(Path(d, "out"))
+    real_get = ci.releases
+    ci.releases = lambda get=None: []        # every listed image is missing
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = ci.main(["check"])
+    ci.releases = real_get
+    got = dict(line.split("=", 1) for line in Path(d, "out").read_text().splitlines())
+    del os.environ["GITHUB_OUTPUT"]
+if saved_output is not None:
+    os.environ["GITHUB_OUTPUT"] = saved_output
+body = alert.text(got["code"], got["differs"], "https://example/run")
+check("the job output names what differs", code == 1 and got["code"] == "1" and
+      "brain-0.56 noknok-brain-recovery.uf2: missing" in body and "https://example/run" in body, body)
+check("  ...and nothing about our lists or hashes", "published.json" not in body and not ci.re.search("[0-9a-f]{64}", body), body)
+check("no output of the check: 'could not run'", "could not run" in alert.text("", "", "u") and
+      "could not run" in alert.text("2", "[]", "u"))
+check("found something and then stopped: both are said", "a b: replaced" in alert.text("2", '["a b: replaced"]', "u") and
+      "may be unchecked" in alert.text("2", '["a b: replaced"]', "u"))
+check("an error about no single image", "no single image" in alert.text("1", "[]", "u"))
+
+
+def issues(found):
+    calls = []
+
+    def api(method, path, body=None):
+        calls.append((method, path, body))
+        return found if method == "GET" else {"number": 8}
+    return alert.report("o/r", "text", "someone", api), calls
+
+
+n, calls = issues([])
+check("no open issue: one is opened and assigned", n == 8 and calls[-1][:2] == ("POST", "/repos/o/r/issues")
+      and calls[-1][2]["assignees"] == ["someone"] and "creator=github-actions" in calls[0][1], calls)
+n, calls = issues([{"number": 3, "title": "something else"}, {"number": 5, "title": alert.TITLE}])
+check("an open issue: a comment, no second issue", n == 5 and len(calls) == 2 and calls[-1][1] == "/repos/o/r/issues/5/comments", calls)
+
 pub = json.loads(Path(ci.PUBLISHED).read_bytes())["downloads"]
 check("published.json: every entry is well-formed", pub and not [e for e in pub if ci.entry_problem(e)])
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
