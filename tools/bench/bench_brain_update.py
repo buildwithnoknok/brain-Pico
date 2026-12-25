@@ -622,7 +622,7 @@ def p2(r):
     lat = latency(r)[0] if r.a.cut == "shelly" else 0
     rate = 60000
     long = os.path.getsize(os.path.join(r.a.images, "good.bin")) / rate
-    offs, bias, tally = [0.05, 0.15, 0.3, 0.4, 0.5] * r.a.rounds, 0.0, {"early": 0, "inside": 0, "late": 0}
+    offs, bias, tally = [0.05, 0.15, 0.3, 0.4, 0.5] * r.a.rounds, r.a.p2_later, {"early": 0, "inside": 0, "late": 0}
     for _ in range(3 * len(offs)):
         if tally["inside"] == len(offs):
             break
@@ -971,6 +971,7 @@ def main(argv=None):
     ap.add_argument("--plug-id")
     ap.add_argument("--usb-hub")
     ap.add_argument("--rounds", type=int, default=1, help="repeat the cut points of p1, p2, p3, p5")
+    ap.add_argument("--p2-later", type=float, default=0.0, help="p2: start aiming this many seconds later (S3-Zero rig: 2.2)")
     ap.add_argument("--sweep", type=int, default=20, help="cuts per write in the p4 cases")
     ap.add_argument("--cycles", type=int, default=50, help="updates in p12")
     ap.add_argument("--keep-module", action="append", default=[], help="type=version of a module that cannot be updated")
