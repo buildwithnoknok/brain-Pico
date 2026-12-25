@@ -104,7 +104,7 @@ n = 0
 buf = bytearray()
 for b in r.iter_content(4096):
     buf.extend(b)
-    if len(buf) >= 4096: dualbank.flash(bytes(buf), offset=n); n += len(buf); buf = bytearray()
+    while len(buf) >= 4096: dualbank.flash(bytes(buf[:4096]), offset=n); n += 4096; buf = buf[4096:]
 if buf: dualbank.flash(bytes(buf), offset=n); n += len(buf)
 r.close()
 %s
