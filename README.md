@@ -403,7 +403,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),
   and a brain without its product tries the saved WiFi again every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
-  Test: `tools/test_dev437_power_cut.py`.
+  From code.py 0.107 (DEV-443) a brain that has to download its product again first reads the whole drive. Damaged tables (a file
+  that cannot be read, files on top of each other), seen in two starts, also make the drive new. WiFi, pairing, app settings and your own
+  lines in `settings.toml` (up to 1 KB, without comments) stay; your other files on the drive are lost.
+  Tests: `tools/test_dev437_power_cut.py`, `tools/test_dev443_drive_repair.py`.
 - **Three-strikes crash recovery.** A `product.py` exception restarts it with backoff; the count
   lives in `microcontroller.nvm` and clears on a real power-on, and (code.py 0.74, DEV-282) after the
   product has run 10 min since its last restart, so rare faults hours apart (a USB module dropping
