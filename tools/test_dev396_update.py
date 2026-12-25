@@ -13,6 +13,10 @@
 #   repair  - the installed release, not the newest firmware
 #   cuts    - power cut at every write of a release update and of a product switch
 # Run from the repo root:   python -I tools/test_dev396_update.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import hashlib
 import json
 import os

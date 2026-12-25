@@ -10,6 +10,10 @@
 #   hello      - carries time and newcomers
 # The S3 join pause (CircuitPython connect() ignores its timeout) is a bench item, not covered here.
 # Run from the repo root:   python -I tools/test_dev399_after_start.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import hashlib
 import json
 import os

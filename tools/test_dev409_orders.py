@@ -10,6 +10,10 @@
 #   reset    - every saved item against the "Saved items" table (architecture lifecycle-target.md)
 #   switch   - a product switch as factory reset, only with NOKNOK_SWITCH_RESETS = 1
 # Run from the repo root:   python -I tools/test_dev409_orders.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import hashlib
 import json
 import os
@@ -49,13 +53,8 @@ stub("wifi", radio=radio)
 stub("adafruit_connection_manager")
 stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST")
 
-# DEV-439: never the PC's own /data (C:\\data on Windows). Set before the other brain files copy these paths.
+# DEV-439: the test's own data folder (hostfs, above, blocks the PC's own).
 root = tempfile.mkdtemp().replace("\\", "/")
-REAL = os.path.normcase(os.path.abspath("/data"))
-touched = []        # opening, writing or deleting anything there fails the test
-sys.addaudithook(lambda ev, a: touched.append(a[0]) if ev in ("open", "os.remove", "os.rename", "os.mkdir")
-                 and isinstance(a[0], str) and (os.path.normcase(os.path.abspath(a[0])) + os.sep).startswith(REAL + os.sep) else None)
-
 import noknok as nk               # noqa: E402  (real file)
 
 nk.DATA_DIR = root + "/data"
@@ -383,7 +382,7 @@ for k in KEPT:
 check("crash count, last update check and park reason are back to zero", bytes(nvm[0:5]) == bytes(5) and nvm[23] == 0)
 check("other bytes are untouched", nvm[6] == 0x55)
 check("automatic updates are on again", no.auto_on())
-check("nothing was opened or written in the PC's own /data", not touched, "%d times" % len(touched))
+check("nothing was opened or written in the PC's own /data", not hostfs.hits, "%d times" % len(hostfs.hits))
 shutil.rmtree(root, ignore_errors=True)
 print("\n%s (%d failures)" % ("FAIL" if fails else "ALL PASS", fails))
 sys.exit(1 if fails else 0)

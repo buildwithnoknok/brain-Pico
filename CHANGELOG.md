@@ -6,6 +6,9 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
 ## Bench tools (no brain change) - 2026-12-25
 
+- DEV-441 - **host tests stay off the PC's own `/data` and `/wifi.json`.** `tools/hostfs.py` gives a test its own empty
+  brain drive and fails it if it reaches the real one; 13 tests use it. `python -I tools/hostfs.py` runs every host test
+  under that watch. Breaking: no.
 - DEV-442 - **bench scripts no longer take the first Pico they find.** `tools/pico.py` holds one rule: with two Picos
   and no `PICO_SERIAL` it stops, and a script stays on its board while that board resets. New: `pico.py serial` for shell
   scripts. Breaking: only on a host with two Picos, where the name is now required. A copied bench script needs the
