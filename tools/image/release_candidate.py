@@ -146,6 +146,19 @@ def pack(name, file, files):
     return out
 
 
+def by_hand(assets, brains):
+    """DEV-433: `downloads` of the record, the files a customer installs by hand (.uf2, repair page), so that a file
+    somebody replaces on GitHub is noticed (check_images.py). The slot image is in `brain` already."""
+    out = []
+    for e in brains:
+        tag, slot = ASSET.match(e["url"]).groups()
+        for n, d in sorted(assets[tag].items()):
+            if n != slot and not n.endswith(".json") and n != "SHA256SUMS":
+                out.append({"platform": e["platform"], "version": e["version"], "tag": tag, "files": [n],
+                            "size": len(d), "sha256": pico.sha256(d)})
+    return out
+
+
 def make(a):
     need(not os.path.exists(a.out) or not os.listdir(a.out), "%s is not empty" % a.out)
     rr = record_tool(a.ecosystem)
@@ -172,7 +185,7 @@ def make(a):
     with open(os.path.join(a.ecosystem, "software", "modules.json"), encoding="utf-8") as f:
         registry = json.load(f)
     try:
-        rec = rr.build(a.release, a.circuitpython, registry, brains, a.severity, a.notes, a.min_app)
+        rec = rr.build(a.release, a.circuitpython, registry, brains, a.severity, a.notes, a.min_app, by_hand(assets, brains))
     except rr.RecordError as ex:
         raise Refused(str(ex))
     text = rr.dumps(rec).encode()
@@ -241,7 +254,18 @@ def verify(a):
         need(len(data) == e["size"] and hashlib.sha256(data).hexdigest() == e["sha256"],
              "%s: %s is not the file in the signed record" % (platform, m.group(2)))
         print("  ok       %s %s" % (platform, m.group(2)))
+    signed = set()
+    for e in rec.get("downloads", []):
+        for n in e["files"]:
+            data = read(a.folder, "assets", e["tag"], n)
+            need(len(data) == e["size"] and hashlib.sha256(data).hexdigest() == e["sha256"],
+                 "%s: %s is not the file in the signed record" % (e["platform"], n))
+            signed.add((e["tag"], n))
+            print("  ok       %s %s" % (e["platform"], n))
+    signed |= {ASSET.match(e["url"]).groups() for e in rec["brain"].values()}
     for tag in os.listdir(os.path.join(a.folder, "assets")):
+        for n in os.listdir(os.path.join(a.folder, "assets", tag)):
+            need((tag, n) in signed or n.endswith(".json") or n == "SHA256SUMS", "%s: %s is not in the signed record" % (tag, n))
         lines = read(a.folder, "assets", tag, "SHA256SUMS").decode().splitlines()
         sums = {n: h for h, n in (ln.split("  ", 1) for ln in lines)}
         have = {n: pico.sha256(read(a.folder, "assets", tag, n)) for n in os.listdir(os.path.join(a.folder, "assets", tag))

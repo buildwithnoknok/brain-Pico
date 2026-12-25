@@ -164,7 +164,8 @@ of the released commit. Bob checks the published files as part of the story's te
 8. Write down what was published, from the build folder, **before** the release becomes a normal (not pre-) release:
    `python -I tools/image/check_images.py list <build folder> brain-<version>` writes `downloads.json`. It goes into the
    noknok release record (Ecosystem `release_record.py build --downloads downloads.json`, then signed). A brain release
-   without a noknok release: add the entries to `published.json` and commit. Without this step the daily check turns red.
+   without a noknok release: add the entries to `published.json` and commit. Without this step the daily check turns red. The workflow
+   `brain-release` (below) does it by itself: its record already lists the files customers install by hand.
 
 Git tags `brain-<version>` exist on brain-Pico only (module firmware stays tag-free: its
 `firmware/index.json` is the source of truth).

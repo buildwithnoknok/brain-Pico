@@ -39,7 +39,7 @@ import ci_verify as cv      # noqa: E402
 REPO = "buildwithnoknok/brain-Pico"
 API = "https://api.github.com/repos/%s/releases?per_page=100&page=%d"
 PUBLISHED = os.path.join(HERE, "published.json")
-HARMLESS = (".json", ".sha256", ".txt")     # everything else in a release can end up on a brain
+HARMLESS = (".json", ".sha256", ".txt", "sha256sums")     # everything else in a release can end up on a brain
 ASSET = re.compile(r"https://github\.com/%s/releases/download/([\w.-]+)/([\w.-]+)" % re.escape(REPO))
 TAG, FILE = re.compile(r"[A-Za-z0-9][\w.-]*"), re.compile(r"[A-Za-z0-9][\w.-]*")
 

@@ -113,6 +113,10 @@ def main():
           set(rec["modules"]) == set(json.loads((eco / "software/modules.json").read_text())["modules"]))
     check("newest.json names it", json.loads((rel / "newest.json").read_text()) == {"format": 1, "newest": ["2.0.0"]})
     z = [p for p in (T / "two/assets").rglob("*.zip")]
+    listed = {(e["tag"], n, e["sha256"]) for e in rec["downloads"] for n in e["files"]}
+    there = {(p.parent.name, p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in (T / "two/assets").rglob("*")
+             if p.suffix in (".zip", ".uf2")}
+    check("DEV-433: every file a customer installs by hand is in the record", there and listed == there, (listed, there))
     check("the S3 repair page is one zip", len(z) == 1 and "index.html" in zipfile.ZipFile(z[0]).namelist())
     check("nothing is signed", not list((T / "two").rglob("*.sig")))
     make("again", s3, pico, more=["--severity", "security", "--notes", "Closes a gap.", "--min-app", "1.31.0"])
@@ -185,13 +189,26 @@ def main():
     print("changed after signing")
     img = T.joinpath("two/assets", *rec["brain"]["pico2w"]["url"].split("/")[-2:])
     for name, p, why in (("one more byte in an image", img, "not the file in the signed"),
-                         ("one more byte in a recovery file", img.with_name(img.name.replace("-app.bin", ".uf2")), "SHA256SUMS"),
+                         ("one more byte in a recovery file", img.with_name(img.name.replace("-app.bin", ".uf2")), "not the file in the signed"),
                          ("one more byte in the record", path, "not good")):
         old = p.read_bytes()
         p.write_bytes(old + b" ")
         code, text = verify("--test-key", pub)
         check(name, code == 1 and why in text, text)
         p.write_bytes(old)
+    page = next((T / "two/assets").rglob("*-browser-repair.zip"))
+    sums, old = page.with_name("SHA256SUMS"), page.read_bytes()
+    lines = sums.read_text()
+    page.write_bytes(old + b" ")
+    sums.write_text(lines.replace(hashlib.sha256(old).hexdigest(), hashlib.sha256(old + b" ").hexdigest()), newline="\n")
+    code, text = verify("--test-key", pub)
+    check("DEV-433: repair page and its checksum changed together", code == 1 and "not the file in the signed" in text, text)
+    page.write_bytes(old)
+    sums.write_text(lines, newline="\n")
+    page.with_name("extra.uf2").write_bytes(b"x")
+    code, text = verify("--test-key", pub)
+    check("DEV-433: an extra image next to the signed ones", code == 1 and "not in the signed record" in text, text)
+    page.with_name("extra.uf2").unlink()
     check("back to normal: PASS", verify("--test-key", pub)[0] == 0)
 
 
