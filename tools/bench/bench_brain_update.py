@@ -201,12 +201,14 @@ class Web:
 
 
 def image_version(path):
-    """The version text inside a slot image (esp_app_desc_t): "9.0.1" from "noknok-9.0.1"."""
+    """The version text inside a slot image: "9.0.1" from "noknok-9.0.1". ESP32-S3 = esp_app_desc_t at a fixed
+    place, Pico = the descriptor somewhere in the first 4 KB (DEV-223)."""
     with open(path, "rb") as f:
-        t = f.read(96)[48:80].split(b"\0")[0].decode("ascii", "replace")
-    if not t.startswith("noknok-"):
-        raise Setup("%s is not a noknok slot image (%r)" % (path, t))
-    return t[7:]
+        head = f.read(4096)
+    m = re.match(rb"noknok-([0-9.]+)\0", head[48:80]) or re.search(rb"noknok-([0-9.]+)\0", head)
+    if not m:
+        raise Setup("%s is not a noknok slot image" % path)
+    return m.group(1).decode()
 
 
 # -- power -----------------------------------------------------------------------------------------------------------
