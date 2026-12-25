@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # bench_brain_update.py - DEV-229: real power cuts and failures while a brain replaces its own software (ADR-009).
-# NOT RUN ON A REAL BRAIN YET (24 Dec 2026): only its logic is tested (tools/test_bench_brain_update.py). Start with `dark`.
+# Run on a real ESP32-S3-Zero on 25 Dec 2026: nowifi p7 p9 p11 p12 p13. NOT yet: every case that cuts power (dark, p1 to p5)
+# and the Pico 2 W; only their logic is tested (tools/test_bench_brain_update.py). Start those with `dark`.
 # Runs on the Linux bench host (Pi). The cases are T-BRAIN-111 to 122 and 178 to 180 in the QA-Testing catalog.
 #
 #   PICO_PORT=<console> python3 bench_brain_update.py CASES --images DIR --url http://<this host>:8099 --cut WAY [...]
@@ -82,6 +83,16 @@ new = %r
 at = ([i for i, l in enumerate(keep) if l.startswith('[')] + [len(keep)])[0]
 nk.write_atomic('/settings.toml', '\\n'.join(keep[:at] + new + keep[at:]))
 print('SET OK')
+"""
+GET_SETTING = """
+import noknok as nk, json
+v = nk.settings().all()
+print('SETTING', json.dumps([%r in v, v.get(%r)]))
+""".replace("%r", "%(k)r")
+SET_SETTING = """
+import noknok as nk
+s = nk.settings()
+print('SAVED', s.set(%r, %r) and s.flush(force=True))
 """
 ORDER = """
 import noknok as nk
@@ -745,28 +756,33 @@ def p7(r):
 
 
 def p9(r):
-    """Settings changed on the new version are read by the old one. Needs --ip and --setting key=value."""
-    if not r.a.ip or not r.a.setting:
-        raise Setup("p9 needs --ip and --setting key=value")
+    """A setting saved by the new version is read by the old one. Needs --setting key=value (a key the product has).
+    Set over the console with the brain's own Settings class: over /rpc an app signature is needed (DEV-35)."""
+    if not r.a.setting:
+        raise Setup("p9 needs --setting key=value")
     key, value = r.a.setting.split("=", 1)
     value = json.loads(value)
 
-    def rpc(op, args=None):
-        req = urllib.request.Request("http://%s/rpc" % r.a.ip, headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"id": 1, "op": op, "args": args or {}}).encode())
-        return json.load(urllib.request.urlopen(req, timeout=8))
+    def read():
+        out = r.must(GET_SETTING % {"k": key}, "SETTING [", "no answer about the setting")
+        return json.loads(re.search(r"SETTING (\[.*\])", out).group(1))
+
+    def write(v):
+        r.must(SET_SETTING % (key, v), "SAVED True", "setting not saved")
     r.to_base()
+    known, old = read()
+    if not known or old == value:
+        raise Setup("choose another --setting: %s is %r now" % (key, old))
     r.install("good.bin")
-    con = r.console("p9")
-    con.wait(PRODUCT, 120, con.restart())
-    time.sleep(25)                                  # WiFi joins after the product start
-    con.close()
-    a = rpc("settings.set", {"values": {key: value}})
-    time.sleep(40)                                  # settings are saved at most every 30 s
+    write(value)
     new = r.look()
-    r.load("base.bin", forget=True)
-    con = r.console("p9")
-    r.judge("p9 way back", new, con, con.restart(), [r.base], "settings.set -> %s" % json.dumps(a)[:80])
+    try:
+        r.load("base.bin", forget=True)
+        con = r.console("p9")
+        r.judge("p9 way back", new, con, con.restart(), [r.base], "%s %r -> %r" % (key, old, value), lambda text, s: [
+            (read() == [True, value], "the old version reads %r" % (read()[1],))])
+    finally:
+        write(old)
 
 
 def p11(r):
@@ -859,8 +875,7 @@ def main(argv=None):
     ap.add_argument("--sweep", type=int, default=20, help="cuts per write in the p4 cases")
     ap.add_argument("--cycles", type=int, default=50, help="updates in p12")
     ap.add_argument("--keep-module", action="append", default=[], help="type=version of a module that cannot be updated")
-    ap.add_argument("--ip")
-    ap.add_argument("--setting")
+    ap.add_argument("--setting", help="p9: key=value of a setting the product has, e.g. brightness=55")
     ap.add_argument("--logs", default="brain_update")
     a = ap.parse_args(argv)
     a.url = a.url.rstrip("/")
