@@ -43,8 +43,8 @@ def _usb_host_at_boot():
     be recovered over USB. The board facts and the work live in noknok_board
     (usb_host_at_boot); the Pico's PIO host port is made later by noknok_usb, so this
     does nothing there. A brain without noknok_board stays a USB device.
-    Way back to device mode: safe mode (hold BOOT while pressing RESET) skips boot.py,
-    or remove the two keys from settings.toml."""
+    Way back to device mode: remove the two keys from settings.toml (over the UART console).
+    In safe mode, after repeated crashes, boot.py does not run and the port is a device too."""
     try:
         import noknok_board
     except ImportError:

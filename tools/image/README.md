@@ -230,9 +230,9 @@ Options weighed (4 Dec 2026):
 |---|---|
 | ROM download mode + browser flasher | **Chosen.** Works on every S3 in every software state; the ROM cannot be damaged; the same files are the factory-flash artefact (D-020: one image for bench and product). |
 | TinyUF2 (drag and drop like the Pico) | Not now. Must be factory-installed into the `uf2` partition first, is itself firmware that can be damaged, and needs a double-reset gesture; no build for our boards. The partition is kept free, so it can be added later. |
-| Safe mode (CircuitPython skips `boot.py`) | Comes for free and stays as the **maker** path: in safe mode `boot.py` never makes the port a host, so the S3 comes up as a USB device with the CIRCUITPY drive and the USB REPL. Gesture: press RESET, then press BOOT while the status LED blinks (CircuitPython's own safe-mode window, 1 second). Leave it with one restart. Pressing RESET twice does not open it any more (from 0.106, DEV-415). Not a customer path (timing gesture, file knowledge). Not bench-proven yet (needs hands). |
+| Safe mode (CircuitPython skips `boot.py`) | Only by itself, after three CircuitPython crashes in a row: `boot.py` does not run, so the S3 comes up as a USB device with the CIRCUITPY drive and the USB REPL. Nobody can open it by hand in the two-slot image (from 0.109, DEV-415): neither BOOT nor a second RESET. |
 | Brain code OTA over WiFi | An update path, not a recovery path: a crash before WiFi cannot use it. Planned separately (ADR-009 self-update; the S3 has the `dualbank` API). |
-| UART console | Bench only (needs a USB-UART adapter on GPIO43/44). |
+| UART console | Bench and makers (needs a USB-UART adapter on GPIO43/44): see [Your own program locks the brain up](#your-own-program-locks-the-brain-up). |
 | BLE-triggered recovery | No: BLE runs only in setup mode, a crashed brain never gets there. |
 
 **Hardware rule for any S3 brain board (long-term):** BOOT (GPIO0) and RESET (EN) must stay
@@ -302,8 +302,7 @@ WiFi and answers `/rpc`, `reboot` clears the strikes); a CircuitPython core cras
 `safemode.py` (two restarts, then it stays in safe mode). On an S3 the strike count and the Store
 live in the `nvs` partition (CircuitPython's nvm), which the repair keeps; the first boot after a
 repair is a power-on reset (ROM `rst:0x1 (POWERON)`), which clears the strikes. A brain left in
-safe mode is a USB **device** (boot.py did not run), so it shows its drive and USB console - the
-maker path above.
+safe mode is a USB **device** (boot.py did not run), so it shows its drive and USB console.
 
 ### Bench test (hands-free, S3 rig `s3`)
 
@@ -419,6 +418,43 @@ The GitHub workflow `brain-pico-image` does both, twice, and fails when the two 
 `tools/test_brain_pico_slots.py`. Bench test: `tools/bench/pico_slots.py` (over the USB console, no WiFi, no hands).
 `*-app.bin` is what an update installs, `release-entry.json` the `brain` entry `pico2w` for a noknok release record.
 
+## Your own program locks the brain up
+
+For the two-slot images from 0.109. Your program is `/data/product.py`. It cannot damage the noknok program, `boot.py` or
+CircuitPython, because those are inside the image. **No case needs a full wipe.** Written from the code, not tried on a brain yet.
+
+| What happens | What the brain does | What you do | Lost |
+|---|---|---|---|
+| Your program stops with an error | restarts it, parks after three times, stays on WiFi | app: install another product or a corrected one | nothing |
+| Your program hangs, the app gets no answer | keeps hanging, also after a replug | the console or the repair below | see below |
+| CircuitPython itself crashes | restarts twice, then stays in safe mode | USB drive and USB console are open; or the repair below | nothing |
+
+**1. The console: nothing is lost.** Pico 2 W: the USB cable, any serial program. ESP32-S3: its USB port belongs to the modules, so
+you need a USB-serial adapter (**3.3 V**) on GPIO43 (TX) / GPIO44 (RX) and GND, 115200 baud. Press Ctrl-C, then a key, until `>>>` appears.
+
+- To take the program away: `import os, noknok`, then `with noknok.writable(): os.remove("/data/product.py")`. At the next start the brain
+  downloads its product again. If that is the same faulty program, put a corrected version at its address first, or go on with 3.
+- Pico, to edit the file on a PC: `import noknok; noknok.set_usb_drive(True)`, then replug: the drive appears. Set `NOKNOK_USB_DRIVE = 0`
+  again afterwards, a brain with a visible drive cannot save its own files.
+- Ctrl-C does not work when your program catches it (a bare `except:` in a loop) or blocks inside a driver. Then use 2.
+
+**2. The repair image: only the drive is made new.** It works in every state, because it starts in the chip's own ROM. WiFi, pairing and app settings stay.
+**Lost: `/data/product.py`, other files of your own, your own lines in `settings.toml`.** So keep a copy of your program elsewhere.
+
+- ESP32-S3: hold BOOT, tap RESET, then the browser page, "Repair the brain" ([steps](#customer-steps-the-page-says-exactly-this)). Never the
+  second button, that is the full wipe.
+- Pico 2 W: hold BOOTSEL while plugging in, then `picotool load --ignore-partitions -v -x noknok-brain-pico2w-<version>.uf2`. Dragging the file onto the
+  `RP2350` drive may not work on a brain that already has this image. Do not use `flash_nuke.uf2`: it erases WiFi and settings too.
+
+**3. The same program comes back and hangs again.** After a repair the brain downloads the product it had. To choose another one, repair it
+and start it **where its WiFi is not reachable** (router off): without a product and without WiFi it opens the setup hotspot, and the app can
+install another product. Or hold a button of an LED Button or Knob while plugging in, for 3 seconds: a factory reset, it runs before your
+program, but WiFi, pairing and settings are gone.
+
+**What the BOOT button used to do** (stock CircuitPython, and our images before 0.109): pressed in the first second it opened safe mode, on the S3 with the drive and
+console on its USB port. That way is gone. On an S3 without a serial adapter you can no longer read your program back over USB before
+the repair, other than with a copy of the flash: `esptool read-flash 0x3b0000 0x50000 drive.img` in download mode.
+
 ## Release of the whole set (DEV-227)
 
 A **noknok release** is one number for the brain images, the module firmware and the bootloaders
@@ -453,4 +489,4 @@ Host test: `python tools/test_dev227_candidate.py` (needs an Ecosystem clone nex
 - Consumer instructions (website support page, Max) and the optional "Recover my device"
   page in the app (DEV-159, DEV-161). The factory procedure ticket DEV-160 was cancelled.
 - ESP32-S3: the browser run itself with a person
-  (DEV-322 "Not covered"), the safe-mode maker path on hardware.
+  (DEV-322 "Not covered"); the ways in "Your own program locks the brain up" on both boards.

@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# test_safe_mode_mark.py - DEV-415: CircuitPython's real supervisor/shared/safe_mode.c (as patched for the image)
-# on a computer. The brain is reset at every step of the first second; only the BOOT button may open "user"
-# safe mode. All other safe-mode reasons must work as before.
+# test_safe_mode_mark.py - DEV-415: CircuitPython's real supervisor/shared/safe_mode.c with the official option
+# CIRCUITPY_SKIP_SAFE_MODE_WAIT = 1 (both board files) on a computer. The brain is reset at every step of the start;
+# nothing may open "user" safe mode, the BOOT button neither. All other safe-mode reasons must work as before.
 #
 #   python3 -I tools/test_safe_mode_mark.py CIRCUITPYTHON_CHECKOUT [IMAGE.bin]
 #
-# With IMAGE.bin: the finished image must not contain the mark (0xAD0012AF) either; the unpatched images hold it
+# With IMAGE.bin: the finished image must not contain the mark (0xAD0012AF) either; images without the option hold it
 # exactly once. Needs a C compiler; without one it is skipped.
 import os
 import shutil
@@ -21,8 +21,7 @@ if len(sys.argv) < 2:
     sys.exit(0)
 CP = sys.argv[1]
 MARK = 0xAD0012AF                       # SAFE_MODE_DATA_GUARD | SAFE_MODE_USER << 8
-OLD_LINE = "    port_set_saved_word(SAFE_MODE_DATA_GUARD | (SAFE_MODE_USER << 8));\n"
-PLACE = "    #if CIRCUITPY_STATUS_LED\n    status_led_init();"
+BOARDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cpbuild", "boards")
 cc = next((c for c in ("cc", "gcc", "clang") if shutil.which(c)), None)
 if not cc:
     print("SKIP no C compiler here (runs in the GitHub image workflows)")
@@ -42,7 +41,6 @@ typedef float mp_float_t;
 #define CIRCUITPY_STATUS_LED 1
 #define CIRCUITPY_SETTINGS_TOML 1
 #define CIRCUITPY_SAFEMODE_PY 1
-#define CIRCUITPY_SKIP_SAFE_MODE_WAIT 0
 #define CIRCUITPY_BOOT_BUTTON_NO_GPIO 1
 #define SAFE_MODE 1
 #define BLACK 0
@@ -67,25 +65,27 @@ MAIN = r"""
 static jmp_buf chip;
 static uint32_t word;                       // survives a reset
 static uint64_t now;
-static int64_t cut, press;                  // ms after the start; -1 = never
+static int64_t cut;                         // the chip is reset at this step of the start; -1 = never
+static int64_t step;                        // a step = one call out of safe_mode.c
+static bool press;                          // BOOT held during the whole start
 static mcu_reset_reason_t why;
-static float delay_setting = -1;
 static int fails, tests;
-mcu_reset_reason_t common_hal_mcu_processor_get_reset_reason(void) { return why; }
-void port_set_saved_word(uint32_t v) { word = v; }
-uint32_t port_get_saved_word(void) { return word; }
-uint64_t supervisor_ticks_ms64(void) { if (cut >= 0 && (int64_t)now >= cut) longjmp(chip, 1); return now++; }
-bool port_boot_button_pressed(void) { return press >= 0 && (int64_t)now >= press && (int64_t)now < press + 50; }
+static void tick(void) { if (cut >= 0 && step >= cut) longjmp(chip, 1); step++; }
+mcu_reset_reason_t common_hal_mcu_processor_get_reset_reason(void) { tick(); return why; }
+void port_set_saved_word(uint32_t v) { word = v; tick(); }
+uint32_t port_get_saved_word(void) { tick(); return word; }
+uint64_t supervisor_ticks_ms64(void) { tick(); return now++; }
+bool port_boot_button_pressed(void) { return press; }
 void status_led_init(void) {}
 void status_led_deinit(void) {}
 void new_status_color(uint32_t c) {}
-int settings_get_float(const char *n, mp_float_t *v) { if (delay_setting >= 0) *v = delay_setting; return 0; }
+int settings_get_float(const char *n, mp_float_t *v) { return 0; }
 void serial_write_compressed(const char *s) {}
 void reset_cpu(void) { longjmp(chip, 2); }
 #define RESET (-1)
-// one start; RESET = the chip was reset at `cut_at` ms
-static int start(mcu_reset_reason_t reason, int64_t cut_at, int64_t press_at) {
-    now = 0, cut = cut_at, press = press_at, why = reason;
+// one start; RESET = the chip was reset at step `cut_at`
+static int start(mcu_reset_reason_t reason, int64_t cut_at, bool boot) {
+    now = 0, step = 0, cut = cut_at, press = boot, why = reason;
     if (setjmp(chip)) return RESET;
     return wait_for_safe_mode_reset();
 }
@@ -101,39 +101,31 @@ int main(void) {
     for (int w = 0; w < 4; w++) {
         for (int r = 0; r < 8; r++) {
             word = words[w];
-            check("normal start", start(all[r], -1, -1) == SAFE_MODE_NONE && word == words[w], words[w], all[r]);
-            // DEV-415: 1, 2 or 5 resets in the first second, at every ms, whatever the chip says about the reset
-            for (int64_t at = 0; at < 1000; at++) for (int n = 1; n <= 5; n += n == 1 ? 1 : 3) {
+            check("normal start", start(all[r], -1, false) == SAFE_MODE_NONE && word == words[w], words[w], all[r]);
+            check("no wait", now == 0, words[w], all[r]);
+            check("BOOT opens nothing", start(all[r], -1, true) == SAFE_MODE_NONE && word == words[w], words[w], all[r]);
+            // DEV-415: 1, 2 or 5 resets at every step of the start, whatever the chip says about the reset
+            for (int64_t at = 0; at < 1100; at++) for (int n = 1; n <= 5; n += n == 1 ? 1 : 3) {
                 word = words[w];
-                for (int i = 0; i < n; i++) check("cut", start(i ? MCU_RESET_REASON_RESET_PIN : MCU_RESET_REASON_POWER_ON, at, -1) == RESET, at, i);
-                check("second reset: normal start", start(all[r], -1, -1) == SAFE_MODE_NONE, at, all[r]);
+                for (int i = 0; i < n; i++) start(i ? MCU_RESET_REASON_RESET_PIN : MCU_RESET_REASON_POWER_ON, at, false);
+                check("second reset: normal start", start(all[r], -1, false) == SAFE_MODE_NONE, at, all[r]);
             }
         }
-        // the BOOT button, at every ms of the second; the next normal restart leaves safe mode again
-        for (int64_t at = 0; at < 1000; at++) {
-            word = words[w];
-            check("BOOT button opens user safe mode", start(MCU_RESET_REASON_RESET_PIN, -1, at) == SAFE_MODE_USER && get_safe_mode() == SAFE_MODE_NONE, at, w);
-            check("one restart leaves it", start(MCU_RESET_REASON_RESET_PIN, -1, -1) == SAFE_MODE_NONE, at, w);
-        }
-        word = words[w];
-        check("no button after the second", start(MCU_RESET_REASON_RESET_PIN, -1, 1100) == SAFE_MODE_NONE, w, 0);
     }
     // every other reason: marked by the core, seen once at the next start, then gone
     for (int s = SAFE_MODE_BROWNOUT; s <= SAFE_MODE_WATCHDOG; s++) for (int r = 0; r < 8; r++) {
         word = 0;
         set_safe_mode(SAFE_MODE_NONE);
+        cut = -1;
         if (!setjmp(chip)) reset_into_safe_mode(s);
-        check("reason kept over the reset", start(all[r], -1, -1) == s && get_safe_mode() == (safe_mode_t)s, s, all[r]);
-        check("only once", start(MCU_RESET_REASON_SOFTWARE, -1, -1) == SAFE_MODE_NONE, s, all[r]);
-        // the core crashes in the middle of the second
+        check("reason kept over the reset", start(all[r], -1, false) == s && get_safe_mode() == (safe_mode_t)s, s, all[r]);
+        check("only once", start(MCU_RESET_REASON_SOFTWARE, -1, false) == SAFE_MODE_NONE, s, all[r]);
+        // the core crashes right after the start
         word = 0;
-        start(MCU_RESET_REASON_POWER_ON, 500, -1);
+        start(MCU_RESET_REASON_POWER_ON, -1, false);
         safe_mode_on_next_reset(s);
-        check("crash in the first second", start(all[r], -1, -1) == s, s, all[r]);
+        check("crash right after the start", start(all[r], -1, false) == s, s, all[r]);
     }
-    // CIRCUITPY_SAFE_MODE_DELAY = 0 switches the button off as well (why it is not the fix)
-    delay_setting = 0, word = 0;
-    check("delay 0: no button", start(MCU_RESET_REASON_RESET_PIN, -1, 0) == SAFE_MODE_NONE, 0, 0);
     printf("RESULT %s: %d checks, %d failed\n", fails ? "FAIL" : "PASS", tests, fails);
     return fails != 0;
 }
@@ -153,19 +145,22 @@ with tempfile.TemporaryDirectory() as t:
     open(os.path.join(t, "main.c"), "w").write(MAIN)
     source = open(os.path.join(CP, "supervisor", "shared", "safe_mode.c"), encoding="utf-8").read()
 
-    def run(text, quiet=False):
-        open(os.path.join(t, "safe_mode.c"), "w", encoding="utf-8").write(text)
+    open(os.path.join(t, "safe_mode.c"), "w", encoding="utf-8").write(source)
+
+    def run(option, quiet=False):
         exe = os.path.join(t, "t")
-        subprocess.check_call([cc, "-O2", "-Wall", "-Wno-unused", "-Wno-clobbered", "-I", t, os.path.join(t, "main.c"), "-o", exe])
+        subprocess.check_call([cc, "-O2", "-Wall", "-Wno-unused", "-Wno-clobbered", "-I", t,
+                               "-DCIRCUITPY_SKIP_SAFE_MODE_WAIT=%d" % option, os.path.join(t, "main.c"), "-o", exe])
         return subprocess.call([exe], stdout=subprocess.DEVNULL if quiet else None)
 
-    bad |= run(source) != 0
-    # the test must notice when the patch, or the BOOT button, is missing
-    for name, old, new in (("the patch", PLACE, OLD_LINE + PLACE),
-                           ("the BOOT button", "port_boot_button_pressed()) {", "false) {")):
-        found = source.count(old) == 1 and run(source.replace(old, new), True) == 1
-        print("%s: without %s the test fails" % ("PASS" if found else "FAIL", name))
-        bad |= not found
+    bad |= run(1) != 0
+    found = run(0, True) == 1
+    print("%s: without the option the test fails" % ("PASS" if found else "FAIL"))
+    bad |= not found
+for b in ("noknok_pico2w", "noknok_s3_zero"):
+    on = "\nCIRCUITPY_SKIP_SAFE_MODE_WAIT = 1\n" in open(os.path.join(BOARDS, b, "mpconfigboard.mk"), encoding="utf-8").read()
+    print("%s: the option is on in %s" % ("PASS" if on else "FAIL", b))
+    bad |= not on
 if len(sys.argv) > 2:
     n = open(sys.argv[2], "rb").read().count(MARK.to_bytes(4, "little"))
     print("%s: the image holds the second-reset mark %d time(s), expected 0" % ("FAIL" if n else "PASS", n))

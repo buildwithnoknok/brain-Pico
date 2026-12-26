@@ -240,8 +240,8 @@ def usb_host_at_boot(env=os.getenv, out=print):
     flasher, tools/image/README.md). Nothing on a PIO board (the Pico makes its port
     later, in code.py) or without the keys. Never raises: a failure keeps the port a
     USB device, which is the recoverable state. Returns True when the port is a host.
-    Way back to device mode: safe mode (hold BOOT while pressing RESET) skips boot.py,
-    or remove the two keys from settings.toml."""
+    Way back to device mode: remove the two keys from settings.toml (over the UART console).
+    In safe mode, after repeated crashes, boot.py does not run and the port is a device too."""
     global _port
     p = profile()
     if p["usb_host"] != "native":

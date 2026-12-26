@@ -43,5 +43,9 @@ CIRCUITPY_DUALBANK = 1
 # The drive never grows into the slots.
 CIRCUITPY_STORAGE_EXTEND = 0
 
+# No wait for safe mode in the first second of a start (official option, DEV-415 / D-059): a second reset or a short power
+# dip there cannot leave the brain dark. BOOT opens no safe mode either; crashes and power dips still do (safemode.py).
+CIRCUITPY_SKIP_SAFE_MODE_WAIT = 1
+
 # The noknok program (tools/image/freeze_set.py writes this file, build_pico.sh puts it here).
 FROZEN_MANIFEST = $(abspath boards/$(BOARD)/frozen/manifest.py)

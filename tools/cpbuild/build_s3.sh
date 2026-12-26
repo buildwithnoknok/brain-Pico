@@ -21,7 +21,6 @@ git checkout -q -- main.c py ports/espressif shared-bindings supervisor
 git -C ports/espressif/esp-idf checkout -q -- components   # a submodule: the line above does not reset it (patches 0006, 0007)
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 for p in "$HERE"/patches/espressif/*.patch; do git apply "$p"; done
-grep -q "SAFE_MODE_USER << 8" supervisor/shared/safe_mode.c && { echo "FAIL: patch 0005 is not in safe_mode.c"; exit 1; }
 grep -q "item.datatype != nvs::ItemType::BLOB_DATA) {" ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp || { echo "FAIL: patch 0006 is not in the submodule"; exit 1; }
 grep -q "threadptr -= (8 + align" ports/espressif/esp-idf/components/esp_system/port/cpu_start.c || { echo "FAIL: patch 0007 is not in the submodule"; exit 1; }
 B=ports/espressif/boards/$BOARD

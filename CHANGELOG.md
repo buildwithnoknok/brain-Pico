@@ -42,6 +42,18 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.109, noknok 1.58.4, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
+
+- DEV-415 - **an official CircuitPython option replaces our own patch for the loose-plug fault (0.106).**
+  `CIRCUITPY_SKIP_SAFE_MODE_WAIT = 1` in both board files; patch `espressif/0005` is gone. CircuitPython no longer waits a
+  second for a second reset or the BOOT button, so a loose plug still cannot leave the brain dark. New: the BOOT button does not open
+  safe mode any more, and the brain starts about a second earlier. Crashes and power dips still go through `safemode.py`.
+  What to do when your own program locks the brain up: [tools/image/README.md](tools/image/README.md#your-own-program-locks-the-brain-up).
+  Breaking: only for makers who used BOOT to open safe mode.
+- DEV-415 - the module search listens until 2.9 s after a hard reset. With the earlier start, a newly added module that reports
+  late would have been missed at every plug-in. Test: `tools/test_dev388_active_set.py`. Breaking: no.
+  Both checked on a computer, not yet on a brain.
+
 ## code.py 0.108, noknok 1.58.3, safemode.py, ESP32-S3 image on CircuitPython 11.0.1 - 2026-12-25
 
 - DEV-445 - **ESP32-S3: a power cut during a save no longer loses WiFi, pairing and settings.** CircuitPython 11.0.0 erased

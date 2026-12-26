@@ -109,7 +109,7 @@ class FakeBus:
         assert not self.dead, "read on a released bus"
         if addr == 0x7F:
             for m in self.modules:
-                if m.address is None:
+                if m.address is None and noknok.time.monotonic() >= getattr(m, "knock_at", 0):
                     self.pending = m
                     rec = m.uid + bytes([m.type])
                     buf[:10] = rec + bytes([crc8(rec)])
@@ -325,6 +325,33 @@ c = noknok.Conductor()
 c.enumerate()
 check("next enumerate searches fully again", READS["7f"] >= 150, READS["7f"])
 check("  ...and relearns 4", len(noknok.active_set().get("m", {})) == 4)
+
+print("DEV-415: a cold start without CircuitPython's safe-mode wait: a new module that knocks late is still taken in")
+clock = [0.0]
+real_time = noknok.time
+noknok.time = types.SimpleNamespace(monotonic=lambda: clock[0], time=real_time.time, localtime=real_time.localtime,
+                                    sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+try:
+    for begin in (0.8, 1.5, 2.2, 2.7):
+        late = FakeModule("01020304050607%02x" % int(begin * 10), 0x01)
+        late.knock_at = 2.8                        # the longest wait of a module after getting power
+        WIRED[A] = list(mods) + [late]
+        for m in WIRED[A]:
+            m.power_cycle()
+        fresh_brain()
+        clock[0] = begin
+        c = noknok.Conductor()
+        c.enumerate()
+        check("search starts %.1f s after power-on: late module found" % begin, late.address is not None, "%.2f s" % clock[0])
+        check("  and the search is over by 3.3 s, or 0.9 s after its start", clock[0] <= max(3.3, begin + 0.9), "%.2f s" % clock[0])
+    WIRED[A] = list(mods)                          # a restart with powered modules, later on the clock: no extra wait
+    fresh_brain()
+    clock[0] = 5.0
+    c = noknok.Conductor()
+    c.enumerate()
+    check("later on the clock the search stays short", clock[0] - 5.0 <= 0.6, "%.2f s" % (clock[0] - 5.0))
+finally:
+    noknok.time = real_time
 
 print("\n%s" % ("ALL PASS" if not fails else "%d FAIL(S)" % fails))
 sys.exit(1 if fails else 0)
