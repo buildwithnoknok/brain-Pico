@@ -1,0 +1,289 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# test_pico_update_cuts.py - DEV-229: tools/bench/pico_update_cuts.py against a made-up brain with its own clock.
+# Shows that the script accepts a good brain in every phase, finds every kind of bad one, stops at the first bad cut and
+# always leaves both supplies on. Host only:  python -I tools/test_pico_update_cuts.py
+import contextlib
+import io
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, "bench"), HERE]
+import bench_brain_update as b          # noqa: E402
+import pico_update_cuts as u            # noqa: E402
+
+A, B = "0.112", "9.0.1"
+
+
+class World:
+    """One brain: which image is confirmed, what it is doing, and the time."""
+    def __init__(self, **fault):
+        self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
+        self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
+        self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
+
+    def tick(self, s):
+        end = self.now + s
+        while self.plan and self.plan[0][0] <= end:
+            self.now, what = self.plan.pop(0)
+            what()
+        self.now = max(self.now, end)
+
+    def at(self, s, what):
+        self.plan.append((self.now + s, what))
+        self.plan.sort(key=lambda x: x[0])
+
+    def text(self, s):
+        return lambda: setattr(self, "buf", self.buf + s)
+
+    def boot(self):
+        self.born, self.gone, self.plan = self.now, True, []
+        if self.run in (None, "broken"):
+            return
+        if self.new and self.new[1] == "go":            # the trial start
+            self.new = (self.new[0], "trial")
+            self.at(3.6, self.text(b"[upd] trial"))
+
+            def ok():
+                self.run, self.new, self.order = self.new[0], None, False
+                self.text(b"[upd] confirmed")()
+                self.at(4, self.text(b.PRODUCT))
+            self.at(9.8, ok)
+            return
+        if self.new and self.new[1] == "trial":         # not confirmed: the old one is back, the order is over
+            self.new, self.order = None, False
+        if self.order:
+            self.at(8, self.download)
+        else:
+            self.at(3, self.text(b.PRODUCT))
+
+    def download(self):
+        self.text(b"[upd] get")()
+        w, self.new = self.web, (B, "part")
+        for k in range(1, 101):
+            def part(k=k):
+                if w.at and k / 100 >= w.at[0]:
+                    f, w.at = w.at[1], None
+                    f()
+            self.at(0.26 * k, part)
+        self.at(26.2, self.text(b"[upd] downloaded and checked"))
+        self.at(26.4, self.text(b"[upd] switch"))
+
+        def done():
+            self.new = (B, "go")
+            self.text(b"[UPD] installed, restarting to test it")()
+        self.at(27.3, done)
+        self.at(27.9, self.boot)
+
+    def power(self):
+        if self.plug or self.usb or self.f.get("third_supply"):
+            return
+        self.cuts, phase = self.cuts + 1, self.new and self.new[1]
+        self.plan = []
+        if self.f.get("bad_at") == self.cuts:
+            what = self.f["bad"]
+            if what == "part starts":
+                self.run = "broken"
+            elif what == "lost store":
+                self.keep = "other"
+            elif what == "no product":
+                self.prod = False
+            elif what == "dead":
+                self.run = None
+        if phase == "go":
+            self.new = (B, "trial")                     # the special restart is lost with the power
+        elif phase == "trial" and self.f.get("keeps_trial"):
+            self.run, self.new = B, None
+        elif phase == "part":
+            self.new = None
+
+    def back(self):
+        if self.cuts and self.run is not None and not self.f.get("third_supply"):
+            self.boot()
+
+
+class Con:
+    def __init__(self, w):
+        self.w, self.ser = w, self
+        w.buf, w.gone = b"", False
+
+    buf = property(lambda s: s.w.buf)
+    gone = property(lambda s: s.w.gone, lambda s, v: setattr(s.w, "gone", v))
+
+    def mark(self):
+        return len(self.w.buf)
+
+    def note(self, _t):
+        pass
+
+    def close(self):
+        pass
+
+    def restart(self):
+        at = self.mark()
+        self.w.boot()
+        return at
+
+    def wait(self, what, limit, since=0):
+        end = self.w.now + limit
+        while True:
+            i = self.w.buf.find(what, since)
+            if i >= 0:
+                return i + len(what)
+            if self.w.now >= end:
+                return None
+            self.w.tick(0.05)
+
+    def write(self, d):
+        w = self.w
+        if d == b"\x03":
+            if w.prod and w.run:
+                w.buf += b'File "/data/p0/product.py"'
+        elif b"<W>" in d:
+            w.plan, w.new = [], (B, "part")
+            w.at(2, w.text(b"<W>"))
+        elif b"dualbank.confirm()" in d:
+            w.plan = []
+            s = float(d.split(b"time.sleep(")[1].split(b")")[0])
+            w.at(0, w.text(b"<A>"))
+            w.at(s, w.text(b"<B>"))
+
+            def ok():
+                w.run, w.new = w.new[0], None
+            w.at(s + 0.04, ok)
+            w.at(s + 0.08, w.text(b"<E>"))
+        elif b"monotonic() - t" in d:
+            w.plan = []
+            w.buf += b"<A>"
+            for k in range(1, 900):
+                w.at(k * 0.01, w.text(b"\n%.3f\r" % (k * 0.01)))
+
+
+class Rig:
+    base, good = A, B
+
+    def __init__(self, _a, _p, web):
+        self.w, self.web = W, web
+
+    def look(self):
+        w = self.w
+        w.plan = []                                     # the program is stopped
+        return {"me": ["slot", "noknok-%s" % w.run, "confirmed"], "other": ["x", None, "new"], "keep": {"wifi": w.keep},
+                "drive": "d", "ro": True, "orders": None, "release": None, "auto": None}
+
+    def to_base(self):
+        self.w.tick(5)
+        self.w.run, self.w.new, self.w.plan = A, None, []
+        return self.look()
+
+    def order(self, _n):
+        self.w.order = True
+
+    def publish(self):
+        return "1.9.1"
+
+    def settings(self):
+        pass
+
+    def console(self, _n):
+        return Con(self.w)
+
+    def load(self, _i):
+        self.w.new = (B, "go")
+
+    def must(self, code, *_a):
+        if "'orders'" in code:
+            self.w.order = False
+        return ""
+
+    def run(self, _c):
+        return "SLOT " + u.Test.word, ""
+
+
+class Power(u.Power):
+    def plug(self, path):
+        W.tick(0.1)
+        if W.f.get("plug_gap") and W.f["plug_gap"] == W.cuts + 1 and "on=false" in path:
+            W.f["plug_gap"] = 0
+            W.f["gap"] = 3
+        if W.f.get("gap") and "on=false" in path:
+            W.f["gap"] -= 1
+            raise OSError("no network")
+        if "on=" in path:
+            W.plug = "on=true" in path
+        return {"id": "p", "output": W.plug}
+
+    def usb(self, on):
+        W.tick(0.1)
+        was, W.usb = W.usb, on
+        if not on:
+            W.power()
+        elif not was:
+            W.back()
+
+    def pings(self):
+        W.tick(1.5)
+        return bool(W.f.get("third_supply"))
+
+
+def hello(self):
+    W.tick(0.2)
+    if W.run is None or not W.usb or W.now - W.born < 5 or (W.new and W.new[1] in ("part", "go", "trial")):
+        raise OSError("no answer")
+    return {"uptime": W.now - W.born, "_start": W.born, "state": "provisioned",
+            "image": {"confirmed": W.run != "broken", "version": "noknok-%s" % W.run}}
+
+
+class Clock:
+    sleep = staticmethod(lambda s: W.tick(s))
+    time = staticmethod(lambda: W.now)
+    strftime = staticmethod(lambda f: "")
+
+
+class Web:
+    at = rate = None
+
+    def __init__(self, *_a):
+        W.web = self
+
+
+u.time = b.time = Clock
+u.Power, u.Test.hello, b.Rig, b.Web = Power, hello, Rig, Web
+b.stop_program = lambda con: W.plan.clear()
+fails = 0
+
+
+def case(name, what, want, cuts=None, **fault):
+    global W, fails
+    W = World(**fault)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        u.main([what, "--images", ".", "--url", "http://x:1", "--brain-ip", "i", "--plug", "p", "--plug-id", "p"])
+    t = out.getvalue()
+    ok = want in t and W.plug and W.usb and (cuts is None or W.cuts == cuts)
+    fails += not ok
+    print("%-52s %s" % (name, "ok" if ok else "FAIL (%d cuts)\n%s" % (W.cuts, t)))
+    return t
+
+
+case("proof, good brain", "proof", "RESULT PASS proof: 1 real cuts", 1)
+t = case("all phases, good brain", "run", "RESULT PASS run")
+for word in ("download", "write", "switch", "start", "trial"):
+    if sum(" %s " % word in x and " ok " in x for x in t.splitlines()) != 5:
+        fails += 1
+        print("FAIL: not 5 good cuts in", word, "\n", t)
+for word in ("inside switch()", "not confirmed", "confirm     inside"):
+    if word not in t:
+        fails += 1
+        print("FAIL: never", word, "\n", t)
+case("another supply keeps the brain alive", "proof", "NO REAL CUT", third_supply=True)
+case("an incomplete image starts", "run", "RESULT FAIL run after 3 good cuts", 4, bad_at=4, bad="part starts")
+case("nothing starts any more", "run", "RESULT FAIL run after 6 good cuts", 7, bad_at=7, bad="dead")
+case("a Store entry changed", "run", "Store entry 'wifi' changed", 9, bad_at=9, bad="lost store")
+case("the product does not run", "run", "the product does not run", 12, bad_at=12, bad="no product")
+case("a new image stays without its confirm", "run", "RESULT FAIL run after 15 good cuts", 16, keeps_trial=True)
+case("the plug does not answer: round repeated", "run", "RESULT PASS run", plug_gap=8)
+print("RESULT", "FAIL %d" % fails if fails else "PASS")
+sys.exit(1 if fails else 0)

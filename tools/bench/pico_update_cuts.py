@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# pico_update_cuts.py - DEV-229: real power cuts while a Pico 2 W with two slots replaces its own brain software.
+# For a Pico with two supplies: the PicoHub's charger on a Shelly plug and the USB of a Pi 4 (console).
+#
+#   sudo env PICO_PORT=/dev/serial/by-id/... python3 pico_update_cuts.py proof|run --images DIR --url http://<Pi>:8099
+#        --brain-ip IP --plug IP --plug-id shellyplugmg3-... [--each 5] [--shared-log FILE]
+#   DIR = base.bin (the image the brain runs NOW) and good.bin (same code, version 9.0.1), from one run of brain-pico-image
+#
+# proof    one cut while the product runs; read its result before `run`.
+# run      --each cuts per phase:
+#   download    during a real update at full speed: nearly all of that time goes into erasing and writing the spare slot
+#   write       the spare slot is written without a break (no network in between)
+#   switch      while switch() checks the slot, before the restart
+#   first start 0 to 2 s after that restart: boot ROM and start of the new image
+#   trial       the new image tests itself, not confirmed yet
+#   confirm     aimed at confirm() itself; goes on until 3 cuts are proven inside
+#
+# A cut: the plug goes off first and must say so (the brain lives on from the USB), then uhubctl switches ALL USB ports
+# of the Pi off: that is the moment. 8 s off, plug on, 1 s later USB on. It counts only when the brain does not answer a
+# ping while off AND its clock started after the cut. The console says what the brain had done until the cut.
+# Judge: a complete, confirmed image runs, only the version that is right for the phase; the product runs; WiFi, pairing,
+# roles, settings, product unchanged (salted hash, values are never printed); a test file written before is still there.
+# Stops at the first bad cut: both supplies on, nothing else is changed, the evidence stays on the brain.
+import argparse
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+import bench_brain_update as b          # noqa: E402
+
+OFF_S = 8
+SWITCH, INSTALLED, CHECKED = b"[upd] switch", b"restarting to test it", b"[upd] downloaded and checked"
+SLOT_FILE = "/data/qa_slot.txt"
+PUT = "import noknok as nk\nprint('PUT', nk.write_atomic(%r, %r))\n"
+# the first 16 blocks of the image go into the RAM, then they are written again and again
+WRITE = """
+import gc, wifi, socketpool, adafruit_requests, dualbank, noknok_main as m
+if not wifi.radio.ipv4_address:
+    c = m.load_wifi_credentials()
+    for _ in range(4):
+        if m.connect_wifi(c['ssid'], c['password']): break
+r = adafruit_requests.Session(socketpool.SocketPool(wifi.radio)).get(%r, timeout=20)
+k, buf = [], bytearray()
+for x in r.iter_content(4096):
+    buf.extend(x)
+    while len(buf) >= 4096 and len(k) < 16: k.append(bytes(buf[:4096])); buf = buf[4096:]
+    if len(k) == 16: break
+r.close()
+gc.collect()
+print('<W>')
+while True:
+    for i, x in enumerate(k): dualbank.flash(x, offset=i * 4096)
+"""
+CONFIRM = "import time, dualbank\nprint('<A>')\ntime.sleep(%f)\nprint('<B>')\ntime.sleep(0.01)\ndualbank.confirm()\nprint('<E>')\nwhile True: time.sleep(1)\n"
+
+
+def say(text):
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+class Bad(Exception):
+    """The brain did something wrong: the test ends."""
+
+
+class Power:
+    def __init__(self, a):
+        self.a, self.armed = a, False
+        if self.plug("/shelly").get("id") != a.plug_id:
+            raise b.Setup("another plug answers at %s" % a.plug)
+
+    def plug(self, path):
+        return json.load(urllib.request.urlopen("http://%s%s" % (self.a.plug, path), timeout=4))
+
+    def usb(self, on):
+        subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"], check=True, capture_output=True)
+        if self.a.shared_log:
+            try:
+                rows = open(self.a.shared_log).read().splitlines()
+            except OSError:
+                rows = []
+            n = sum(" USB OFF " in x for x in rows)
+            if not on or (rows and " USB OFF " in rows[-1]):
+                with open(self.a.shared_log, "a") as f:
+                    f.write("%.3f %s USB %s cut=%d\n" % (time.time(), time.strftime("%Y-%m-%d %H:%M:%S"), "ON" if on else "OFF", n + (not on)))
+
+    def arm(self):
+        """The charger goes off, the USB still feeds the brain. By itself it comes back after 15 minutes."""
+        for _ in range(3):
+            try:
+                self.plug("/rpc/Switch.Set?id=0&on=false&toggle_after=900")
+                if not self.plug("/rpc/Switch.GetStatus?id=0")["output"]:
+                    self.armed = True
+                    return
+            except OSError:
+                time.sleep(1)
+        raise b.Setup("the plug did not go off")
+
+    def pings(self):
+        return subprocess.run(["ping", "-c", "3", "-i", "0.5", "-W", "1", self.a.brain_ip], stdout=subprocess.DEVNULL).returncode == 0
+
+    def cut(self, con):
+        """(moment, answered while off, console position). The brain is on again afterwards."""
+        if not self.armed:
+            self.arm()
+        self.usb(False)
+        t = time.time()
+        time.sleep(0.3)
+        at = con.mark()
+        con.note("CUT")
+        time.sleep(1.7)                     # what is left in the capacitors
+        alive = self.pings()
+        time.sleep(max(0, t + OFF_S - time.time()))
+        self.on()
+        return t, alive, at
+
+    def on(self):
+        """The charger first. The USB comes back in any case."""
+        try:
+            end = time.time() + 1200
+            while True:
+                try:
+                    self.plug("/rpc/Switch.Set?id=0&on=true")
+                    break
+                except OSError:
+                    if time.time() > end:
+                        raise
+                    time.sleep(2)
+            time.sleep(1)
+        finally:
+            self.armed = False
+            self.usb(True)
+
+
+class Test:
+    def __init__(self, a, power, rig):
+        self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
+
+    def hello(self):
+        req = urllib.request.Request("http://%s/rpc" % self.a.brain_ip, b'{"id":1,"op":"hello"}', {"Content-Type": "application/json"})
+        h = json.load(urllib.request.urlopen(req, timeout=4))
+        h["_start"] = time.time() - h["uptime"]
+        return h
+
+    def network(self, limit=1200):
+        end = time.time() + limit
+        while time.time() < end:
+            try:
+                self.p.plug("/shelly")
+                return True
+            except OSError:
+                time.sleep(10)
+        return False
+
+    # -- up to the cut -----------------------------------------------------------------------------------------------
+    def update(self, name):
+        """The old version runs, a release is ordered, the brain starts it."""
+        self.before = self.r.to_base()
+        self.r.order(self.r.publish())
+        self.con = self.r.console(name)
+        return self.con.restart()
+
+    def quiet_base(self):
+        """The old version runs and no order of an earlier round is left."""
+        self.before = self.r.to_base()
+        self.r.must("import noknok as nk\nfor k in ('orders', 'img'): nk.store().delete(k)\nprint('NO ORDER')", "NO ORDER", "Store")
+
+    def need(self, marker, limit, since):
+        at = self.con.wait(marker, limit, since)
+        if at is None:
+            raise b.Setup("%r never came" % (marker,))
+        return at
+
+    def sent(self, part):
+        """A flag that is set when `part` of the image went out."""
+        hit = []
+        self.r.web.at = (part, lambda: hit.append(1))
+        return hit
+
+    def until(self, hit, limit=300):
+        end = time.time() + limit
+        while not hit:
+            if time.time() > end:
+                raise b.Setup("the download did not get that far")
+            time.sleep(0.01)
+
+    def seen(self, marker, since, at):
+        return marker in self.con.buf[since:at]
+
+    def download(self, i, n):
+        part = 0.12 + 0.86 * (i + random.random()) / n
+        since = self.update("download")
+        self.need(b"[upd] get", 300, since)
+        hit = self.sent(part)
+        self.p.arm()
+        self.until(hit)
+        c = self.p.cut(self.con)
+        late = self.seen(CHECKED, since, c[2])
+        return c, "at %.0f %%%s" % (part * 100, ", download was complete" if late else ""), self.both if late else [self.r.good]
+
+    def write(self, i, n):
+        self.quiet_base()
+        self.con = self.r.console("write")
+        b.stop_program(self.con)
+        since = self.con.mark()
+        self.con.ser.write((WRITE % (self.a.url + "/good.bin")).encode() + b"\x04")
+        self.need(b"<W>", 120, since)
+        self.p.arm()
+        time.sleep(random.uniform(0.2, 2))
+        c = self.p.cut(self.con)
+        if self.seen(b"Traceback", since, c[2]):
+            raise b.Setup("the write loop stopped before the cut")
+        return c, "in the write loop", [self.r.base]
+
+    def switch(self, i, n):
+        since = self.update("switch")
+        hit = self.sent(0.8)
+        self.until(hit)
+        self.p.arm()
+        self.need(SWITCH, 60, since)
+        time.sleep(0.8 * i / n)
+        c = self.p.cut(self.con)
+        return c, "after switch()" if self.seen(INSTALLED, since, c[2]) else "inside switch()", self.both
+
+    def start(self, i, n):
+        since = self.update("start")
+        hit = self.sent(0.8)
+        self.until(hit)
+        self.p.arm()
+        self.need(INSTALLED, 60, since)
+        self.con.gone = False
+        end = time.time() + 10
+        while not self.con.gone:
+            if time.time() > end:
+                raise b.Setup("the brain did not restart")
+            time.sleep(0.01)
+        d = 2.0 * i / max(1, n - 1)
+        time.sleep(d)
+        c = self.p.cut(self.con)
+        return c, "%.1f s after the restart" % d, [self.r.base]
+
+    def trial(self, i, n):
+        since = self.update("trial")
+        at = self.need(b.TRIAL, 420, since)
+        d = 4.5 * i / max(1, n - 1)
+        time.sleep(d)
+        c = self.p.cut(self.con)
+        done = self.seen(b.CONFIRMED, at, c[2])
+        return c, "+%.1f s, %s" % (d, "confirmed already" if done else "not confirmed"), [self.r.good] if done else [self.r.base]
+
+    def latency(self):
+        """Seconds from the USB command to the brain's last sign of life."""
+        seen = []
+        for _ in range(3):
+            self.quiet_base()
+            self.con = con = self.r.console("latency")
+            b.stop_program(con)
+            self.p.arm()
+            at = con.mark()
+            con.ser.write(b.TICKS.encode() + b"\x04")
+            at = self.need(b"<A>", 10, at)
+            time.sleep(1)
+            t = [float(x) for x in re.findall(rb"\n(\d+\.\d{3})", con.buf[at:])][-1]
+            c = self.p.cut(con)
+            seen.append(float(re.findall(rb"\n(\d+\.\d{3})\r", con.buf[at:c[2]])[-1]) - t)
+            self.judge("latency", c, "%.2f s" % seen[-1], [self.r.base])
+        seen.sort()
+        return seen[1], max(0.05, seen[2] - seen[0])
+
+    def confirm(self, wait):
+        self.quiet_base()
+        self.r.load("good.bin")
+        self.con = con = self.r.console("confirm")
+        self.need(b.TRIAL, 60, con.restart())
+        b.stop_program(con)                 # it runs, not confirmed; 45 s from its start on
+        self.p.arm()
+        at = con.mark()
+        con.ser.write((CONFIRM % max(0.02, wait)).encode() + b"\x04")
+        at = self.need(b"<A>", 10, at)
+        c = self.p.cut(con)
+        where = "after" if self.seen(b"<E>", at, c[2]) else "inside" if self.seen(b"<B>", at, c[2]) else "before"
+        return c, where, {"after": [self.r.good], "before": [self.r.base], "inside": self.both}[where]
+
+    # -- after the cut -----------------------------------------------------------------------------------------------
+    @property
+    def both(self):
+        return [self.r.base, self.r.good]
+
+    def settle(self, c, want):
+        """Wait until the right image is confirmed and the brain has been up for 45 s. (hello, seconds since power on)"""
+        t0, end, longer, first, h = time.time(), time.time() + 900, False, None, None
+        while True:
+            try:
+                h = self.hello()
+                if first is None:
+                    first = h
+                    if c[1] or h["_start"] < c[0] + OFF_S - 2:
+                        raise b.Setup("NO REAL CUT: ping while off %s, clock began %.0f s after the cut" % (
+                            "answered" if c[1] else "none", h["_start"] - c[0]))
+                m = h.get("image") or {}
+                if m.get("confirmed") and m.get("version") in ["noknok-" + v for v in want] and h["uptime"] > 45:
+                    return h, time.time() - t0
+            except (OSError, ValueError, KeyError):
+                pass
+            if time.time() > end:
+                if longer or not self.network():
+                    return None, h
+                longer, end = True, time.time() + 300       # the Pi's own WiFi was away perhaps
+            time.sleep(3)
+
+    def product_runs(self):
+        """Stop the program: does the message come from product.py?"""
+        at = self.con.mark()
+        for _ in range(2):
+            try:
+                self.con.ser.write(b"\x03")
+            except Exception:
+                pass
+            if self.con.wait(b"/product.py", 4, at):
+                return True
+        return False
+
+    def judge(self, name, c, note, want):
+        h, took = self.settle(c, want)
+        if h is None:
+            m = (took or {}).get("image")
+            raise Bad("%s (%s): 15 minutes after the cut no confirmed %s, last answer: %s" % (name, note, "/".join(want), m))
+        why = [] if h["state"] == "provisioned" else ["state %s" % h["state"]]
+        if not self.product_runs():
+            why.append("the product does not run")
+        self.con.close()
+        s, old = self.r.look(), self.before
+        if s["me"][1] not in ["noknok-" + v for v in want] or s["me"][2] != "confirmed":
+            why.append("%s runs, allowed %s" % (s["me"], want))
+        for k in sorted(set(old["keep"]) | set(s["keep"])):
+            if old["keep"].get(k) != s["keep"].get(k):
+                why.append("Store entry '%s' changed" % k)
+        if old["drive"] != s["drive"]:
+            why.append("the product files changed")
+        if not s["ro"]:
+            why.append("the drive is writable for the program")
+        if "SLOT %s" % self.word not in self.r.run("print('SLOT', open(%r).read())" % SLOT_FILE)[0]:
+            why.append("the test file is gone or changed")
+        self.count += 1
+        say("%2d %-11s %-34s %-4s %s in %s, other %s, settled after %.0f s%s" % (self.count, name, note, "FAIL" if why else "ok",
+            s["me"][1], s["me"][0], s["other"], took, " | " + "; ".join(why) if why else ""))
+        if why:
+            raise Bad("%s (%s): %s" % (name, note, "; ".join(why)))
+
+    # -- the runs ----------------------------------------------------------------------------------------------------
+    def again(self, do, tries=4):
+        """A round that did not get to its cut is made again. A cut that was not real ends the test."""
+        for n in range(tries):
+            try:
+                return do()
+            except (b.Setup, OSError, TimeoutError) as x:
+                if "NO REAL CUT" in str(x) or n == tries - 1:
+                    raise
+                say("   not counted, again: %s" % (x,))
+                if self.con:
+                    self.con.close()
+                self.r.web.at = None
+                self.p.on()
+                if not self.network():
+                    raise b.Setup("no network for 20 minutes")
+                time.sleep(45)
+
+    def proof(self):
+        self.before = self.r.look()
+        self.con = self.r.console("proof")
+        at = self.con.restart()
+        self.need(b.PRODUCT, 120, at)
+        time.sleep(5)
+        c = self.p.cut(self.con)
+        self.judge("proof", c, "product runs", [self.before["me"][1][7:]])
+
+    def run(self):
+        n = self.a.each
+        for name in ("download", "write", "switch", "start", "trial"):
+            for i in range(n):
+                def do():
+                    c, note, want = getattr(self, name)(i, n)
+                    self.judge(name, c, note, want)
+                self.again(do)
+        wait, step = self.again(self.latency)
+        tally = {"before": 0, "inside": 0, "after": 0}
+        for i in range(3 * n):
+            if i >= n and tally["inside"] >= 3:
+                break
+
+            def aim():
+                c, where, want = self.confirm(wait + random.uniform(-step, step) / 2)
+                self.judge("confirm", c, where, want)
+                return where
+            where = self.again(aim)
+            tally[where] += 1
+            wait += {"before": -0.5, "after": 0.5, "inside": 0}[where] * step
+            step = max(0.02, step * 0.85)
+        say("confirm: %s" % tally)
+        if tally["inside"] < 3:
+            raise b.Setup("only %d cuts inside confirm(), no verdict on that phase; the others are good" % tally["inside"])
+
+    word = "written-before-the-first-cut"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=("proof", "run"))
+    for k in ("--images", "--url", "--brain-ip", "--plug", "--plug-id"):
+        ap.add_argument(k, required=True)
+    ap.add_argument("--each", type=int, default=5)
+    ap.add_argument("--shared-log")
+    ap.add_argument("--logs", default="update_cuts")
+    a = ap.parse_args(argv)
+    a.url, a.brain, a.keep_module = a.url.rstrip("/"), "pico2w", []
+    power = t = first = None
+    code = 2
+    try:
+        power = Power(a)
+        r = b.Rig(a, None, b.Web(a.images, int(a.url.rsplit(":", 1)[1])))
+        t = Test(a, power, r)
+        s = r.look()
+        say("start: %s, other %s" % (s["me"], s["other"]))
+        if s["me"][1] != "noknok-" + r.base or s["me"][2] != "confirmed":
+            raise b.Setup("the brain runs %s, base.bin is %s" % (s["me"], r.base))
+        r.must(PUT % (SLOT_FILE, t.word), "PUT", "test file")
+        first = s
+        r.settings()
+        getattr(t, a.what)()
+        code = 0
+        say("RESULT PASS %s: %d real cuts, 0 bad" % (a.what, t.count))
+    except Bad as x:
+        code = 1
+        say("RESULT FAIL %s after %d good cuts: %s | test stopped, power on, nothing cleaned up" % (a.what, t.count, x))
+    except (b.Setup, OSError, TimeoutError, subprocess.CalledProcessError, KeyboardInterrupt) as x:
+        say("RESULT SETUP %s after %d good cuts: %s" % (a.what, t.count if t else 0, x or "stopped by hand"))
+    finally:
+        if power:
+            power.on()
+        if t and t.con:
+            t.con.close()
+        if first and code != 1:
+            try:
+                time.sleep(20)
+                r.to_base()
+                r.must(b.CLEAN % (first["orders"], first["release"], first["auto"]), "CLEAN", "Store")
+                r.must(b.SETTINGS % ([],), "SET OK", "settings.toml")
+                r.must("import noknok as nk\nnk.remove(%r)\nprint('GONE')" % SLOT_FILE, "GONE", "test file")
+                con = r.console("end")
+                say("clean again, product %s" % ("runs" if con.wait(b.PRODUCT, 120, con.restart()) else "DOES NOT START"))
+                con.close()
+            except Exception as x:
+                say("CLEAN-UP NOT COMPLETE, check the brain: %r" % (x,))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
