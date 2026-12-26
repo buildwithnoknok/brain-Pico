@@ -96,8 +96,10 @@ check("the product declares one more default than the install knew: still instal
 print("lost")
 wipe(); Nvm.writes = 0
 s = boot(product=False)
-check("wiped Store: lost at once, without a write", s.state()["origin"] == "lost" and Nvm.writes == 0, s.state())
-s = boot(); wait(s); f = s.state()
+check("wiped Store, no settings declared (yet, or never): none, no write", s.state()["origin"] == "none" and Nvm.writes == 0, s.state())
+s = boot()
+check("lost as soon as the product declares its settings, without a write", s.state()["origin"] == "lost" and Nvm.writes == 0, s.state())
+wait(s); f = s.state()
 check("still lost after the product's own first write; new epoch", f["origin"] == "lost" and f["epoch"] not in (None, e["epoch"]), f)
 check("  ...one write, not two", Nvm.writes == 1, Nvm.writes)
 check("still lost after two more restarts", boot().state()["origin"] == boot().state()["origin"] == "lost")
@@ -142,6 +144,8 @@ CREDS[0], HAS[0] = {"ssid": "x"}, False
 check("product not there yet: none", ns["_settings_state"]() == NONE)
 nk.install_defaults("clock", {})
 check("product without settings: none", boot(product=False).state()["origin"] == "none")
+wipe(); s = boot(product=False); wait(s)
+check("product without settings after a loss: none, not lost for ever", s.state()["origin"] == "none")
 print("settings.get / set / reset, restore (DEV-217)")
 body = src[src.index("def _settings_for("):src.index("# Third-party board ops")]
 ns.update(log=lambda m: None, rpc=types.SimpleNamespace(RpcError=ValueError))
@@ -161,6 +165,10 @@ q = s.seq
 r = put({"restore": True, "values": {"brightness": 5}}, {})
 check("a second restore (another phone): not_lost, nothing changed",
       (r["ok"], r["error"], r["changed"]) == (False, "not_lost", {}) and s.get("brightness") == 200 and s.seq == q, r)
+wipe(); s = boot(product=False)
+r = put({"restore": True, "values": {"brightness": 200}}, {})
+check("restore before the product declared its settings: rejected, the app tries again", r["error"] == "rejected", r)
+check("  ...and lost once it has", s.defaults(DEFS).state()["origin"] == "lost")
 wipe(); s = boot(); s.set("brightness", 7)
 r = put({"restore": True, "values": {"brightness": 200}}, {})
 check("knob turned after the loss, not saved yet: not_lost, the knob's value stays",

@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.120, noknok 1.60.1 - 2026-12-26
+
+- DEV-359 - a USB module that comes back as its app instead of in its bootloader is asked for its read protection again before the visit
+  is repeated. Before, one protected in between still got the bootloader update. Test: `tools/test_usb_stage1.py`.
+- DEV-210 - a product without settings says `origin: none` after a loss, not `lost` for ever. A product with settings says `lost` from
+  the moment it has declared them (`none` for the first seconds of a start); a `restore` before that is `rejected`, try again.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no.
+
 ## code.py 0.119 - 2026-12-26
 
 - DEV-210 / DEV-217 - **an app can put lost settings back safely.** `settings.get`, `settings.set` and `settings.reset` (scope `product`) also

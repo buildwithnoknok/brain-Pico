@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.120 (Sue): review DEV-210 - a restore before the product declared its settings is "rejected" (try again), not "not_lost".
 # v0.119 (Sue): DEV-210 / DEV-217 - settings.get / set / reset also reply origin, epoch, gen; settings.set `restore: true`
 #   is applied only while the settings are lost.
 # v0.118 (Sue): DEV-359 - a read-protected module that needs a newer bootloader raises alert E11 (once per version).
@@ -751,7 +752,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.119"
+CODE_VERSION = "0.120"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2087,7 +2088,7 @@ def _h_settings_set(args, msg):
     values = args.get("values")
     if not isinstance(values, dict):
         raise rpc.RpcError("values must be an object")
-    if args.get("restore") and (scope != "product" or _settings_state()["origin"] != "lost"):
+    if args.get("restore") and (scope != "product" or (s.all() and _settings_state()["origin"] != "lost")):
         # DEV-217: somebody changed a value since, or another phone was first: nothing is overwritten
         return _with_origin(scope, {"ok": False, "error": "not_lost", "scope": scope, "changed": {},
                                     "rejected": {}, "values": s.all(), "seq": s.seq})

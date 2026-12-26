@@ -686,6 +686,25 @@ boot()
 check("  ...the next day asks and installs it", day_pass() and rec().get("open") == 1
       and boot()[0] == ["stage1"] and MODS[S].bl == (1, 2, 0, 1, 4), rec())
 
+for want_app in (False, True):
+    for name, reply in (("protected", b"\xB5\x02\xFD"), ("silent", None)):
+        fresh(Module(S))
+        noknok.store().set("usb", {S: dict(KNOWN)})
+        day_pass()                        # planned: the module said "not protected"
+        MODS[S].mode = "app"              # came back as its app; a clamp session in between
+        MODS[S].protection = reply
+        if want_app:
+            conductor().update_module({"type": "usb_leds_16x", "bus": "usb", "uid": S}, b"x")
+        SimFlasher.log = []
+        a, rst = boot()
+        b, _ = boot()
+        check("visit planned, then the module is %s%s: asked again, never a stage-1"
+              % (name, ", app update due" if want_app else ""),
+              ("S1", S) not in SimFlasher.log and MODS[S].bl == (1, 2, 0, 0, 4)
+              and (("APP", S) in SimFlasher.log if want_app else
+                   SimFlasher.log == [] and not rst and rec() == dict(KNOWN, type="usb_leds_16x")),
+              (a, b, SimFlasher.log, rec()))
+
 print("\nnoknok_main helpers")
 CACHE.clear()
 cache_put("stage1_4", b"abc", version="2.0.1", layout=4, size=3, crc32="0")

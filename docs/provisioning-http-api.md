@@ -712,7 +712,7 @@ when the internet cannot be reached, else E4. `provision` answering `not_saved` 
 
 | Field | Content |
 |-------|---------|
-| `origin` | `installed` = the defaults written at the install, nobody changed a value yet · `stored` = values somebody set (knob, app, reset) · `lost` = the brain is set up and has its product, but its settings record was gone at a start · `none` = not set up, product not there yet, or a product without settings |
+| `origin` | `installed` = the defaults written at the install, nobody changed a value yet · `stored` = values somebody set (knob, app, reset) · `lost` = the brain is set up and has its product, but its settings record was gone at a start · `none` = not set up, product not there yet, a product without settings, or one that has not declared them yet (first seconds of a start, or stopped before): a client keeps what it knows and asks again |
 | `epoch` | 8 hex characters, random, new with every new record (first install, other product, after a loss). `null` = no record written yet since the loss (the product's own first save, seconds after its start, brings a new one while `origin` still says `lost`), or a record from before noknok 1.59 (it gets one at its next write) |
 | `gen` | goes up with every write of the record (a failed write can leave a gap) |
 | `seq` | the counter of `settings.get`: goes up with every change, before it is saved |
