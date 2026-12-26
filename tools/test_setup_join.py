@@ -413,12 +413,34 @@ check("a home network that really is 192.168.4.x (other gateway) is accepted",
 calls = []
 Radio.stop_ap = staticmethod(lambda: calls.append("stop_ap"))
 Radio.stop_dhcp_ap = staticmethod(lambda: calls.append("stop_dhcp_ap"))
+real_is_pico, ns["_is_pico"] = ns["_is_pico"], lambda: True
 ns["_stop_ap"]()
-check("_stop_ap also stops the hotspot's DHCP server", calls == ["stop_ap", "stop_dhcp_ap"], calls)
+check("Pico: _stop_ap also stops the hotspot's DHCP server", calls == ["stop_ap", "stop_dhcp_ap"], calls)
 del Radio.stop_dhcp_ap
 calls[:] = []
 ns["_stop_ap"]()
 check("_stop_ap without stop_dhcp_ap (older CircuitPython) still stops the AP", calls == ["stop_ap"])
+
+
+class IdfAp:
+    """The hotspot's DHCP server in ESP-IDF (esp_netif_lwip.c, as built into CircuitPython 11.0.1): it runs
+    and ends with the hotspot by itself, but a server stopped by hand (STOPPED) is not started again."""
+    dhcp = "INIT"
+    def start_ap(self): self.dhcp = "STARTED" if self.dhcp == "INIT" else self.dhcp
+    def stop_ap(self): self.dhcp = "INIT" if self.dhcp != "STOPPED" else self.dhcp
+    def stop_dhcp_ap(self): self.dhcp = "STOPPED"
+
+
+print("ESP32-S3: the hotspot gives addresses again after a failed try (DEV-453)")
+ns["_is_pico"] = lambda: False
+real_radio, idf = ns["wifi"].radio, IdfAp()
+ns["wifi"].radio = idf
+for n in (1, 2, 3):
+    idf.start_ap()
+    check("hotspot %d hands out addresses" % n, idf.dhcp == "STARTED", idf.dhcp)
+    ns["_stop_ap"]()
+    check("  ...and none once it is closed (DEV-113)", idf.dhcp != "STARTED", idf.dhcp)
+ns["wifi"].radio, ns["_is_pico"] = real_radio, real_is_pico
 
 print("\n%s (%d failure%s)" % ("PASS" if not fails else "FAIL", fails, "" if fails == 1 else "s"))
 sys.exit(1 if fails else 0)

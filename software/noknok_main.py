@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.114 (Sue): DEV-453 - ESP32-S3: after a failed setup try the hotspot gives the phone an address again (_stop_ap() stops
+#   the address service by hand only on the Pico).
 # v0.113 (Sue): DEV-387 review (Bob) - an NTP answer counts as a working link (rpc.link_alive), so do the product's fetches
 #   (noknok_feeds 0.3.2); a router that does not answer pings costs no lost work after a join and no endless rejoins.
 # v0.112 (Sue): DEV-387 / DEV-238 - a WiFi link that says "connected" but passes no traffic is noticed by the router pings,
@@ -741,7 +743,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.113"
+CODE_VERSION = "0.114"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1547,10 +1549,12 @@ def _rogue_lease():
 def _stop_ap():
     """Stop the setup hotspot AND its DHCP server. DEV-113: CircuitPython's
     hotspot DHCP server listens on every interface; if it outlives the hotspot,
-    the brain hands 192.168.4.x addresses to devices on the home network."""
+    the brain hands 192.168.4.x addresses to devices on the home network.
+    DEV-453: Pico only. On the ESP32-S3 the server ends with the hotspot by itself, and one stopped by hand stays
+    off: the next hotspot of this start gave the phone no address."""
     wifi.radio.stop_ap()
     stop = getattr(wifi.radio, "stop_dhcp_ap", None)
-    if stop is not None:
+    if stop is not None and _is_pico():
         try:
             stop()
         except Exception as e:

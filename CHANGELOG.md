@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.114 - 2026-12-26
+
+- DEV-453 - **ESP32-S3: after a failed setup try the phone gets back on the setup hotspot.** The hotspot came back, but gave no
+  address, so neither the setup page nor the app reached the brain until a restart. Since 0.32 we stopped the hotspot's address
+  service by hand; the Pico needs that, but on the ESP32-S3 the service ends with the hotspot by itself, and one stopped by hand
+  stays off. Now only the Pico does it. The hotspot for a new WiFi uses the same code. Test: `tools/test_setup_join.py`,
+  `tools/test_dev418_rewifi.py`. Not yet on a brain. Breaking: no.
+
 ## code.py 0.113, noknok_rpc 0.10.1, noknok_feeds 0.3.2 - 2026-12-26
 
 - DEV-387, DEV-238 - two faults of 0.112 with routers that do not answer pings, found in the review before it was merged.

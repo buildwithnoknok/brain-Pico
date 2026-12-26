@@ -273,7 +273,8 @@ DHCP server (built into CircuitPython) answers on every interface, so a device w
 hotspot DHCP server outlives its hotspot hands out `192.168.4.16..` with gateway/DNS
 `192.168.4.1` on the home network: no internet, no DNS. Every join logs `[wifi] gateway ...
 DNS ...` (the access point too where CircuitPython has `ap_info`; not on the Pico 2 W); such a lease is rejoined up to 3 times, then kept with a
-`[WIFI]` event. The brain stops its hotspot together with that DHCP server (`_stop_ap()`).
+`[WIFI]` event. The brain stops its hotspot together with that DHCP server (`_stop_ap()`). On the ESP32-S3 the
+server ends with the hotspot by itself and is not stopped by hand, or the next hotspot would give no addresses (DEV-453, 0.114).
 Who answers DHCP on a network: `tools/bench/dhcp_offers.py`.
 
 Every step degrades to a no-op rather than failing the boot. Progress goes to
