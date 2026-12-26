@@ -10,6 +10,10 @@
 #   legacy  - firmware without 0xB4 is accepted, without a restart; an old module sharing
 #             with a current one is separated once the brain knows the versions.
 # Run from the repo root:   python -I tools/test_dev388_shared_address.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import os
 import sys
 import types

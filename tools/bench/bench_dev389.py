@@ -24,6 +24,12 @@ import subprocess
 import time
 
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 PICO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico.py")
 FAKE, FAKE2 = "cdab000000000001", "cdab000000000002"
@@ -34,6 +40,11 @@ WIFI = "import json; w=json.load(open('/data/wifi.json'))\n"
 WSAVE = "noknok.write_json_atomic('/data/wifi.json',w); s.set('wifi',w)\n"
 KEEP = ("MODULE]", "[fit]", "[boot]", "[maxi] up", "[alert]", "RESCUE]", "[rescue]", "CRASH", "Traceback",
         "Error", "search ended", "[FW] ", "joined (", "[wifi]", "found")
+
+
+def pico_port():
+    """The brain's console (pico.py: never guesses between two boards)."""
+    return picoport.ports()[0]
 
 
 def main():
@@ -47,6 +58,7 @@ def main():
     o = ap.parse_args()
     if (o.mode == "floor" and not o.min) or (o.mode == "online" and not o.ssid):
         ap.error("floor needs --min, online needs --ssid")
+    pico_port()                          # refuse an unnamed brain before anything is written
     pre = {
         "normal": "",
         "missing": SET + "m['%s']=[1,'i2c']\n" % FAKE + SAVE,
@@ -79,7 +91,7 @@ def main():
     while time.time() - t < o.secs:
         try:
             if p is None:
-                p = serial.Serial(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*")[0], 115200, timeout=0.5)
+                p = serial.Serial(pico_port(), 115200, timeout=0.5)
             out += p.read(400)
         except Exception:
             p = None

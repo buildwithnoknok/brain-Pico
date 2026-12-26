@@ -98,6 +98,11 @@ int main(void) {
     fresh(); dhcp = false; e = join(NET, GOOD, 5); CHECK("no DHCP answer: returns on time", e == 1 && took < 5010);
     fresh(); e = join(NET, GOOD, 15); CHECK("limit 15 s: joins", e == 0 && took < 2100);
     fresh(); router = false; e = join(NET, GOOD, 15); CHECK("limit 15 s, no network: says so", e == WIFI_RADIO_ERROR_NO_AP_FOUND);
+    // the reason of a try that failed is not lost when the limit ends during the next one
+    fresh(); e = join(NET, "wrong-password", 0.5); CHECK("wrong password, limit 0.5 s: no reason yet, on time", e == 1 && took < 510);
+    fresh(); e = join(NET, "wrong-password", 5); CHECK("wrong password, limit 5 s: says so, on time", e == WIFI_RADIO_ERROR_AUTH_FAIL && took < 5010);
+    fresh(); e = join(NET, "wrong-password", 15); CHECK("wrong password, limit 15 s: says so, on time", e == WIFI_RADIO_ERROR_AUTH_FAIL && took < 15010);
+    dhcp = false; e = join(NET, GOOD, 5); CHECK("then no DHCP answer: the old reason is gone", e == 1 && took < 5510);
     // 2. new data after a call that timed out
     static const float limits[] = { 0.5, 2, 5, 15 };
     for (int i = 0; i < 4; i++) for (uint32_t gap = 0; gap <= 20000; gap += 250) {

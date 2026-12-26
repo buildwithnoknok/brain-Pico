@@ -256,6 +256,13 @@ def main(argv):
             log("unknown argument %s" % a)
             return 2
 
+    if not SERIAL:
+        # DEV-442: the shared rule (tools/pico.py): two Picos and no --serial / PICO_SERIAL = stop
+        sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+        import pico
+        pico.ports()
+        SERIAL = os.environ.get("PICO_SERIAL", "")
+
     PW = sudo_pw()
     os.makedirs(outdir, exist_ok=True)
     os.makedirs(os.path.join(outdir, "failures"), exist_ok=True)

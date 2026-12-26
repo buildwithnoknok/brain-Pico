@@ -17,6 +17,11 @@
 # Needs a provisioned brain with a Knob (type 2) and a PicoHub (type 7) and noknok.py >= 1.26
 # (the Store record carries "fw"). One JSON line per run + PASS count; console logs in OUTDIR.
 import glob, json, os, socket, subprocess, sys, time
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -71,7 +76,7 @@ def rpc(op, timeout=4.0):
 def hard_reset_capture(path, secs=90):
     """microcontroller.reset() typed at the REPL, then the boot read with the port held."""
     import serial
-    port = glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0]
+    port = picoport.ports()[0]
     s = serial.Serial(port, 115200, timeout=0.5)
     s.write(b"\x02\x03\x03")
     time.sleep(0.5)
@@ -87,7 +92,7 @@ def hard_reset_capture(path, secs=90):
     out, end = b"", time.time() + secs
     while time.time() < end:
         try:
-            s = serial.Serial(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0],
+            s = serial.Serial(picoport.ports()[0],
                               115200, timeout=0.5)
         except Exception:
             time.sleep(0.02)                # catch the power-on (boot-hold) phase too

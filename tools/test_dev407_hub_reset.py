@@ -11,6 +11,10 @@
 #   normal     - no repair: no hard reset.
 # Harness: the DEV-388 bus simulator (test_dev388_shared_address.py).
 # Run from the repo root:   python -I tools/test_dev407_hub_reset.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import os
 import sys
 import types

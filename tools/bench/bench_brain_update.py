@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # bench_brain_update.py - DEV-229: real power cuts and failures while a brain replaces its own software (ADR-009).
-# NOT RUN ON A REAL BRAIN YET (24 Dec 2026): only its logic is tested (tools/test_bench_brain_update.py). Start with `dark`.
+# Run on a real ESP32-S3-Zero on 25 Dec 2026: dark nowifi p3 p5 p7 p9 p11 p12 p13. p1, p2 and p4switch aim again since then
+# (the S3 lives on for 4.3 s after the plug is off): NOT yet run on a board with that, nor anything on the Pico 2 W.
 # Runs on the Linux bench host (Pi). The cases are T-BRAIN-111 to 122 and 178 to 180 in the QA-Testing catalog.
 #
 #   PICO_PORT=<console> python3 bench_brain_update.py CASES --images DIR --url http://<this host>:8099 --cut WAY [...]
@@ -83,6 +84,16 @@ at = ([i for i, l in enumerate(keep) if l.startswith('[')] + [len(keep)])[0]
 nk.write_atomic('/settings.toml', '\\n'.join(keep[:at] + new + keep[at:]))
 print('SET OK')
 """
+GET_SETTING = """
+import noknok as nk, json
+v = nk.settings().all()
+print('SETTING', json.dumps([%r in v, v.get(%r)]))
+""".replace("%r", "%(k)r")
+SET_SETTING = """
+import noknok as nk
+s = nk.settings()
+print('SAVED', s.set(%r, %r) and s.flush(force=True))
+"""
 ORDER = """
 import noknok as nk
 st = nk.store()
@@ -104,7 +115,7 @@ n = 0
 buf = bytearray()
 for b in r.iter_content(4096):
     buf.extend(b)
-    if len(buf) >= 4096: dualbank.flash(bytes(buf), offset=n); n += len(buf); buf = bytearray()
+    while len(buf) >= 4096: dualbank.flash(bytes(buf[:4096]), offset=n); n += 4096; buf = buf[4096:]
 if buf: dualbank.flash(bytes(buf), offset=n); n += len(buf)
 r.close()
 %s
@@ -201,12 +212,14 @@ class Web:
 
 
 def image_version(path):
-    """The version text inside a slot image (esp_app_desc_t): "9.0.1" from "noknok-9.0.1"."""
+    """The version text inside a slot image: "9.0.1" from "noknok-9.0.1". ESP32-S3 = esp_app_desc_t at a fixed
+    place, Pico = the descriptor somewhere in the first 4 KB (DEV-223)."""
     with open(path, "rb") as f:
-        t = f.read(96)[48:80].split(b"\0")[0].decode("ascii", "replace")
-    if not t.startswith("noknok-"):
-        raise Setup("%s is not a noknok slot image (%r)" % (path, t))
-    return t[7:]
+        head = f.read(4096)
+    m = re.match(rb"noknok-([0-9.]+)\0", head[48:80]) or re.search(rb"noknok-([0-9.]+)\0", head)
+    if not m:
+        raise Setup("%s is not a noknok slot image" % path)
+    return m.group(1).decode()
 
 
 # -- power -----------------------------------------------------------------------------------------------------------
@@ -218,14 +231,24 @@ class Shelly:
         if self.get("/shelly").get("id") != a.plug_id:
             raise Setup("another plug answers at %s" % a.plug)
 
-    def get(self, path, tries=1):
-        for t in range(tries):
+    def get(self, path, tries=1, wait=0):
+        """`wait` = seconds to sit out when the network is gone (25 Dec 2026: the bench WiFi went away for up to 10 min).
+        A cut that had to wait is late by that time: `took` shows it, and the cases that trust the clock do not count it."""
+        t0, n = time.time(), 0
+        while True:
             try:
-                return json.load(urllib.request.urlopen("http://%s%s" % (self.ip, path), timeout=4))
+                d = self.ask(path)
+                if n >= tries:
+                    print("        plug: back after %.0f s without network" % (time.time() - t0), flush=True)
+                return d
             except OSError:
-                if t == tries - 1:
+                n += 1
+                if n >= tries and time.time() - t0 >= wait:
                     raise
                 time.sleep(2)
+
+    def ask(self, path):
+        return json.load(urllib.request.urlopen("http://%s%s" % (self.ip, path), timeout=4))
 
     def usb(self, on):
         if self.hub:
@@ -236,14 +259,38 @@ class Shelly:
         """Both supplies at the same moment. The plug comes back by itself after 60 s if this program dies."""
         t = threading.Thread(target=self.usb, args=(False,))
         t.start()
-        self.get("/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
-        t.join()
-        if self.get("/rpc/Switch.GetStatus?id=0", 5)["output"]:
-            raise Setup("the plug did not switch off")
+        try:
+            self.switch(False, "/rpc/Switch.Set?id=0&on=false&toggle_after=60", 2)
+        finally:
+            t.join()
 
     def on(self):
-        self.get("/rpc/Switch.Set?id=0&on=true", 30)
         self.usb(True)
+        self.switch(True, "/rpc/Switch.Set?id=0&on=true", 30)
+
+    def switch(self, on, path, tries):
+        """The plug must say itself that it switched: read for 3 s, then one more command, then stop with its own words.
+        On 25 Dec 2026 it did not follow 2 of about 45 commands; in 24 tries on their own it always did, within 1.1 s.
+        `took` = seconds from the OFF command to the right status: how exactly the moment of a cut is known."""
+        t0, word = time.time(), "on" if on else "off"
+        for n in (1, 2):
+            said = self.get(path, tries, 900)
+            end = time.time() + 3
+            while True:
+                s = self.get("/rpc/Switch.GetStatus?id=0", 5, 900)
+                if s.get("output") is on:
+                    took = time.time() - t0
+                    if not on:                          # r.cut() switches on again before anybody reads it
+                        self.took = took
+                    if n > 1 or took > 0.5:
+                        print("        plug: %s after %.1f s, %d command(s)" % (word, took, n), flush=True)
+                    return
+                if time.time() > end:
+                    break
+                time.sleep(0.05)
+            print("        plug: NOT %s 3 s after command %d: Switch.Set said %s, status now %s" % (word, n, said, {
+                k: s.get(k) for k in ("output", "source", "timer_started_at", "timer_duration", "errors", "voltage")}), flush=True)
+        raise Setup("the plug did not switch %s, asked twice" % word)
 
     def wait_on(self, _con):
         time.sleep(6)
@@ -371,7 +418,8 @@ class Rig:
         return json.loads(re.search(r"LOOK (\{.*\})", out).group(1))
 
     def console(self, name):
-        return Console(os.environ["PICO_PORT"], os.path.join(self.a.logs, "%s_%s.log" % (time.strftime("%H%M%S"), name)))
+        self.con = Console(os.environ["PICO_PORT"], os.path.join(self.a.logs, "%s_%s.log" % (time.strftime("%H%M%S"), name)))
+        return self.con
 
     def publish(self, image="good.bin", sig=None, **change):
         """A new release record with `image` as the brain software. Returns the release number."""
@@ -514,21 +562,40 @@ def again(text, s):
     return [("[upd] get" in text, "the download was not started again")]
 
 
+def cut_in_download(r, name, sent, rate):
+    """Start an update and give the cut command when the part `sent` (0 to 1) of the image is out. `rate` bytes/s."""
+    hit = []
+    r.web.rate = rate
+    before, con, start = r.start_release(name)
+    r.web.at = (min(1.0, max(0.005, sent)), lambda: hit.append(1))
+    end = time.time() + 300
+    while not hit and time.time() < end:
+        time.sleep(0.01)
+    if not hit:
+        con.close()
+        raise Setup("the download did not reach %d %%" % (sent * 100))
+    return before, con, start
+
+
 def p1(r):
-    r.web.rate = 20000 if r.a.cut == "hand" else 60000      # 85 s or 30 s for one image
+    """The S3's supply keeps it alive for seconds after the plug is off (4.3 s on 25 Dec 2026): the command comes
+    earlier by that time. A download that was complete before the power was gone does not count."""
+    lat = latency(r)[0] if r.a.cut == "shelly" else 0
+    rate = 20000                                             # 85 s for one image: 4.3 s are 5 %
+    lead = lat * rate / os.path.getsize(os.path.join(r.a.images, "good.bin"))
     for part in (0.10, 0.50, 0.99) * r.a.rounds:
-        hit = []
-        before, con, _ = r.start_release("p1")
-        r.web.at = (part, lambda: hit.append(1))
-        end = time.time() + 300
-        while not hit and time.time() < end:
-            time.sleep(0.01)
-        if not hit:
+        for shift in (0, 0.02, 0.04):
+            before, con, start = cut_in_download(r, "p1", part - lead - shift, rate)
+            since = r.cut(con)
+            r.web.rate = None
+            if b"[upd] downloaded and checked" not in con.buf[start:since]:
+                break
+            print("        not counted: the download was complete before the power was gone", flush=True)
             con.close()
-            raise Setup("the download did not reach %d %%" % (part * 100))
-        since = r.cut(con)
+            r.to_base()
+        else:
+            raise Setup("no cut inside the download at %d %%" % (part * 100))
         r.judge("p1 download %d %%" % (part * 100), before, con, since, [r.good], "download repeated", again)
-    r.web.rate = None
 
 
 def at_marker(r, name, marker, delays, want, extra=None, proof=None):
@@ -552,7 +619,32 @@ def at_marker(r, name, marker, delays, want, extra=None, proof=None):
 
 
 def p2(r):
-    at_marker(r, "p2", b"[upd] downloaded and checked", [0, 0.3, 0.6, 1.0, 1.5] * r.a.rounds, [r.base, r.good])
+    """Between "downloaded and checked" and the restart (about 0.6 s). The console proves where the power was gone; the
+    aim follows. Counts: 5 cuts inside per --rounds, at least 3."""
+    lat = latency(r)[0] if r.a.cut == "shelly" else 0
+    rate = 60000
+    long = os.path.getsize(os.path.join(r.a.images, "good.bin")) / rate
+    offs, bias, tally = [0.05, 0.15, 0.3, 0.4, 0.5] * r.a.rounds, r.a.p2_later, {"early": 0, "inside": 0, "late": 0}
+    for _ in range(3 * len(offs)):
+        if tally["inside"] == len(offs):
+            break
+        wait = offs[tally["inside"]] + bias - lat            # after the last byte; mostly negative = before it
+        before, con, start = cut_in_download(r, "p2", 1 + min(0, wait) / long, rate)
+        time.sleep(max(0, wait))
+        since = r.cut(con)
+        r.web.rate = None
+        was = con.buf[start:since]
+        at = was.find(b"[upd] downloaded and checked")
+        after = was[at:].replace(b"rst:0x1 (POWERON", b"")
+        where = "early" if at < 0 else "late" if b"rst:0x" in after else "inside"
+        tally[where] += 1
+        bias += {"early": 0.2, "inside": 0, "late": -0.2}[where]
+        r.judge("p2 check and switch", before, con, since, [r.base, r.good], "power gone: %s" % where)
+        if r.dead():
+            return
+    print("        p2: %s" % tally, flush=True)
+    if tally["inside"] < 3 and not r.bad:
+        raise Setup("p2: only %d cuts proven between the check and the restart, no verdict" % tally["inside"])
 
 
 def p3(r):
@@ -570,7 +662,9 @@ def p3(r):
 def latency(r):
     """Seconds from the cut command to the brain's last sign of life: (middle, spread)."""
     seen = []
-    for _ in range(3):
+    for _ in range(9):
+        if len(seen) == 3:
+            break
         con = r.console("latency")
         stop_program(con)
         at = con.mark()
@@ -580,9 +674,12 @@ def latency(r):
         t = [float(x) for x in re.findall(rb"\n(\d+\.\d{3})", con.buf[at:])][-1]
         since = r.cut(con)
         rows = re.findall(rb"\n(\d+\.\d{3})\r", con.buf[at:since])
-        seen.append(float(rows[-1]) - t)
+        if getattr(r.power, "took", 0) <= 1.5:          # a command that sat out a network gap measures the gap
+            seen.append(float(rows[-1]) - t)
         con.wait(PRODUCT, 120, since)
         con.close()
+    if len(seen) < 3:
+        raise Setup("the plug is too slow to measure the cut")
     seen.sort()
     print("        cut latency %s s" % ["%.2f" % x for x in seen], flush=True)
     return seen[1], max(0.05, seen[-1] - seen[0])
@@ -649,12 +746,13 @@ def p4switch(r):
     after it, so "inside" here means inside switch(), not surely inside the write."""
     code = LOAD
     lat, spread = latency(r)
+    ahead = lat + 1                                 # the brain waits this long: the cut command needs its time
 
     def begin(new):
         con = r.console("p4switch")
         stop_program(con)
         at = con.mark()
-        con.ser.write((code % (True, r.a.url + "/" + new, "print('<B>')\ndualbank.switch()\nprint('<E>')\ntime.sleep(60)")).encode()
+        con.ser.write((code % (True, r.a.url + "/" + new, "print('<B>')\ntime.sleep(%.2f)\nprint('<S>')\ndualbank.switch()\nprint('<E>')\ntime.sleep(60)" % ahead)).encode()
                       + b"\x04")
         at = con.wait(b"<B>", 300, at)
         if at is None:
@@ -665,30 +763,39 @@ def p4switch(r):
     con, at = begin(new)
     t = time.time()
     end = con.wait(b"<E>", 60, at)
-    long = time.time() - t
+    long = time.time() - t                          # with the wait
     con.close()
     if end is None:
         raise Setup("switch() did not end")
-    print("        switch() takes %.2f s" % long, flush=True)
-    tally = {"inside": 0, "after": 0}
-    for i in range(r.a.sweep):
+    print("        switch() takes %.2f s" % (long - ahead), flush=True)
+    tally = {"before": 0, "inside": 0, "after": 0}
+    for i in range(3 * r.a.sweep):                  # at least --sweep cuts and 3 inside, like sweep()
+        if i >= r.a.sweep and tally["inside"] >= 3:
+            break
         before = r.look()
         con, at = begin(r.other(before))
         time.sleep(max(0, long - lat + random.uniform(-0.3 - spread, 0.1 + spread)))
         since = r.cut(con)
-        where = "after" if b"<E>" in con.buf[at:since] else "inside"
+        was = con.buf[at:since]
+        where = "after" if b"<E>" in was else "inside" if b"<S>" in was else "before"
         tally[where] += 1
         r.judge("p4 switch %d" % (i + 1), before, con, since, [r.base, r.good], "cut %s switch()" % where)
         if r.dead():
             return
     print("        p4 switch: %s" % tally, flush=True)
+    if tally["inside"] < 3 and not r.bad:
+        raise Setup("p4switch: only %d cuts proven inside switch(), no verdict" % tally["inside"])
 
 
 def p4first(r):
     """The bootloader itself notes "started once" in the slot record during the first start of a new image: cuts spread
-    over the first 1.5 s after the reset. No line marks that write, so nothing is proven inside, only spread."""
+    over the first 1.5 s after the reset. No line marks that write, so nothing is proven inside, only spread.
+    This is the only case that trusts the clock: a cut the plug confirmed after more than 0.5 s does not count."""
     lat, _ = latency(r)
-    for i in range(r.a.sweep):
+    i = 0
+    for _ in range(2 * r.a.sweep):
+        if i == r.a.sweep:
+            break
         before = r.look()
         r.load(r.other(before))
         con = r.console("p4first")
@@ -698,9 +805,14 @@ def p4first(r):
         con.ser.write(("import time, microcontroller\nprint('<A>')\ntime.sleep(%f)\nmicrocontroller.reset()\n" % d).encode() + b"\x04")
         con.wait(b"<A>", 10, at)
         since = r.cut(con)
-        r.judge("p4 first start %d" % (i + 1), before, con, since, [r.base, r.good], "%.2f s after the reset" % (lat - d))
+        clear = getattr(r.power, "took", 0) <= 0.5
+        r.judge("p4 first start %d" % (i + 1), before, con, since, [r.base, r.good],
+                "%.2f s after the reset" % (lat - d) if clear else "not counted: moment of the cut unclear")
+        i += clear
         if r.dead():
             return
+    if i < r.a.sweep and not r.bad:
+        raise Setup("p4first: only %d cuts at a known moment, no verdict" % i)
 
 
 def p5(r):
@@ -745,28 +857,33 @@ def p7(r):
 
 
 def p9(r):
-    """Settings changed on the new version are read by the old one. Needs --ip and --setting key=value."""
-    if not r.a.ip or not r.a.setting:
-        raise Setup("p9 needs --ip and --setting key=value")
+    """A setting saved by the new version is read by the old one. Needs --setting key=value (a key the product has).
+    Set over the console with the brain's own Settings class: over /rpc an app signature is needed (DEV-35)."""
+    if not r.a.setting:
+        raise Setup("p9 needs --setting key=value")
     key, value = r.a.setting.split("=", 1)
     value = json.loads(value)
 
-    def rpc(op, args=None):
-        req = urllib.request.Request("http://%s/rpc" % r.a.ip, headers={"Content-Type": "application/json"},
-                                     data=json.dumps({"id": 1, "op": op, "args": args or {}}).encode())
-        return json.load(urllib.request.urlopen(req, timeout=8))
+    def read():
+        out = r.must(GET_SETTING % {"k": key}, "SETTING [", "no answer about the setting")
+        return json.loads(re.search(r"SETTING (\[.*\])", out).group(1))
+
+    def write(v):
+        r.must(SET_SETTING % (key, v), "SAVED True", "setting not saved")
     r.to_base()
+    known, old = read()
+    if not known or old == value:
+        raise Setup("choose another --setting: %s is %r now" % (key, old))
     r.install("good.bin")
-    con = r.console("p9")
-    con.wait(PRODUCT, 120, con.restart())
-    time.sleep(25)                                  # WiFi joins after the product start
-    con.close()
-    a = rpc("settings.set", {"values": {key: value}})
-    time.sleep(40)                                  # settings are saved at most every 30 s
+    write(value)
     new = r.look()
-    r.load("base.bin", forget=True)
-    con = r.console("p9")
-    r.judge("p9 way back", new, con, con.restart(), [r.base], "settings.set -> %s" % json.dumps(a)[:80])
+    try:
+        r.load("base.bin", forget=True)
+        con = r.console("p9")
+        r.judge("p9 way back", new, con, con.restart(), [r.base], "%s %r -> %r" % (key, old, value), lambda text, s: [
+            (read() == [True, value], "the old version reads %r" % (read()[1],))])
+    finally:
+        write(old)
 
 
 def p11(r):
@@ -856,11 +973,11 @@ def main(argv=None):
     ap.add_argument("--plug-id")
     ap.add_argument("--usb-hub")
     ap.add_argument("--rounds", type=int, default=1, help="repeat the cut points of p1, p2, p3, p5")
+    ap.add_argument("--p2-later", type=float, default=0.0, help="p2: start aiming this many seconds later (S3-Zero rig: 2.2)")
     ap.add_argument("--sweep", type=int, default=20, help="cuts per write in the p4 cases")
     ap.add_argument("--cycles", type=int, default=50, help="updates in p12")
     ap.add_argument("--keep-module", action="append", default=[], help="type=version of a module that cannot be updated")
-    ap.add_argument("--ip")
-    ap.add_argument("--setting")
+    ap.add_argument("--setting", help="p9: key=value of a setting the product has, e.g. brightness=55")
     ap.add_argument("--logs", default="brain_update")
     a = ap.parse_args(argv)
     a.url = a.url.rstrip("/")
@@ -888,14 +1005,16 @@ def main(argv=None):
         code = 1 if r.bad else 0
         print("RESULT %s %s: %d rounds, %d bad%s" % ("FAIL" if r.bad else "PASS", a.cases, r.rounds, len(r.bad),
                                                      "" if not r.bad else " - " + " | ".join(r.bad)[:600]))
-    except (Setup, OSError, TimeoutError, subprocess.CalledProcessError) as x:
+    except (Setup, OSError, TimeoutError, subprocess.CalledProcessError, KeyboardInterrupt) as x:
         code = 1 if r and r.bad else 2
-        print("RESULT %s %s: %s (%d rounds, %d bad)" % ("FAIL" if code == 1 else "SETUP", a.cases, x,
+        print("RESULT %s %s: %s (%d rounds, %d bad)" % ("FAIL" if code == 1 else "SETUP", a.cases, x or "stopped by hand",
                                                         r.rounds if r else 0, len(r.bad) if r else 0))
     finally:
         try:
             if power and a.cut:
                 power.on()
+            if r and getattr(r, "con", None):
+                r.con.close()                       # a case that stopped halfway still reads the console
             if first:
                 r.to_base()
                 r.must(CLEAN % (first["orders"], first["release"], first["auto"]), "CLEAN", "Store")

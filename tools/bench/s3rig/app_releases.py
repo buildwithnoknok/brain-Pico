@@ -46,7 +46,7 @@ if a.min_app:
     rec["min_app"] = a.min_app
 with open(path, "w", newline="\n") as fh:
     json.dump(rec, fh)
-nk_sign.sign(a.key, "release", path)
+nk_sign.sign(a.key, "release", path, test_key=True)
 if a.bad_signature:
     with open(path, "a") as fh:
         fh.write("\n")               # one byte more than was signed

@@ -17,6 +17,11 @@
 #      provisioned with 0 strikes and the USB LEDs are still there
 # One JSON line per run + PASS count; console logs in OUTDIR.
 import glob, json, os, re, socket, subprocess, sys, time
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -70,7 +75,7 @@ def rpc(op, timeout=4.0):
 
 
 def port():
-    return glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0]
+    return picoport.ports()[0]
 
 
 def hard_reset_capture(path, secs):

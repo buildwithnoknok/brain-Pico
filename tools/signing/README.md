@@ -15,7 +15,13 @@ The default is `0`: nothing is checked and everything installs as before.
 signature is a separate file next to the signed one, `<file>.sig`.
 
 **Private keys never go into a repository, CI, an agent session or a chat.** `nk_sign.py` refuses to write one inside a
-git folder, and refuses an empty passphrase (only `testkey` makes a key without one).
+git folder. `keygen` wants a passphrase of at least 16 characters: plain letters, digits, signs and single spaces, best
+five or six random words. The key file itself slows a guesser down very little, so the passphrase is the protection.
+`nk_sign.py check <key.pem> <public key>` tries a backup and signs nothing.
+
+**Every signature is a decision of a person.** `sign` and `catalog` show the whole content, then you type `SIGN`, and only
+then the passphrase is asked. Without a keyboard (pipe, CI, agent) both refuse. `--test-key` is the separate way for bench
+keys: no questions, but it takes only a key without a passphrase, and never one that brains trust.
 
 ## Sign the catalog
 
@@ -31,7 +37,8 @@ line of that list. **If you see a `\x`, `\u` or `\n` in it, do not sign.**
 It signs nothing if one file is not committed, does not match its manifest, or if the key is not the product key in
 `noknok_signed.py`. After a key was replaced, add `--ecosystem <Ecosystem folder>`.
 
-A release record is signed with `nk_sign.py sign <release key.pem> release <release.json>`.
+A release record is signed with `nk_sign.py sign <release key.pem> release <release.json>`. A file that does not fit the
+kind (a product manifest as `release`, for example) is refused.
 
 GitHub can serve an old copy of a file for about 5 minutes after a push. A brain that gets a new manifest with an old
 `.sig` in that time refuses it; the next try works.
@@ -56,7 +63,8 @@ Host test of both tools: `python tools/test_dev401_catalog.py`.
 1. `python tools/signing/nk_sign.py testkey <folder outside every repository>`
 2. Put the printed `NOKNOK_TEST_KEY = "..."` line and `NOKNOK_REQUIRE_SIGNED = 1` into the bench brain's `settings.toml`.
    The brain logs `[sign] TEST KEY trusted` whenever it uses it.
-3. Sign the file with that key, or a whole copy of poc: `nk_sign.py catalog <poc copy> <test key.pem> --test-key`. The `.sig` file must be reachable at the same address plus `.sig`.
+3. Sign one file: `nk_sign.py sign <test key.pem> <kind> <file> --test-key`, or a whole copy of poc:
+   `nk_sign.py catalog <poc copy> <test key.pem> --test-key`. The `.sig` file must be reachable at the same address plus `.sig`.
 
 Remove both lines afterwards. A customer brain has neither.
 
@@ -65,7 +73,8 @@ Remove both lines afterwards. A customer brain has neither.
 Paste the three public keys into `ROOT`, `PRODUCT` and `RELEASE` in `noknok_signed.py`. Nothing else changes. They are
 empty today, so a brain with the switch on and no test key refuses every signature.
 
-To replace a key later: `nk_sign.py keysfile` writes `keys.json` with a higher number, the root key signs it, and both
+To replace a key later: `nk_sign.py keysfile` writes `keys.json` with a higher number, the root key signs it (`sign`
+with kind `keys` shows the number and both new keys with their ids first: compare them), and both
 files go to the Ecosystem repo as `software/keys.json` and `software/keys.json.sig`. A brain looks for them at every install.
 
 ## Order for switching it on

@@ -10,6 +10,10 @@
 #   reset    - every saved item against the "Saved items" table (architecture lifecycle-target.md)
 #   switch   - a product switch as factory reset, only with NOKNOK_SWITCH_RESETS = 1
 # Run from the repo root:   python -I tools/test_dev409_orders.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import hashlib
 import json
 import os
@@ -49,9 +53,19 @@ stub("wifi", radio=radio)
 stub("adafruit_connection_manager")
 stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST")
 
+# DEV-439: the test's own data folder (hostfs, above, blocks the PC's own).
+root = tempfile.mkdtemp().replace("\\", "/")
+import noknok as nk               # noqa: E402  (real file)
+
+nk.DATA_DIR = root + "/data"
+os.makedirs(nk.DATA_DIR)
+nk.Conductor.ROLES_FILE = nk.DATA_DIR + "/noknok_roles.json"
+nk.Conductor._RESET_FILES = (nk.DATA_DIR + "/wifi.json", nk.DATA_DIR + "/product.py", nk.Conductor.ROLES_FILE)
+
 import noknok_main as nm          # noqa: E402  (real file)
-import noknok as nk               # noqa: E402
 import noknok_install as ni       # noqa: E402
+
+nm._LEGACY_WIFI_FILE = root + "/wifi.json"      # the old place in the root of the drive
 import noknok_orders as no        # noqa: E402
 ENV, events, restarts, resets = {}, [], [], []
 nk.env = lambda k, d=None: ENV.get(k, d)
@@ -74,8 +88,6 @@ class _W:
 
 
 nk.writable = _W
-root = tempfile.mkdtemp().replace("\\", "/")
-nm.WIFI_CREDENTIALS_FILE = root + "/wifi.json"   # not the PC's own /data
 nk.ensure_dir = lambda p: os.makedirs(p.rsplit("/", 1)[0], exist_ok=True)
 ni.SLOTS = (root + "/p0", root + "/p1")
 nk.write_json_atomic = lambda p, v: True
@@ -370,6 +382,7 @@ for k in KEPT:
 check("crash count, last update check and park reason are back to zero", bytes(nvm[0:5]) == bytes(5) and nvm[23] == 0)
 check("other bytes are untouched", nvm[6] == 0x55)
 check("automatic updates are on again", no.auto_on())
+check("nothing was opened or written in the PC's own /data", not hostfs.hits, "%d times" % len(hostfs.hits))
 shutil.rmtree(root, ignore_errors=True)
 print("\n%s (%d failures)" % ("FAIL" if fails else "ALL PASS", fails))
 sys.exit(1 if fails else 0)

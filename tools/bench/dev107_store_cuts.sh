@@ -30,6 +30,8 @@ IP=${2:-192.168.1.194}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 PICO="python3 -u $REPO/tools/pico.py"     # -u: the tone line must reach the log at once
 RPC="python3 $REPO/tools/rpc_call.py"
+# Which Pico is mine (DEV-442, tools/pico.py): two Picos and no PICO_SERIAL = stop, never guess.
+PICO_SERIAL=$(python3 "$REPO/tools/pico.py" serial) || exit 2; export PICO_SERIAL
 OUT=~/dev107; mkdir -p "$OUT"
 LOG=$OUT/run.log
 SCRIPT=$OUT/bench_yank_store.py
@@ -44,7 +46,7 @@ cut() {
 }
 # HAND=1: a person pulls the brain's cable during the tone and plugs it back in (the original
 # DEV-107 condition: data lines break and re-make mechanically). Returns 1 if nobody pulled.
-PORT_GLOB="/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
+PORT_GLOB="/dev/serial/by-id/usb-Raspberry_Pi_Pico*$PICO_SERIAL-if00"
 hand_cut() {
     for t in $(seq 1 250); do ls $PORT_GLOB >/dev/null 2>&1 || break; sleep 0.1; done
     ls $PORT_GLOB >/dev/null 2>&1 && return 1

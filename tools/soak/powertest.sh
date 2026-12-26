@@ -20,6 +20,8 @@
 ARGS="$1"
 OFF=${2:-6}
 cd /home/noknok/dev/pico || exit 1
+# Which Pico is mine (DEV-442, tools/pico.py): two Picos and no PICO_SERIAL = stop, never guess.
+PICO_SERIAL=$(python3 pico.py serial) || exit 2; export PICO_SERIAL
 
 BEFORE=$(timeout 60 python3 pico.py run uptime_pico.py 40 2>&1 | grep -o 'monotonic=[0-9.]*' | head -1)
 echo "method : uhubctl $ARGS"
@@ -33,7 +35,7 @@ tail -3 /tmp/uh_on.txt | sed 's/^/  on : /'
 
 i=0
 while [ $i -lt 30 ]; do
-    ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00 >/dev/null 2>&1 && break
+    ls /dev/serial/by-id/usb-Raspberry_Pi_Pico*"$PICO_SERIAL"-if00 >/dev/null 2>&1 && break
     i=$((i+1)); sleep 1
 done
 sleep 4

@@ -4,6 +4,52 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Image check (no brain change) - 2026-12-26
+
+- DEV-449 - the issue of a red image check says in its first words what happened: "A PUBLISHED IMAGE DIFFERS" (release, file,
+  what differs) or "COULD NOT CHECK". New: a trial of the alarm that touches no release (`-f test=replaced` or
+  `test=unreachable`), with its own issue title. Breaking: no.
+
+## Bench tools (no brain change) - 2026-12-25
+
+- DEV-441 - **host tests stay off the PC's own `/data` and `/wifi.json`.** `tools/hostfs.py` gives a test its own empty
+  brain drive and fails it if it reaches the real one; 13 tests use it. `python -I tools/hostfs.py` runs every host test
+  under that watch. Breaking: no.
+- DEV-442 - **bench scripts no longer take the first Pico they find.** `tools/pico.py` holds one rule: with two Picos
+  and no `PICO_SERIAL` it stops, and a script stays on its board while that board resets. New: `pico.py serial` for shell
+  scripts. Breaking: only on a host with two Picos, where the name is now required. A copied bench script needs the
+  current `pico.py`.
+
+## Image check (no brain change) - 2026-12-25 (3)
+
+- DEV-440 - **a red image check reaches somebody.** When the job `brain-images` fails, it opens one issue in this repository
+  or comments on the open one. A file added to a finished release that was switched to pre-release is now reported. A
+  cut-off or unreadable answer from GitHub ends as "COULD NOT CHECK", not as a program error. Breaking: no.
+- DEV-439 - `tools/test_dev409_orders.py` uses its own temporary folder, not the `/data` of the PC. Breaking: no.
+
+## Image check (no brain change) - 2026-12-25 (2)
+
+- DEV-433 - **a replaced recovery image is noticed.** `tools/image/check_images.py` compares every image of the releases with
+  the signed release records and `tools/image/published.json`; the workflow `brain-images` runs it every day and after a
+  change of a release. `nk_sign.py` shows these images before a release is signed. `check_release.py` also takes tags
+  that end in `-r2`. Breaking: no.
+
+## Signing tools (no brain change) - 2026-12-25
+
+- DEV-438 - `nk_sign.py sign` shows the whole file first (for `keys` the number and both new key ids), refuses a file that
+  does not fit the kind, asks for `SIGN`, and only then for the passphrase. `sign`, `catalog` and `keygen` need a person at a
+  keyboard. Test keys have their own way: `sign ... --test-key` asks nothing and takes only a key without a passphrase.
+  `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
+  without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
+
+## code.py 0.112, ESP32-S3 image - 2026-12-26
+
+- DEV-447 - **ESP32-S3: a wrong WiFi password is named again.** On the bench 0.111 only said "Unknown failure 1" after the full
+  15 s, because the time limit ended in the middle of a retry and the reason of the failed try was forgotten. Now the call
+  reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
+  rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
+  also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
+
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 
 - DEV-448 - **Pico 2 W: the right WiFi password works after a wrong one.** CircuitPython fixed this on 25 December, too late for
@@ -17,7 +63,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   running and uses its own network and password; before, the radio kept the old ones. The same goes for a router that never
   gives an address. A `connect()` with the same data now also starts the join again instead of leaving the running one alone.
   `connect()` without a time limit is unchanged. Test with the real code and a simulated radio: `tools/wifi_connect`.
-  Not yet on a brain. Breaking: no.
+  Bench results: see 0.112. Breaking: no.
 
 ## code.py 0.109, noknok 1.58.4, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
 
@@ -39,7 +85,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   CircuitPython's for a crash at power-on (patch 0007). `noknok.nvm_ready()` keeps the upper half of the 8 KB empty, so two
   copies always fit, and makes going back to an older image safe. The first start after the update writes once.
   The Pico is not affected and stays on 11.0.0. Checked in a simulation with the real code and a power cut at every step
-  (`tools/nvm_cut`), not yet on a brain. Breaking: no.
+  (`tools/nvm_cut`) and on two ESP32-S3-Zero: 24 and 31 real power cuts inside a save, nothing lost. Breaking: no.
 
 ## code.py 0.107, noknok 1.58.2, noknok_install 1.6.2 - 2026-12-25
 

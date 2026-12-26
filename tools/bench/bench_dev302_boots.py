@@ -19,6 +19,11 @@
 #
 # Tier M: ~1.5 min per round. Writes the Store once per round (nvm wear: negligible).
 import argparse, glob, json, os, subprocess, sys, time
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--rounds", type=int, default=10)
@@ -42,7 +47,7 @@ def pico(*args, tries=3, timeout=120):
 
 
 def port():
-    return glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00")[0]
+    return picoport.ports()[0]
 
 
 def hard_reset_capture(path, secs):

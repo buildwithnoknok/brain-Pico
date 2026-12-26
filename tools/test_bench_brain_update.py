@@ -177,9 +177,11 @@ class Brain:
             return self.later(d + 0.06, lambda: self.say("<E>"))
         if "dualbank.switch()" in c:
             v = "9.0.1" if "good.bin" in c else "0.99"
+            d = 12 + float(re.search(r"<B>'\)\ntime.sleep\(([\d.]+)\)", c).group(1))
             self.later(12, lambda: self.say("<B>"))
-            self.later(13.1, lambda: self.write(v))
-            self.later(13.15, lambda: self.say("<E>"))
+            self.later(d, lambda: self.say("<S>"))
+            self.later(d + 1.1, lambda: self.write(v))
+            self.later(d + 1.15, lambda: self.say("<E>"))
 
 
 class Con:
@@ -201,8 +203,10 @@ class Con:
 
 
 class Power:
+    lat = 0.25                                          # the real S3 lives on for 4.3 s (25 Dec 2026)
+
     def off(self):
-        CLOCK.sleep(0.25)
+        CLOCK.sleep(self.lat)
         BRAIN.off()
 
     def on(self):
@@ -288,12 +292,13 @@ def check(what, ok, text=""):
 
 
 CLOCK = Clock()
+SHELLY_REAL = b.Shelly
 b.time, b.Console, b.Web, b.Hand, b.Shelly, b.Rig = CLOCK, Con, Web, Power, lambda a: Power(), FakeRig
 os.environ["PICO_PORT"] = "/dev/null"
 IMG = tempfile.mkdtemp()
 for name, v in (("base.bin", "0.99"), ("good.bin", "9.0.1")):
     with open(os.path.join(IMG, name), "wb") as fh:
-        fh.write(bytes(48) + ("noknok-" + v).encode().ljust(32, b"\0") + bytes(5000))
+        fh.write(bytes(48) + ("noknok-" + v).encode().ljust(32, b"\0") + bytes(SIZE - 80))
 
 ONLY = sys.argv[1:]
 SHELLY = ("--cut", "shelly", "--sweep", "8", "--cycles", "4")
@@ -306,6 +311,17 @@ for c in ("dark", "p1", "p2", "p3", "p5", "p7", "p11", "p13", "nowifi", "p12", "
           and BRAIN.slots[BRAIN.run_] == ["0.99", "confirmed"] and BRAIN.store["orders"] == {"tz": 60} and BRAIN.wifi, text)
     if c == "p4":
         check("  ...at least 3 cuts proven inside the write", int(re.search(r"'inside': (\d+)", text).group(1)) >= 3, text)
+print("a supply that keeps the brain alive for 4.3 s: every cut still hits where it should")
+Power.lat = 4.3
+for c, word in (("p1", "3 rounds, 0 bad"), ("p2", "'inside': 5"), ("p4switch", "'inside': ")):
+    if ONLY and c not in ONLY:
+        continue
+    code, text = go(c, *SHELLY)
+    check("%s: PASS and aimed" % c, code == 0 and word in text, text)
+if not ONLY or "p3" in ONLY:
+    code, text = go("p3", *SHELLY)                      # this brain confirms after 4 s, the real one after 7 s
+    check("p3 on a brain that confirms before its power is gone: no verdict instead of PASS", code == 2 and "smaller delays" in text, text)
+Power.lat = 0.25
 print("planted faults")
 for what, c, fault, want, word in (
         ("starts nothing after a cut", "p2", {"dead": 1}, 1, "did not start"),
@@ -318,6 +334,50 @@ for what, c, fault, want, word in (
         continue
     code, text = go(c, *SHELLY, **fault)
     check("%s -> %s" % (what, "FAIL" if want == 1 else "SETUP"), code == want and word in text, "%s %s" % (code, text))
+
+
+class Plug(SHELLY_REAL):
+    """Follows only the command number `obey`, `late` seconds after it."""
+    def __init__(self, obey, late=0, gap=0):
+        self.gone = (CLOCK.t, CLOCK.t + gap)
+        self.hub, self.obey, self.late, self.sent, self.out, self.at = None, obey, late, 0, True, None
+
+    def ask(self, path):
+        if self.gone[0] <= CLOCK.t < self.gone[1]:
+            raise OSError(113, "No route to host")
+        if "Set" in path:
+            self.sent += 1
+            if self.sent == self.obey:
+                self.at = CLOCK.t + self.late
+            return {"was_on": self.out}
+        if self.at is not None and CLOCK.t >= self.at:
+            self.out = False
+        return {"output": self.out}
+
+
+for what, plug, word, slow in (("a plug that follows late", Plug(1, 1.5), "off after 1.5 s, 1 command(s)", True),
+                               ("a plug that ignores one command", Plug(2), "off after 3.", True),
+                               ("no network for 5 minutes", Plug(1, 0, 300), "without network", True),
+                               ("a plug that never follows", Plug(9), "asked twice", False)):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            plug.off()
+        except b.Setup as x:
+            print(x)
+    check("%s: seen in the log" % what, word in out.getvalue() and (not slow or plug.took > 0.5), out.getvalue())
+plug = Plug(1)
+plug.off()
+plug.obey, plug.at, plug.out, plug.late = 0, None, True, 0
+quick, plug.gone = plug.took, (CLOCK.t, CLOCK.t + 120)
+with contextlib.redirect_stdout(io.StringIO()):
+    plug.on()
+check("a slow switch-on says nothing about the moment of the cut", plug.took == quick <= 0.5)
+try:
+    Plug(1, 0, 5000).off()
+    check("no network for longer than 15 minutes: stops", False)
+except OSError:
+    check("no network for longer than 15 minutes: stops", True)
 code, text = go("p4")
 check("the p4 sweep by hand is refused", code == 2 and "need --cut shelly" in text, text)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")

@@ -113,6 +113,10 @@ def main():
           set(rec["modules"]) == set(json.loads((eco / "software/modules.json").read_text())["modules"]))
     check("newest.json names it", json.loads((rel / "newest.json").read_text()) == {"format": 1, "newest": ["2.0.0"]})
     z = [p for p in (T / "two/assets").rglob("*.zip")]
+    listed = {(e["tag"], n, e["sha256"]) for e in rec["downloads"] for n in e["files"]}
+    there = {(p.parent.name, p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in (T / "two/assets").rglob("*")
+             if p.suffix in (".zip", ".uf2")}
+    check("DEV-433: every file a customer installs by hand is in the record", there and listed == there, (listed, there))
     check("the S3 repair page is one zip", len(z) == 1 and "index.html" in zipfile.ZipFile(z[0]).namelist())
     check("nothing is signed", not list((T / "two").rglob("*.sig")))
     make("again", s3, pico, more=["--severity", "security", "--notes", "Closes a gap.", "--min-app", "1.31.0"])
@@ -162,7 +166,7 @@ def main():
     code, text = verify("--test-key", pub)
     check("not signed yet: refused", code == 1 and "not signed" in text, text)
     with contextlib.redirect_stdout(io.StringIO()):
-        nk_sign.sign(str(T / "release.pem"), "release", str(path), "only for this run")
+        nk_sign.sign(str(T / "release.pem"), "release", str(path), "only for this run", ask=lambda q: "SIGN")
     code, text = verify("--test-key", pub)
     check("signed: PASS", code == 0, text)
     code, text = verify()
@@ -171,6 +175,13 @@ def main():
     sys.modules.pop("noknok_signed", None)
     rules = rc.ci_verify.load_rules()
     rules.nk.env = lambda k, d=None: 1 if k == "NOKNOK_REQUIRE_SIGNED" else d
+    shown = io.StringIO()
+    with contextlib.redirect_stdout(shown):
+        nk_sign.show("release", rec)
+    check("DEV-433: the person who signs sees every image customers install by hand",
+          all(n in shown.getvalue() and s in shown.getvalue() for _, n, s in listed))
+    check("DEV-433: a damaged image list is not signed", "" != nk_sign.misfit("release", dict(rec, downloads=["x"]))
+          and nk_sign.misfit("release", rec) == "")
     rules.nk.store().set(rules.KEYS_STORE, {"seq": 0, "product": pub, "release": pub})
     import noknok_release as nr
     data, sig = path.read_bytes(), path.with_name("release.json.sig").read_bytes()
@@ -185,13 +196,26 @@ def main():
     print("changed after signing")
     img = T.joinpath("two/assets", *rec["brain"]["pico2w"]["url"].split("/")[-2:])
     for name, p, why in (("one more byte in an image", img, "not the file in the signed"),
-                         ("one more byte in a recovery file", img.with_name(img.name.replace("-app.bin", ".uf2")), "SHA256SUMS"),
+                         ("one more byte in a recovery file", img.with_name(img.name.replace("-app.bin", ".uf2")), "not the file in the signed"),
                          ("one more byte in the record", path, "not good")):
         old = p.read_bytes()
         p.write_bytes(old + b" ")
         code, text = verify("--test-key", pub)
         check(name, code == 1 and why in text, text)
         p.write_bytes(old)
+    page = next((T / "two/assets").rglob("*-browser-repair.zip"))
+    sums, old = page.with_name("SHA256SUMS"), page.read_bytes()
+    lines = sums.read_text()
+    page.write_bytes(old + b" ")
+    sums.write_text(lines.replace(hashlib.sha256(old).hexdigest(), hashlib.sha256(old + b" ").hexdigest()), newline="\n")
+    code, text = verify("--test-key", pub)
+    check("DEV-433: repair page and its checksum changed together", code == 1 and "not the file in the signed" in text, text)
+    page.write_bytes(old)
+    sums.write_text(lines, newline="\n")
+    page.with_name("extra.uf2").write_bytes(b"x")
+    code, text = verify("--test-key", pub)
+    check("DEV-433: an extra image next to the signed ones", code == 1 and "not in the signed record" in text, text)
+    page.with_name("extra.uf2").unlink()
     check("back to normal: PASS", verify("--test-key", pub)[0] == 0)
 
 

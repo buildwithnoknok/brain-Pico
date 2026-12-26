@@ -14,21 +14,26 @@
 # Only ONE program may read the port at a time (stop pico.py runs / other listeners first).
 import glob, sys, time
 import serial
+import os, sys
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 N = float(sys.argv[1]) if len(sys.argv) > 1 else 60
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"   # by-id: ttyACM numbering is not stable
 
 print("waiting for unplug...", flush=True)
-while glob.glob(PORT):
+while picoport.ports():
     time.sleep(0.1)
 print("unplugged %s, waiting for replug..." % time.strftime("%T"), flush=True)
-while not glob.glob(PORT):
+while not picoport.ports():
     time.sleep(0.05)
 t0 = time.time()
 s = None
 while s is None and time.time() - t0 < 5:
     try:
-        s = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.3)
+        s = serial.Serial(picoport.ports()[0], 115200, timeout=0.3)
     except Exception:
         time.sleep(0.05)
 print("replugged %s, port open after %.2f s" % (time.strftime("%T"), time.time() - t0), flush=True)
@@ -40,7 +45,7 @@ while time.time() - t0 < N:
         s = None
         while s is None and time.time() - t0 < N:
             try:
-                s = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.3)
+                s = serial.Serial(picoport.ports()[0], 115200, timeout=0.3)
             except Exception:
                 time.sleep(0.2)
         continue

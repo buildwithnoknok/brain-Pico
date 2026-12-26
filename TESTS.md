@@ -18,7 +18,7 @@ boot or enumeration, silently re-opens the failure that cost a whole brain on 15
 Run from the repo root on any PC with Python 3. Each prints `PASS`/`ALL PASS` or a failure.
 
 ```bash
-for t in tools/test_*.py; do python $t || echo "FAILED: $t"; done
+python -I tools/hostfs.py      # all of tools/test_*.py in parallel; a test that touches this PC's /data fails (DEV-441)
 ```
 
 All of them also run with `python -I` (isolated mode), on Windows and Linux. Some print `SKIPPED` and exit 0

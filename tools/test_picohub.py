@@ -19,6 +19,10 @@
 #
 # Run from the repo root:   python -I tools/test_picohub.py
 
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import os
 import sys
 import types

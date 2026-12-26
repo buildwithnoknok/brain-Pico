@@ -3,8 +3,9 @@
 """nk_sign.py - sign noknok products and releases (DEV-397, ADR-018). Runs on a PC, never on a brain.
 
   python tools/signing/nk_sign.py testkey <folder>              TEST key without a passphrase
-  python tools/signing/nk_sign.py keygen <folder> <name>        key with a passphrase (asked, never empty)
-  python tools/signing/nk_sign.py sign <key.pem> <kind> <file>  writes <file>.sig, shows what it signs
+  python tools/signing/nk_sign.py keygen <folder> <name>        key with a passphrase (asked, at least 16 characters)
+  python tools/signing/nk_sign.py check <key.pem> <public-key>  tries key file and passphrase, signs nothing
+  python tools/signing/nk_sign.py sign <key.pem> <kind> <file>  shows the file, asks, writes <file>.sig
   python tools/signing/nk_sign.py catalog <poc folder>          lists the products that need a signature
   python tools/signing/nk_sign.py catalog <poc folder> <product key.pem>     ... and signs them all
   python tools/signing/nk_sign.py keysfile <seq> <product-pub> <release-pub> <file>
@@ -12,7 +13,11 @@
 
 catalog shows every file it is about to sign and asks once. It signs only what is committed, and only with the
 product key the brains trust. What comes from a file is shown escaped (\\x1b), so it cannot change the list. Options: --ecosystem <folder> after a key was replaced (its software/keys.json),
---test-key for a bench brain (any key; never push those signatures).
+--test-key for a bench brain.
+
+sign and catalog show everything first, then you type SIGN, and only then the passphrase is asked. Both need a person at
+a keyboard. --test-key (sign and catalog) asks nothing and takes only a key made with testkey, never one with a
+passphrase; never push those signatures.
 
 kind: product (a manifest), release (release.json) or keys (keys.json).
 <file>.sig is JSON: {"v":1,"alg":"ed25519","kid":"<8 hex>","kind":"product","sha256":"<hex>","sig":"<128 hex>"}
@@ -25,6 +30,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -33,6 +39,8 @@ sys.path.insert(0, HERE)
 from ci_verify import safe      # noqa: E402
 
 KINDS = ("product", "release", "keys")
+GROUPS = ("brain", "bootloaders", "modules")
+MIN_PASSPHRASE = 16
 SOFTWARE = os.path.join(HERE, "..", "..", "software")
 
 
@@ -65,6 +73,46 @@ def envelope(kind, sha):
     return b"noknok-sig-v1\x00" + kind.encode() + b"\x00" + sha
 
 
+def need_keyboard():
+    """Only a person at a keyboard may approve or type a passphrase: no pipe, no agent, no CI."""
+    ok = sys.stdin is not None and sys.stdin.isatty()
+    if ok and os.name == "nt":                          # isatty() is also true for the NUL device
+        import ctypes
+        import msvcrt
+        ok = bool(ctypes.windll.kernel32.GetConsoleMode(
+            ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno())), ctypes.byref(ctypes.c_ulong())))
+    if not ok:
+        sys.exit("STOPPED, nothing written: this needs a person at a keyboard. Run it in a PowerShell or terminal window")
+
+
+def approve(question, ask=None):
+    """The person types SIGN, or nothing is signed. `ask` stands in for the keyboard in the host tests."""
+    if ask is None:
+        need_keyboard()
+        ask = input
+    try:
+        answer = ask(question + " Type SIGN to sign: ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != "SIGN":
+        sys.exit("NOTHING SIGNED")
+
+
+def weak(passphrase):
+    """Why this passphrase is not good enough, or "". Never shows the passphrase."""
+    if not passphrase.strip():
+        return "the passphrase is empty. Whoever finds the file could sign with it"
+    if not all("!" <= c <= "~" or c == " " for c in passphrase):
+        return ("the passphrase has a character that is invisible or not on every keyboard (an arrow key, an accent?). "
+                "Use plain letters, digits, signs and single spaces")
+    if passphrase != " ".join(passphrase.split()):
+        return "the passphrase has a space at the start or end, or two in a row"
+    if len(passphrase) < MIN_PASSPHRASE or len(set(passphrase)) < 8:
+        return ("the passphrase is too short or too simple: at least %d characters, 8 different ones. Take five or six "
+                "random words" % MIN_PASSPHRASE)
+    return ""
+
+
 def keygen(out_dir, name, passphrase=None, test=False):
     """Only a test key may be without a passphrase."""
     refuse_repo(out_dir)
@@ -72,17 +120,23 @@ def keygen(out_dir, name, passphrase=None, test=False):
     if os.path.exists(path):
         sys.exit("NOT WRITTEN: %s exists" % path)
     Ed25519PrivateKey, serialization = crypto()
-    sk = Ed25519PrivateKey.generate()
     if test:
         enc = serialization.NoEncryption()
     else:
+        again = passphrase
         if passphrase is None:
-            passphrase = getpass.getpass("Passphrase for %s: " % name)
-            if passphrase.strip() and passphrase != getpass.getpass("Again: "):
-                sys.exit("NOT WRITTEN: the passphrases differ")
-        if not passphrase.strip():
-            sys.exit("NOT WRITTEN: the passphrase is empty. Whoever finds the file could sign with it")
+            need_keyboard()
+            print("Passphrase: five or six RANDOM words with single spaces (dice or a password manager, not a sentence "
+                  "you know).\nAt least %d characters. You do not see what you type." % MIN_PASSPHRASE)
+            passphrase = again = getpass.getpass("Passphrase for %s: " % name)
+            if not weak(passphrase):
+                again = getpass.getpass("Again: ")
+        if weak(passphrase):
+            sys.exit("NOT WRITTEN: " + weak(passphrase))
+        if passphrase != again:
+            sys.exit("NOT WRITTEN: the passphrases differ")
         enc = serialization.BestAvailableEncryption(passphrase.encode())
+    sk = Ed25519PrivateKey.generate()
     pem = sk.private_bytes(serialization.Encoding.PEM,
                            serialization.PrivateFormat.PKCS8, enc)
     pub = sk.public_key().public_bytes_raw()
@@ -94,17 +148,41 @@ def keygen(out_dir, name, passphrase=None, test=False):
     return pub
 
 
-def load(pem_path, passphrase=None):
+def key_file(pem_path, test_key):
+    """The bytes of a key file that may be used this way, checked before anything is asked. A key without a passphrase
+    is a test key and works only with --test-key; a key with one, or a key brains trust, never does."""
+    refuse_repo(os.path.dirname(os.path.abspath(pem_path)))
     serialization = crypto()[1]
     try:
-        data = open(pem_path, "rb").read()
+        with open(pem_path, "rb") as f:
+            data = f.read()
     except OSError as e:
         sys.exit("cannot read the key: %s" % e)
-    if passphrase is None and b"ENCRYPTED" in data:
+    try:
+        sk = serialization.load_pem_private_key(data, None)
+    except TypeError:                                   # it has a passphrase
+        if test_key:
+            sys.exit("NOTHING SIGNED: --test-key is only for keys made with `testkey`. This one has a passphrase")
+        return data
+    except ValueError:
+        sys.exit("NOTHING SIGNED: not a key file")
+    if not test_key:
+        sys.exit("NOTHING SIGNED: this key has no passphrase, so it is a test key. For a bench brain use --test-key")
+    with open(os.path.join(SOFTWARE, "noknok_signed.py"), encoding="utf-8") as f:
+        real = re.findall(r'^(?:ROOT|PRODUCT|RELEASE) = "([0-9a-f]{64})"', f.read(), re.M)
+    if sk.public_key().public_bytes_raw().hex() in real:
+        sys.exit("NOTHING SIGNED: brains trust this key, so it is a real one. It must not be without a passphrase")
+    return data
+
+
+def unlock(data, test_key, passphrase=None):
+    if test_key:
+        passphrase = None
+    elif passphrase is None:
+        need_keyboard()
         passphrase = getpass.getpass("Passphrase: ")
     try:
-        return serialization.load_pem_private_key(
-            data, passphrase.encode() if passphrase else None)
+        return crypto()[1].load_pem_private_key(data, passphrase.encode() if passphrase else None)
     except (ValueError, TypeError):
         sys.exit("NOTHING SIGNED: wrong passphrase, or not a key file")
 
@@ -128,30 +206,83 @@ def parsed(data):
     return m
 
 
-def sign(pem_path, kind, file_path, passphrase=None):
+def misfit(kind, m):
+    """Why `m` is not a file of this kind, or ""."""
+    def entries(x):
+        return isinstance(x, dict) and all(isinstance(e, dict) for e in x.values())
+    if kind == "product":
+        files = m.get("files")
+        ok = (all(isinstance(m.get(k), str) for k in ("id", "version")) and isinstance(files, list) and files
+              and all(isinstance(f, dict) for f in files))
+        return "" if ok else "a product manifest has id, version and files"
+    if kind == "release":
+        ok = (m.get("format") == 1 and re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", str(m.get("noknok")))
+              and all(entries(m.get(g)) for g in GROUPS)
+              and isinstance(m.get("downloads", []), list) and all(isinstance(e, dict) for e in m.get("downloads", [])))
+        return "" if ok else "a release record has format 1, a number like 2.0.0 and the lists %s" % ", ".join(GROUPS)
+    seq = m.get("seq")
+    ok = (set(m) == {"v", "seq", "product", "release"} and m["v"] == 1 and type(seq) is int and seq > 0
+          and all(re.fullmatch("[0-9a-f]{64}", str(m[k])) for k in ("product", "release")))
+    return "" if ok else "keys.json has v 1, a number from 1 up and two public keys, nothing else"
+
+
+def show(kind, m):
+    """The whole content, escaped: this is what the person approves."""
+    def fields(e, skip, indent):
+        for k, v in e.items():
+            if k not in skip:
+                print("%s%s: %s" % (indent, safe(k), safe(v if isinstance(v, str) else json.dumps(v), 3000)))
+    if kind == "keys":
+        print("  THIS REPLACES BOTH KEYS ON EVERY BRAIN")
+        print("  number: %d" % m["seq"])
+        for k in ("product", "release"):
+            print("  new %s key: id %s, %s" % (k, kid_of(bytes.fromhex(m[k])), m[k]))
+    elif kind == "release":
+        print("  noknok release", m["noknok"])
+        fields(m, GROUPS + ("noknok", "downloads"), "  ")
+        for g in GROUPS:
+            for n, e in m[g].items():
+                print("  %s %s  version %s" % (g, safe(n), safe(e.get("version"))))
+                fields(e, ("version",), "      ")
+        for e in m.get("downloads", []):                # DEV-433: images customers install by hand
+            print("  download %s  version %s" % (safe(e.get("platform")), safe(e.get("version"))))
+            fields(e, ("platform", "version"), "      ")
+    else:
+        print("  product %s, version %s" % (safe(m["id"]), safe(m["version"])))
+        fields(m, ("id", "version", "files"), "  ")
+        for e in m["files"]:
+            print("  file %s" % safe(e.get("dest")))
+            fields(e, ("dest",), "      ")
+
+
+def sign(pem_path, kind, file_path, passphrase=None, ask=None, test_key=False):
+    """Show the whole file, let the person type SIGN, only then ask for the passphrase.
+    test_key: no questions, only for a key made with `testkey`."""
     if kind not in KINDS:
         sys.exit("kind must be one of %s" % (KINDS,))
-    sk = load(pem_path, passphrase)
-    data = open(file_path, "rb").read()
-    sha = hashlib.sha256(data).digest()
-    # show the human what is being signed: this is the approval gate
-    print("signing", kind, file_path, len(data), "bytes, sha256", sha.hex())
-    if kind == "release":
-        m = parsed(data)
-        print("  noknok release", safe(m.get("noknok")))
-        for k in ("severity", "min_app", "notes"):
-            if k in m:
-                print("  %s: %s" % (k, safe(m[k], 1000)))
-        for g in ("brain", "bootloaders", "modules"):
-            for n, e in m.get(g, {}).items():
-                print("   ", g, safe(n), safe(e.get("version")), safe(e.get("sha256")))
-    if kind == "product":
-        m = parsed(data)
-        print("  product", safe(m.get("id")), "version", safe(m.get("version")))
-        for f in m.get("files", []):
-            print("   ", safe(f.get("dest")), safe(f.get("size")), safe(f.get("sha256")))
-    write_sig(sk, kind, file_path, data)
-    print("wrote", file_path + ".sig")
+    key = key_file(pem_path, test_key)
+    with open(file_path, "rb") as f:
+        data = f.read()
+    m = parsed(data)
+    if misfit(kind, m):
+        sys.exit("NOTHING SIGNED: this file is not of the kind %s: %s" % (kind, misfit(kind, m)))
+    print("%s: %s, %d bytes\n  sha256 %s" % (kind, safe(file_path, 300), len(data), hashlib.sha256(data).hexdigest()))
+    show(kind, m)
+    if not test_key:
+        approve("Your signature makes every brain accept this file.", ask)
+    sk = unlock(key, test_key, passphrase)
+    write_sig(sk, kind, file_path, data)                # the bytes that were shown, not a second read
+    print("signed with key id %s, wrote %s.sig" % (kid_of(sk.public_key().public_bytes_raw()), safe(file_path, 300)))
+    if test_key:
+        print("TEST KEY: only bench brains accept this signature. Do not push it")
+
+
+def check_key(pem_path, pub_hex, passphrase=None):
+    """For a backup: does the passphrase open this key file, and is it the key with this public half?"""
+    sk = unlock(key_file(pem_path, False), False, passphrase)
+    ok = sk.public_key().public_bytes_raw().hex() == pub_hex.strip().lower()
+    print("OK, key and passphrase work" if ok else "WRONG KEY: the public key does not belong to this file")
+    return ok
 
 
 def verify(pub_hex, file_path):
@@ -170,7 +301,7 @@ def git(folder, *args):
     return p.stdout if p.returncode == 0 else None
 
 
-def catalog(poc, pem_path=None, ecosystem=None, test_key=False, ask=input, passphrase=None):
+def catalog(poc, pem_path=None, ecosystem=None, test_key=False, ask=None, passphrase=None):
     """List every product whose signature is missing or no longer fits; with a key, sign them all.
     Returns the number of products that still need a signature."""
     import ci_verify as cv
@@ -181,9 +312,9 @@ def catalog(poc, pem_path=None, ecosystem=None, test_key=False, ask=input, passp
             sys.exit("NOTHING SIGNED: software/keys.json: %s" % state[1])
     sk = None
     if pem_path:
-        refuse_repo(os.path.dirname(os.path.abspath(pem_path)))
+        key = key_file(pem_path, test_key)
         if test_key:                                    # trust this key, for this run only
-            sk = load(pem_path, passphrase)
+            sk = unlock(key, True)
             pub = sk.public_key().public_bytes_raw().hex()
             rules.nk.store().set(rules.KEYS_STORE, {"seq": 0, "product": pub, "release": pub})
         elif not rules.keys("product"):
@@ -220,11 +351,10 @@ def catalog(poc, pem_path=None, ecosystem=None, test_key=False, ask=input, passp
     branch = (git(poc, "rev-parse", "--abbrev-ref", "HEAD") or b"?").decode().strip()
     commit = (git(poc, "rev-parse", "--short", "HEAD") or b"?").decode().strip()
     print("branch %s, commit %s" % (safe(branch), commit))
-    if ask("Your signature lets every brain install these %d products. Type SIGN to sign them: "
-           % len(todo)).strip() != "SIGN":
-        sys.exit("NOTHING SIGNED")
+    if not test_key:
+        approve("Your signature lets every brain install these %d products." % len(todo), ask)
     if sk is None:
-        sk = load(pem_path, passphrase)
+        sk = unlock(key, False, passphrase)
         if sk.public_key().public_bytes_raw() not in rules.keys("product"):
             sys.exit("NOTHING SIGNED: this is not the product key the brains trust (key id %s). Another key "
                      "file, or a replaced key (--ecosystem)?" % kid_of(sk.public_key().public_bytes_raw()))
@@ -262,8 +392,12 @@ if __name__ == "__main__":
         with open(a[4], "w", newline="\n") as f:
             json.dump({"v": 1, "seq": int(a[1]), "product": a[2].lower(), "release": a[3].lower()}, f)
         print("wrote", a[4], "- sign it with the root key (kind keys)")
-    elif a[:1] == ["sign"] and len(a) == 4:
-        sign(a[1], a[2], a[3])
+    elif a[:1] == ["check"] and len(a) == 3:
+        sys.exit(0 if check_key(a[1], a[2]) else 1)
+    elif a[:1] == ["sign"] and len(a) - ("--test-key" in a) == 4:
+        t = "--test-key" in a
+        a = [x for x in a if x != "--test-key"]
+        sign(a[1], a[2], a[3], test_key=t)
     elif a[:1] == ["verify"] and len(a) == 3:
         sys.exit(0 if verify(a[1], a[2]) else 1)
     else:

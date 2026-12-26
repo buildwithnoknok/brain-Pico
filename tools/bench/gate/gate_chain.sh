@@ -16,6 +16,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)       # brain-Pico checkout
 G=$HOME/gate; L=$G/logs; ST=$G/state; mkdir -p $L; touch $ST
 PICO="python3 -u $R/tools/pico.py"
 RPC="python3 $R/tools/rpc_call.py"
+# Which Pico is mine (DEV-442, tools/pico.py): two Picos and no PICO_SERIAL = stop, never guess.
+PICO_SERIAL=$(python3 "$R/tools/pico.py" serial) || exit 2; export PICO_SERIAL
 T=${BL_TEST:-$HOME/dev/ch32fun/noknok_stage0/test}
 MDNS_NAME=${MDNS_NAME:-$MDNS_NAME}
 EXPECT_LEDBUTTON=${EXPECT_LEDBUTTON:-LEDBUTTON fw 2.4.1 bl (1, 1, 2, 0, 2)}
@@ -45,10 +47,12 @@ phase() { local name=$1; shift
 capture() {  # capture <seconds> <outfile>: passive console capture from power-on
   python3 - "$1" "$2" <<'PY'
 import serial, time, os, sys, glob
+name = os.environ.get('PICO_SERIAL', '')
 secs = float(sys.argv[1]); out = sys.argv[2]
 t = time.time(); p = None
 while time.time() - t < 60:
-    g = glob.glob('/dev/serial/by-id/usb-Raspberry_Pi_Pico_2_W_*-if00')
+    g = glob.glob('/dev/serial/by-id/usb-Raspberry_Pi_Pico_2_W_*%s-if00' % name)
+    if len(g) > 1: sys.exit('two Picos: name yours with PICO_SERIAL=<serial>')
     if g: p = g[0]; break
     time.sleep(0.2)
 s = serial.Serial(p, 115200, timeout=1); t = time.time(); o = b''

@@ -29,11 +29,15 @@
 #   run.log      human-readable progress
 import glob, json, os, random, subprocess, sys, threading, time, urllib.request
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 IP = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 50
 OUT = os.path.expanduser(sys.argv[3] if len(sys.argv) > 3 else "~/dev172")
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 RECOVER_S = 180
 HOW = os.environ.get("DEV172_HOW", "both")
 # DEV-179 A/B: DEV172_RADIO=off (default: radio off before the reset, as shipped) | on (plain
@@ -112,7 +116,7 @@ class Console(threading.Thread):
     def run(self):
         while True:
             if self.s is None:
-                p = glob.glob(PORT)
+                p = picoport.ports()
                 if not p:
                     time.sleep(0.02)
                     continue
@@ -235,7 +239,7 @@ def main():
         else:
             hangs += 1
             rec["result"] = "HANG"
-            rec["port_present"] = bool(glob.glob(PORT))
+            rec["port_present"] = bool(picoport.ports())
             rec["console_tail"] = con.tail[-1500:]
             rec["dmesg"] = dmesg_tail()
             n0 = con.bytes

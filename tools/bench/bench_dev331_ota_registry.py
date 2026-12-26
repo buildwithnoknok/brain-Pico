@@ -20,12 +20,16 @@
 #   python3 tools/bench/bench_dev331_ota_registry.py 3     (logs: ~/dev331/boot_N.log)
 import glob, os, re, subprocess, sys, time
 import serial
+# Which Pico is mine: the shared rule in tools/pico.py (DEV-442). Two Picos and no PICO_SERIAL: stop.
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in (".", "..", "../..")] + [
+    os.path.expanduser("~/dev/pico")]
+import pico as picoport  # noqa: E402
+picoport.ports()  # pins the board now, in the main thread
 
 BOOTS = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 SECONDS = float(os.environ.get("SECONDS_CAP", "120"))
 PICO = os.path.expanduser(os.environ.get("PICO_PY", "~/dev/pico/pico.py"))
 OUT = os.path.expanduser("~/dev331")
-PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico*-if00"
 os.makedirs(OUT, exist_ok=True)
 
 ARM = """import microcontroller
@@ -49,7 +53,7 @@ def capture(seconds, logpath):
         while time.time() < end:
             try:
                 if p is None:
-                    p = serial.Serial(glob.glob(PORT)[0], 115200, timeout=0.2)
+                    p = serial.Serial(picoport.ports()[0], 115200, timeout=0.2)
                     out.write(time.strftime("%T") + " == port open\n")
                 buf += p.read(512)
                 while b"\n" in buf:

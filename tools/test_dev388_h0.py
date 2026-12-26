@@ -9,6 +9,10 @@
 #   DEV-405 - the full path that ends offline clears ota_due (source check of _main).
 #
 # Run from the repo root:   python -I tools/test_dev388_h0.py
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                   # DEV-441: never the PC's own /data or /wifi.json
+hostfs.sandbox()
 import os
 import re
 import sys
