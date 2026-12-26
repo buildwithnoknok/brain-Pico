@@ -28,11 +28,13 @@
 import time
 import noknok as nk
 
-__version__ = "1.1.0"   # 1.1.0 = DEV-223: images for the Pico 2 W
+__version__ = "1.2.0"   # 1.2.0 = DEV-458: a broken download goes on in the same start; 1.1.0 = DEV-223: images for the Pico 2 W
 
 KEY = "img"         # Store: {"st": "get" / "test" / "ok" / "back" / "refused", "to", "why", "mods"}
 BLOCK = 4096
-LIMIT = 420         # seconds for the whole download: 1.7 MB at 5 KB/s
+LIMIT = 420         # seconds for the whole download, all tries: 1.7 MB at 5 KB/s
+TRIES = 3           # DEV-458: connections per start
+LAST_TRY = 60       # no new try in the last seconds of LIMIT: joining and connecting can take that long
 PREFIX = "noknok-"  # version inside an image, see tools/cpbuild/build_s3.sh
 
 
@@ -93,55 +95,180 @@ def install(env, rec, rows):
 
 # -- download ---------------------------------------------------------------------------------
 
-def _fill(it, rest):
-    """BLOCK bytes from the chunks of `it` (less only at the end): (bytes, left over)."""
+def _fill(it, rest, end):
+    """BLOCK bytes from the chunks of `it` (less only at its end, or after time `end`): (bytes, left over)."""
     buf = bytearray(rest)
     for chunk in it:
         buf.extend(chunk)
-        if len(buf) >= BLOCK:
+        if len(buf) >= BLOCK or time.monotonic() > end:
             break
     return bytes(buf[:BLOCK]), bytes(buf[BLOCK:])
 
 
-def fetch(bank, session, e, log):
-    """Stream image `e` (its entry in the release record) into the spare slot. ValueError = refused,
-    OSError / RuntimeError = did not work. Nothing is switched here."""
-    import hashlib
-    h, n, rest, shown = hashlib.new("sha256"), 0, b"", 0
-    t0 = time.monotonic()
-    resp = session.get(e["url"], timeout=20)
+class Stop(Exception):
+    """Another try in this start cannot help."""
+
+
+def _size_of(resp, n):
+    """The size of the whole file, as the server tells it for a request from byte `n`. None = not told."""
     try:
-        if resp.status_code != 200:
-            raise OSError("HTTP %d" % resp.status_code)
-        it = resp.iter_content(chunk_size=BLOCK)
-        while True:
-            block, rest = _fill(it, rest)
-            if not block:
-                break
-            if n + len(block) > e["size"]:
-                raise ValueError("refused: larger than %d bytes" % e["size"])
-            if n == 0:
-                have = image_version(block)
-                if not _same(have, e["version"]):
-                    raise ValueError("refused: the file is %s, not %s" % (have, e["version"]))
-            bank.flash(block, offset=n)
-            h.update(block)
-            n += len(block)
-            if n - shown >= 262144:
-                shown = n
-                log("[upd] %d of %d KB" % (n // 1024, e["size"] // 1024))
-            if time.monotonic() - t0 > LIMIT:
-                raise OSError("download too slow")
-    finally:
+        if resp.status_code == 206:         # "bytes 4096-9999/10000"
+            span, total = resp.headers["content-range"].split(" ")[-1].split("/")
+            if int(span.split("-")[0]) != n:
+                raise OSError("the server sent another part")
+            return int(total)
+        return int(resp.headers["content-length"])
+    except (KeyError, ValueError):
+        if resp.status_code == 206:
+            raise OSError("the server sent an unknown part")
+        return None
+
+
+def _pull(bank, resp, e, got, end, log):
+    """One connection: write what comes from byte got["n"] on into the spare slot, in whole blocks.
+    Stop = refused or useless, any other error = the network."""
+    code = resp.status_code
+    if code not in (200, 206):
+        if 400 <= code < 500 and code not in (408, 429):
+            raise Stop("download: HTTP %d" % code)
+        raise OSError("HTTP %d" % code)
+    size = _size_of(resp, got["n"])
+    if size is not None and size != e["size"]:
+        if got["n"]:                        # it was right a moment ago: a login page, or another file
+            raise OSError("%d bytes instead of the rest" % size)
+        raise Stop("refused: %d bytes, not %d" % (size, e["size"]))
+    skip = got["n"] if code == 200 else 0   # a server that cannot continue sends everything again
+    it, rest = resp.iter_content(chunk_size=BLOCK), b""
+    while True:
+        block, rest = _fill(it, rest, end)
+        if time.monotonic() > end:
+            raise Stop("download: too slow, %d of %d KB in %d s" % (got["n"] // 1024, e["size"] // 1024, LIMIT))
+        if skip:                            # got["n"] is a multiple of BLOCK
+            if len(block) < BLOCK:
+                raise OSError("ended early")
+            skip -= BLOCK
+            continue
+        n = got["n"]
+        if not block and n == e["size"]:
+            return
+        if n + len(block) > e["size"]:
+            raise Stop("refused: larger than %d bytes" % e["size"])
+        if len(block) < BLOCK and n + len(block) != e["size"]:
+            raise OSError("ended early")    # not written: the next try goes on at a whole block
+        if n == 0:
+            have = image_version(block)
+            if not _same(have, e["version"]):
+                raise Stop("refused: the file is %s, not %s" % (have, e["version"]))
         try:
+            bank.flash(block, offset=n)
+        except Exception as x:
+            raise Stop("writing: " + (str(x) or repr(x)))
+        got["sum"].update(block)
+        got["n"] = n = n + len(block)
+        if n // 262144 != (n - len(block)) // 262144:
+            log("[upd] %d of %d KB" % (n // 1024, e["size"] // 1024))
+
+
+def _hang_up(resp):
+    """Really close the connection. resp.close() keeps it for the next request, which would then read
+    the rest of this file as its answer."""
+    try:
+        if resp is not None:
             resp.close()
+    except Exception:
+        pass
+    try:
+        import adafruit_connection_manager as cm
+        cm.connection_manager_close_all()
+    except Exception:
+        pass
+
+
+def _router_answers():
+    try:
+        import wifi
+        for _ in range(3):
+            if wifi.radio.ping(wifi.radio.ipv4_gateway, timeout=1) is not None:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _join_again(env, end):
+    """Leave the WiFi and join again (connect() alone does nothing while the radio still says
+    "connected"). A dropout may take a while: up to a minute."""
+    creds = env["load_wifi_credentials"]() or {}
+    end = min(end, time.monotonic() + 45)
+    while time.monotonic() < end:
+        try:
+            import wifi
+            wifi.radio.stop_station()
         except Exception:
             pass
-    if n != e["size"]:
-        raise OSError("the download stopped after %d of %d bytes" % (n, e["size"]))
-    if "".join("%02x" % x for x in h.digest()) != e["sha256"]:
-        raise ValueError("refused: wrong sha256")
-    log("[upd] downloaded and checked: %d KB in %d s" % (n // 1024, time.monotonic() - t0))
+        time.sleep(2)
+        if env["connect_wifi"](creds.get("ssid"), creds.get("password")):
+            return True
+    return False
+
+
+def _in_words(x, moved, wifi_ok):
+    """A network error for the customer. The number stays in it for us; the name (ENOMEM) misled."""
+    if not wifi_ok:
+        text = "the WiFi connection was lost"
+    elif str(x).startswith("HTTP "):
+        text = "the server reports an error (%s)" % x
+    elif moved:
+        text = "the internet connection broke off"
+    else:
+        text = "the server did not answer"
+    code = x.args[0] if isinstance(x, OSError) and x.args else None
+    return text + (" (code %d)" % code if isinstance(code, int) else "")
+
+
+def fetch(bank, env, e):
+    """Bring image `e` (its entry in the release record) into the spare slot. Raises Stop with the reason.
+    Nothing is switched here.
+
+    DEV-458: a network error is not the end. The next try goes on where the last one stopped. It must not
+    start again at byte 0: on the ESP32-S3 dualbank keeps one write open per start and would add the
+    second copy behind the first. The checksum runs over all tries, so it covers exactly what is in
+    the slot, also when the file on the server changed in between."""
+    import gc
+    import hashlib
+    log = env["log"]
+    got = {"n": 0, "sum": hashlib.new("sha256")}
+    t0 = time.monotonic()
+    end = t0 + LIMIT
+    for attempt in range(1, TRIES + 1):
+        resp, n = None, got["n"]
+        gc.collect()
+        try:
+            resp = env["_session"]()[0].get(e["url"], timeout=20, headers={"Range": "bytes=%d-" % n} if n else None)
+            _pull(bank, resp, e, got, end, log)
+            break
+        except (Stop, MemoryError):
+            raise
+        except Exception as x:              # OSError, and what the library makes of one
+            if got["n"] == e["size"]:       # only the end of the connection went wrong
+                break
+            _hang_up(resp)                  # before the pings, they need memory too
+            wifi_ok = _router_answers()
+            why = "download: %s, %d of %d KB, %d tries" % (
+                _in_words(x, got["n"] > n, wifi_ok), got["n"] // 1024, e["size"] // 1024, attempt)
+            log("[upd] try %d of %d: %r - %s" % (attempt, TRIES, x, why))
+        finally:
+            _hang_up(resp)
+        if attempt == TRIES or time.monotonic() > end - LAST_TRY:
+            raise Stop(why)
+        if not wifi_ok:
+            _join_again(env, end - LAST_TRY)
+        time.sleep(2)
+        if time.monotonic() > end - LAST_TRY:
+            raise Stop(why)
+    if "".join("%02x" % x for x in got["sum"].digest()) != e["sha256"]:
+        raise Stop("refused: wrong sha256")
+    log("[upd] downloaded and checked: %d KB in %d s" % (got["n"] // 1024, time.monotonic() - t0))
 
 
 def _text(b):
@@ -163,19 +290,17 @@ def run(env):
     n, now = no.step("release")
     try:
         if n > nu.MAX_STEPS:
-            raise OSError("interrupted %d times" % nu.MAX_STEPS)
+            raise OSError("download: interrupted %d times" % nu.MAX_STEPS)
         rec = nu._saved(no.load()["release"]["to"])         # signature checked again
         e = rec["brain"][nr.platform()]
         log("[upd] get: brain software %s" % e["version"])
-        fetch(bank, env["_session"]()[0], e, log)
+        fetch(bank, env, e)
         if not _save("test", to, None, r.get("mods")):
             raise OSError("cannot save")
         log("[upd] switch")
         bank.switch()                       # reads the slot back and checks it once more
     except Exception as x:                  # a bug here must never end the program
         why = str(x) or repr(x)
-        if isinstance(x, OSError) and "refused" not in why:
-            why = "download: " + why
     if why is None:
         env["event"]("[UPD] brain software %s installed, restarting to test it" % to)
     else:

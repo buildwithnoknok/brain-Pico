@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.124 (Sam): DEV-458 - brain update: a download that breaks off goes on in the same start, up to 3 tries, with a new WiFi
+#   join when the router is silent; the reason in words (noknok_image_step 1.2.0). 0.113 to 0.123 are other branches.
 # v0.112 (Sam): DEV-447 - ESP32-S3 image: a wrong WiFi password is reported as such again when the join's time limit ends
 #   during a retry (patch espressif/0001); no change in this file.
 # v0.111 (Sam): DEV-448 - Pico 2 W image: CircuitPython's own fix for joins that fail after a wrong password (patches
@@ -739,7 +741,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.112"
+CODE_VERSION = "0.124"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below

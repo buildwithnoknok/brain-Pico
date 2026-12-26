@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.124, noknok_image_step 1.2.0 - 2026-12-26
+
+- DEV-458 - **a short WiFi dropout no longer ends the update of the brain software.** The download goes on where it
+  stopped, in the same start: up to 3 tries, inside the same time limit of 7 minutes. When the router does not answer, the
+  brain joins the WiFi again first. Before, one dropout meant waiting an hour. A refused file (wrong size, version or
+  sha256) is not tried again. `hello.image.last.why` says what happened ("the server did not answer") instead of
+  "ENOMEM". A file whose size is wrong is now refused before anything is written. Breaking: no.
+- Bench: `bench_brain_update.py` p11 breaks the line once, twice and three times and leaves one request without an answer.
+
 ## Image check (no brain change) - 2026-12-26
 
 - DEV-449 - the issue of a red image check says in its first words what happened: "A PUBLISHED IMAGE DIFFERS" (release, file,

@@ -168,8 +168,10 @@ class Setup(Exception):
 # -- the update server -----------------------------------------------------------------------------------------------
 class Web:
     """Serves the images and the release records. `rate` slows the images down; `at` = (fraction, function) calls
-    the function once when that part of the image was sent; `drop` = fraction after which the line is closed."""
-    rate = at = drop = None
+    the function once when that part of the image was sent; `drops` = fractions at which the line is closed, one for
+    each download; `silent` = this many downloads get no answer; `asked` = the Range of each download, None = all."""
+    rate = at = None
+    drops, silent, asked = (), 0, ()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         web = None
@@ -182,16 +184,39 @@ class Web:
             import socket                       # a small buffer: "sent" stays close to "received"
             self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
 
+        def do_GET(self):
+            """An image: silence, or the rest of the file from the asked byte on, like GitHub's server."""
+            w, part = self.web, self.headers.get("Range")
+            if not self.path.endswith(".bin"):
+                return super().do_GET()
+            w.asked = [*w.asked, part]
+            if w.silent:
+                w.silent -= 1
+                time.sleep(30)                  # the brain gives up after 20 s
+                self.close_connection = True
+                return
+            path = self.translate_path(self.path)
+            if not part or not os.path.isfile(path):
+                return super().do_GET()
+            n, size = int(re.match(r"bytes=(\d+)-$", part).group(1)), os.path.getsize(path)
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (n, size - 1, size))
+            self.send_header("Content-Length", str(size - n))
+            self.end_headers()
+            with open(path, "rb") as f:
+                f.seek(n)
+                self.copyfile(f, self.wfile)
+
         def copyfile(self, src, out):
             w = self.web
             size = os.fstat(src.fileno()).st_size
-            image, n = self.path.endswith(".bin"), 0
+            image, n = self.path.endswith(".bin"), src.tell()
             while True:
                 b = src.read(4096)
                 if not b:
                     return
-                if image and w.drop is not None and n >= w.drop * size:
-                    w.drop = None
+                if image and w.drops and n >= w.drops[0] * size:
+                    w.drops = w.drops[1:]
                     self.close_connection = True
                     return
                 try:
@@ -887,12 +912,23 @@ def p9(r):
 
 
 def p11(r):
-    """The line is closed at 40 %. The order waits an hour by design, so the retry is ordered again."""
-    r.web.rate = 200000
+    """DEV-458, needs noknok_image_step 1.2.0: a download that breaks off goes on in the same start. After three
+    broken ones the order waits an hour by design, so the last retry is ordered again."""
+    def again(tries):
+        return lambda text, s: [
+            (text.count("[upd] get") == 1, "%d starts with a download" % text.count("[upd] get")),
+            (len(r.web.asked) >= tries, "asked only %d time(s)" % len(r.web.asked))]
+    for name, drops, silent, tries in (("line dropped once", [0.4], 0, 2), ("line dropped twice", [0.3, 0.7], 0, 3),
+                                       ("no answer once", [], 2, 3)):      # the library itself asks twice per try
+        before, con, since = r.start_release("p11")
+        r.web.rate, r.web.drops, r.web.silent, r.web.asked = 200000, drops, silent, []
+        r.judge("p11 " + name, before, con, since, [r.good], "installed in the same start", again(tries))
+        print("         asked for: %s" % (r.web.asked,), flush=True)
     before, con, since = r.start_release("p11")
-    r.web.drop = 0.4
-    r.judge("p11 line dropped", before, con, since, [r.base], "old version, order kept", lambda text, s: [
+    r.web.drops, r.web.asked = [0.2, 0.4, 0.6], []
+    r.judge("p11 line dropped 3 times", before, con, since, [r.base], "old version, order kept", lambda text, s: [
         ((s["img"] or {}).get("st") == "refused", "no failed download noted: %s" % (s["img"],)),
+        ("broke off" in str((s["img"] or {}).get("why")), "the reason is not in words: %s" % (s["img"],)),
         ((s["orders"] or {}).get("release") is not None, "the order is lost")])
     r.web.rate = None
     before, con, since = r.start_release("p11")

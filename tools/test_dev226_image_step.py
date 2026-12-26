@@ -9,7 +9,8 @@
 #   back     - crash, module missing, no WiFi, Store broken: old version, reason in hello.image, 3 attempts
 #   setup    - DEV-436: the WiFi data cannot be read = old version; never set up or reset = confirmed as usual
 #   net      - stalled / dripping / offline: ends in time, nothing left busy
-#   cuts     - power cut at every write and at every flash block
+#   again    - DEV-458: a download that breaks off goes on in the same start, a refused file is not tried again
+#   cuts     - power cut at every write and at every flash block, also during a repeated try
 # Run from the repo root:   python -I tools/test_dev226_image_step.py
 import os
 import sys
@@ -31,9 +32,13 @@ class Bank:
     def __init__(self):
         self.slots = [[OLD, "confirmed", b""], [None, "unknown", b""]]
         self.run, self.next, self.written = 0, None, None
+        self.open = False                   # ESP32-S3: esp_ota_begin() once per start
 
     def flash(self, block, offset=0):
         tick()
+        assert not (offset == 0 and self.open), "a second start at byte 0: the ESP32-S3 adds it behind the first"
+        assert offset % 4096 == 0, "the Pico wants whole blocks"
+        self.open = True
         if self.slots[self.run][1] == "pending":
             raise RuntimeError("Firmware is not confirmed")
         if offset == 0:
@@ -62,6 +67,7 @@ class Bank:
 
     def reset(self):
         """What the bootloader does at a hard reset or after a power cut."""
+        self.open = False
         if self.slots[self.run][1] == "pending":
             self.slots[self.run][1] = "aborted"
             self.run = 1 - self.run
@@ -105,11 +111,85 @@ def _searched(self):
 
 
 _get = Web.get
+# DEV-458, for the image only. "faults": what happens to its next downloads, one entry each:
+#   ("silent",) no answer / ("break", n) / ("quiet", n) / ("end", n) = error, silence, clean end after n bytes /
+#   ("http", code) / ("bytes", data) another file / None = good. The rest is good.
+LINE = {"faults": [], "range": True, "length": True, "router": True, "joins": 0, "left": [], "pings": 0, "ranges": [], "open": False}
+IMAGE = "https://example.org/brain.bin"
 
 
-def _web_get(self, url, timeout=30):
+class Part:
+    """An answer of the server. Not read to its end and not really closed, it spoils the next request."""
+    def __init__(self, data, code, headers, stop):
+        self.data, self.status_code, self.headers, self.stop = data, code, headers, stop
+        LINE["open"] = True
+
+    def iter_content(self, chunk_size=1):
+        kind, at = self.stop or (None, None)
+        for i in range(0, len(self.data), 1460):                # pieces as they come from the network
+            if kind and i + 1460 > at:
+                CLK.t += 20 if kind == "quiet" else 0
+                if kind == "end":
+                    yield self.data[i:at]
+                    return
+                raise OSError(116 if kind == "quiet" else 104, "E")
+            CLK.t += NET["drip"]
+            yield self.data[i:i + 1460]
+        LINE["open"] = False
+
+    def close(self): pass                   # like the library: only marked as free
+
+
+class Join:
+    """What connect_wifi() says: good at the start, no `joins` times (15 s each) after the WiFi was left."""
+    def __bool__(self):
+        if LINE["left"] and LINE["joins"]:
+            LINE["joins"] -= 1
+            CLK.t += 15
+            return False
+        return True
+
+
+def _hung_up(*a, **k):
+    LINE["open"] = False
+
+
+sys.modules["adafruit_connection_manager"].connection_manager_close_all = _hung_up
+
+
+def _ping(ip, timeout=0.5):
+    LINE["pings"] += 1
+    CLK.t += 0 if LINE["router"] else timeout
+    return 0.01 if LINE["router"] else None
+
+
+sys.modules["wifi"].radio = types.SimpleNamespace(ping=_ping, ipv4_gateway="192.168.8.1", stop_station=lambda: LINE["left"].append(CLK.t))
+
+
+def _web_get(self, url, timeout=30, headers=None):
     SEARCH["bad"] += SEARCH["now"]
-    return _get(self, url, timeout)
+    if url != IMAGE or NET["stall"]:
+        return _get(self, url, timeout)
+    ASKED.append(url)
+    LINE["ranges"].append((headers or {}).get("Range"))
+    assert not LINE["open"], "the last connection was not closed: its rest is read as this answer"
+    fault = LINE["faults"].pop(0) if LINE["faults"] else None
+    data, code, head = WEB[url], 200, {}
+    if fault and fault[0] == "silent":
+        CLK.t += 2 * timeout
+        raise OSError(12, "ENOMEM")
+    if fault and fault[0] == "http":
+        return Part(b"error", fault[1], {}, None)
+    if fault and fault[0] == "bytes":
+        data = fault[1]
+    total = len(data)
+    if headers and LINE["range"]:
+        n = int(headers["Range"][6:-1])
+        data, code = data[n:], 206
+        head["content-range"] = "bytes %d-%d/%d" % (n, total - 1, total)
+    if LINE["length"]:
+        head["content-length"] = str(len(data))
+    return Part(data, code, head, fault if fault and fault[0] in ("break", "quiet", "end") else None)
 
 
 Conductor.__init__, Web.get = _searched, _web_get
@@ -118,11 +198,12 @@ Conductor.__init__, Web.get = _searched, _web_get
 def boot(net=True):                                                # noqa: F811
     im.VERSION = bank.slots[bank.run][0]
     trial = bank.slots[bank.run][1] == "pending"
+    LINE["open"] = False
     t, SEARCH["now"] = CLK.t, False
     if trial and MODE["crash"]:
         end = "cut"
     else:
-        end = _boot(net=net and (MODE["wifi"] or not trial))
+        end = _boot(net=Join() if net and (MODE["wifi"] or not trial) else False)
     TRACE.append((end, CLK.t - t, trial))
     if end in ("restart", "cut"):
         bank.reset()
@@ -151,6 +232,7 @@ def start(**k):
     global bank
     bank = Bank()
     MODE.update(crash=False, wifi=True, gone=None, blind=False)
+    LINE.update(faults=[], range=True, length=True, router=True, joins=0, left=[], pings=0, ranges=[])
     cold()
     publish(**k)
     order()
@@ -208,7 +290,7 @@ run()
 check("another version in the file: refused at the first block", bank.written is None and "0.97" in told()["last"]["why"], told())
 start(size=70000)
 run()
-check("file shorter than the record says: no switch", bank.run == 0 and bank.next is None and told()["last"]["result"] == "failed", told())
+check("file shorter than the record says: refused", bank.written is None and bank.next is None and told()["last"]["result"] == "refused", told())
 start(size=20000)
 run()
 check("file longer than the record says: refused", bank.next is None and told()["last"]["result"] == "refused", told())
@@ -315,31 +397,111 @@ no.save(rec)
 end, n = run()
 check("  ...online again: installed", now("release") == "2.1.0" and bank.info()[0][1] == "noknok-0.99", (end, now("orders")))
 
-print("cuts")
-start()
-total = 0
-while True:
-    CUT["at"] = None
-    CUT["n"] = 0
-    e = boot()
-    total += CUT["n"]
-    if e == "product":
-        break
-bad, cuts = [], 0
-for at in range(1, total + 1):
+print("again")
+FULL = image(NEW)
+
+
+def broken(*faults, **line):
+    """An update whose image download meets `faults`. Returns (downloads, seconds of the longest start)."""
     start()
-    CUT["at"], CUT["left"] = None, at
-    for _ in range(40):                          # one cut, at write number `at` counted over all starts
-        CUT["at"] = CUT["left"] if CUT["left"] and CUT["left"] > 0 else None
+    LINE.update(line, faults=list(faults))
+    end, _ = run()
+    return end, ASKED.count(IMAGE), max(t for _, t, _ in TRACE)
+
+
+def installed():
+    return bank.info()[0][1:] == ("noknok-0.99", "confirmed") and now("release") == "2.1.0" and bank.slots[1][2] == FULL
+
+
+for name, fault in (("no answer at all", ("silent",)), ("the line breaks", ("break", 30000)), ("nothing more comes", ("quiet", 30000)),
+                    ("the server ends early", ("end", 30000)), ("  ...exactly between two blocks", ("end", 28672)),
+                    ("breaks before the first block", ("break", 100)), ("HTTP 503", ("http", 503))):
+    for mode, line in (("", {}), (", server without Range", {"range": False}), (", no length told", {"length": False})):
+        end, asked, t = broken(fault, **line)
+        check("%s%s: installed in the same start, 2 downloads" % (name, mode), end == "product" and installed() and asked == 2,
+              (end, asked, bank.info(), now("img"), now("orders")))
+        check("  ...the order used one attempt", not (now("orders") or {}).get("release") and not any("failed" in x or "attempt" in x for x in boot.events), boot.events)
+end, asked, t = broken(("break", 30000))
+check("the second try goes on where the first one stopped", LINE["ranges"] == [None, "bytes=28672-"], LINE["ranges"])
+end, asked, t = broken(("break", 30000), ("quiet", 9000))
+check("two faults: installed with the third try", installed() and asked == 3 and LINE["ranges"][2] == "bytes=36864-", (asked, LINE["ranges"]))
+for name, faults, line, words in (
+        ("three times no answer", [("silent",)] * 3, {}, "the server did not answer"),
+        ("three times broken off", [("break", 9000)] * 3, {}, "the internet connection broke off"),
+        ("three times HTTP 503", [("http", 503)] * 3, {}, "HTTP 503"),
+        ("the router is gone", [("silent",)] * 3, {"router": False}, "the WiFi connection was lost")):
+    end, asked, t = broken(*faults, **line)
+    why = told()["last"]
+    check("%s: over after 3 tries, old version runs" % name, end == "product" and asked == 3 and bank.run == 0 and bank.next is None, (end, asked))
+    check("  ...the reason in words, complete, no ENOMEM", why["result"] == "failed" and words in why["why"] and "ENOMEM" not in why["why"]
+          and why["why"].endswith("3 tries"), why)
+    check("  ...inside the time limit", t < st.LIMIT + 30, t)
+    print("     " + why["why"])
+end, asked, t = broken(("silent",))
+check("the router answers: the WiFi is left alone", LINE["left"] == [] and LINE["pings"] == 1, LINE)
+end, asked, t = broken(("break", 30000), router=False)
+check("it does not answer: joined again before the next try", len(LINE["left"]) == 1 and installed(), LINE["left"])
+
+end, asked, t = broken(("break", 30000), router=False, joins=2)
+check("a dropout of half a minute: joined at the third go, installed", installed() and asked == 2 and len(LINE["left"]) == 3, (asked, LINE["left"]))
+end, asked, t = broken(*[("silent",)] * 3, router=False, joins=99)
+check("WiFi stays away: ends inside the time limit, old version runs", end == "product" and bank.run == 0 and t < st.LIMIT + 30, (end, t))
+
+for name, faults, k in (("wrong sha256", [], {"sha256": "0" * 64}), ("wrong size", [], {"size": 70000}), ("wrong version", [], {"ver": "0.97"}),
+                        ("HTTP 404", [("http", 404)], {})):
+    start(**k)
+    LINE["faults"] = list(faults)
+    run()
+    check("%s: one download, not tried again" % name, ASKED.count(IMAGE) == 1 and bank.next is None and bank.run == 0, (ASKED.count(IMAGE), told()))
+    print("     " + told()["last"]["why"])
+other = bytearray(FULL)
+other[-5000] ^= 1
+end, asked, t = broken(("break", 30000), ("bytes", bytes(other)))
+check("another file of the same size after the break: wrong sha256, refused", bank.next is None and told()["last"]["result"] == "refused", told())
+end, asked, t = broken(("break", 30000), ("bytes", b"<html>please log in</html>"))
+check("a login page after the break: not written, the next try installs", installed() and asked == 3, (asked, told()))
+_flash = Bank.flash
+
+
+def _bad_flash(self, block, offset=0):
+    if offset == 8192:
+        raise RuntimeError("Update failed")
+    _flash(self, block, offset)
+
+
+Bank.flash = _bad_flash
+end, asked, t = broken()
+check("the flash refuses a block: one download, the reason says writing", asked == 1 and told()["last"]["why"] == "writing: Update failed", (asked, told()))
+Bank.flash = _flash
+
+print("cuts")
+for title, faults in (("", ()), (" with two broken tries before", (("break", 30000), ("quiet", 9000)))):
+    start()
+    LINE["faults"] = list(faults)
+    total = 0
+    while True:
+        CUT["at"] = None
+        CUT["n"] = 0
         e = boot()
-        if CUT["at"] is not None:
-            CUT["left"] = None if e == "cut" else CUT["left"] - CUT["n"]
-            cuts += e == "cut"
-        if e == "product" and not later_again():
+        total += CUT["n"]
+        if e == "product":
             break
-    CUT["at"] = None
-    if e != "product" or now("release") != "2.1.0" or bank.info()[0][1:] != ("noknok-0.99", "confirmed"):
-        bad.append((at, e, now("orders"), bank.info()))
-check("one power cut at each of %d writes: always ends on the new release" % total, not bad and cuts == total, (cuts, bad[:2]))
+    bad, cuts = [], 0
+    for at in range(1, total + 1):
+        start()
+        LINE["faults"] = list(faults)
+        CUT["at"], CUT["left"] = None, at
+        for _ in range(40):                          # one cut, at write number `at` counted over all starts
+            CUT["at"] = CUT["left"] if CUT["left"] and CUT["left"] > 0 else None
+            e = boot()
+            if CUT["at"] is not None:
+                CUT["left"] = None if e == "cut" else CUT["left"] - CUT["n"]
+                cuts += e == "cut"
+            if e == "product" and not later_again():
+                break
+        CUT["at"] = None
+        if e != "product" or not installed():
+            bad.append((at, e, now("orders"), bank.info()))
+    check("one power cut at each of %d writes%s: always ends on the new release" % (total, title), not bad and cuts == total, (cuts, bad[:2]))
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
 sys.exit(1 if fails else 0)
