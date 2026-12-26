@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.119 - 2026-12-26
+
+- DEV-210 / DEV-217 - **an app can put lost settings back safely.** `settings.get`, `settings.set` and `settings.reset` (scope `product`) also
+  reply `origin`, `epoch` and `gen`, so the settings page sees a loss without another request. `settings.set` takes `restore: true`:
+  applied only while `origin` is `lost`, else nothing changes and the reply is `ok:false, error:"not_lost"`, so a knob turned after the
+  loss or a second phone is never overwritten. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (new fields and a new option only).
+
 ## code.py 0.118 - 2026-12-26
 
 - DEV-359 - **a read-protected module that needs a newer bootloader raises alert E11** ("a module needs a service update" in the app;

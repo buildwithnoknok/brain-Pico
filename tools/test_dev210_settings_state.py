@@ -142,6 +142,36 @@ CREDS[0], HAS[0] = {"ssid": "x"}, False
 check("product not there yet: none", ns["_settings_state"]() == NONE)
 nk.install_defaults("clock", {})
 check("product without settings: none", boot(product=False).state()["origin"] == "none")
+print("settings.get / set / reset, restore (DEV-217)")
+body = src[src.index("def _settings_for("):src.index("# Third-party board ops")]
+ns.update(log=lambda m: None, rpc=types.SimpleNamespace(RpcError=ValueError))
+exec(body, ns)
+get, put, reset = ns["_h_settings_get"], ns["_h_settings_set"], ns["_h_settings_reset"]
+HAS[0] = True
+three = lambda r: {k: r.get(k) for k in ("origin", "epoch", "gen")}
+now = lambda: {k: v for k, v in nk.settings().state().items() if k != "seq"}
+wipe(); s = boot()
+check("settings.get says lost", get({}, {})["origin"] == "lost" and three(get({}, {})) == now(), get({}, {}))
+r = put({"restore": True, "values": {"nonsense": 1}}, {})
+check("restore with no accepted key: rejected, stays lost", (r["ok"], r["error"], r["origin"]) == (False, "rejected", "lost"), r)
+r = put({"restore": True, "values": {"brightness": 200, "on": True}}, {})
+check("restore while lost: applied, reply says stored", r.get("ok") is not False and r["values"]["brightness"] == 200
+      and r["origin"] == "stored" and three(r) == now(), r)
+q = s.seq
+r = put({"restore": True, "values": {"brightness": 5}}, {})
+check("a second restore (another phone): not_lost, nothing changed",
+      (r["ok"], r["error"], r["changed"]) == (False, "not_lost", {}) and s.get("brightness") == 200 and s.seq == q, r)
+wipe(); s = boot(); s.set("brightness", 7)
+r = put({"restore": True, "values": {"brightness": 200}}, {})
+check("knob turned after the loss, not saved yet: not_lost, the knob's value stays",
+      r["error"] == "not_lost" and s.get("brightness") == 7 and r["values"]["brightness"] == 7, r)
+wipe(); s = boot(); r = put({"restore": True, "values": dict(DEFS)}, {})
+check("restore of values equal to the defaults ends lost", r["origin"] == "stored" and r["changed"] == {}, r)
+r = put({"values": {"brightness": 9}}, {})
+check("a normal settings.set works as before", r["changed"] == {"brightness": 9} and "error" not in r, r)
+check("settings.reset carries the three fields", three(reset({}, {})) == now())
+check("scope device: no such fields, restore refused", "origin" not in get({"scope": "device"}, {})
+      and put({"scope": "device", "restore": True, "values": {"a": 1}}, {})["error"] == "not_lost")
 for name, end in (("_h_hello", "STATUS_EVENTS ="), ("_h_status", "STATUS_BUDGET =")):
     part = src[src.index("def %s(" % name):]
     check("%s reports it" % name, "_settings_state()" in part[:part.index("\n" + end)])

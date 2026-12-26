@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.119 (Sue): DEV-210 / DEV-217 - settings.get / set / reset also reply origin, epoch, gen; settings.set `restore: true`
+#   is applied only while the settings are lost.
 # v0.118 (Sue): DEV-359 - a read-protected module that needs a newer bootloader raises alert E11 (once per version).
 # v0.117 (Sue): DEV-359 - a bootloader (stage-1) update goes only to a module whose app says that its flash is
 #   not read-protected (0xB5, noknok 1.60). Protected or unknown = not sent; app updates as before.
@@ -749,7 +751,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.118"
+CODE_VERSION = "0.119"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2062,13 +2064,21 @@ def _settings_for(args):
         raise rpc.RpcError("bad scope", scope)
     return scope, nk.settings(scope)
 
+def _with_origin(scope, out):
+    """DEV-217: origin / epoch / gen next to `seq`, so a client that only polls the settings sees a loss."""
+    if scope == "product":
+        st = _settings_state()
+        for k in ("origin", "epoch", "gen"):
+            out[k] = st[k]
+    return out
+
 def _h_settings_get(args, msg):
     """Current values (+ defaults + seq) — the app calls this before rendering
     its page and polls it to pick up knob-driven changes (compare `seq`)."""
     scope, s = _settings_for(args)
     out = s.snapshot()
     out["scope"] = scope
-    return out
+    return _with_origin(scope, out)
 
 def _h_settings_set(args, msg):
     """Merge values from the app. The product's on_change callback runs at
@@ -2077,6 +2087,10 @@ def _h_settings_set(args, msg):
     values = args.get("values")
     if not isinstance(values, dict):
         raise rpc.RpcError("values must be an object")
+    if args.get("restore") and (scope != "product" or _settings_state()["origin"] != "lost"):
+        # DEV-217: somebody changed a value since, or another phone was first: nothing is overwritten
+        return _with_origin(scope, {"ok": False, "error": "not_lost", "scope": scope, "changed": {},
+                                    "rejected": {}, "values": s.all(), "seq": s.seq})
     changed, rejected = s.apply_remote(values)
     log("[rpc] settings.set %s: changed=%s rejected=%s" % (scope, changed, rejected))
     out = {"scope": scope, "changed": changed, "rejected": rejected,
@@ -2084,13 +2098,13 @@ def _h_settings_set(args, msg):
     if rejected and not changed:
         out["ok"] = False
         out["error"] = "rejected"
-    return out
+    return _with_origin(scope, out)
 
 def _h_settings_reset(args, msg):
     scope, s = _settings_for(args)
     values = s.reset()                  # queues the differences for on_change
     log("[rpc] settings.reset %s" % scope)
-    return {"scope": scope, "values": values, "seq": s.seq}
+    return _with_origin(scope, {"scope": scope, "values": values, "seq": s.seq})
 
 # Third-party board ops (DEV-249): in noknok_tp_rpc.mpy, NOT here - code.py is compiled on the
 # Pico at every boot and at ~170 KB the brain went deaf on WiFi (DEV-283). Keep code.py small.
