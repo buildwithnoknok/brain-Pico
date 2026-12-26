@@ -732,7 +732,8 @@ was left to put back. Only when every value was refused (`rejected`) it stays `l
 
 **What a client does:** `lost` = send the last values it knows with `settings.set` and `restore: true` (decide by `origin`, not by `epoch`). A brain that lost its settings lost
 its paired phones too and takes unsigned requests until a phone is paired again. Same `epoch`, higher `gen` = take over the brain's values.
-Other or no `epoch` and not `lost` = take over the brain's values. A settings record that is lost before the first
+`none` = keep what it knows, send nothing, ask again.
+Other or no `epoch` with `installed` or `stored` = take over the brain's values. A settings record that is lost before the first
 change after an install also says `lost`; a client that knows no values does nothing.
 
 ## Planned: power facts (ADR-008) - NOT BUILT YET
