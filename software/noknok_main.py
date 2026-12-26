@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.123 (Sue): DEV-457 - the paired phones have a second, encrypted copy in wifi.json: a power cut that empties the Store no longer unpairs them.
 # v0.122 (Sue): DEV-454 - no product and three failed joins, but the saved WiFi is in range: up to 5 more joins before the hotspot opens.
 # v0.121 (Sue): DEV-210 - lost settings stay lost until a restore or a reset; a restore leaves keys touched since alone (`kept`).
 # v0.120 (Sue): review DEV-210 - a restore before the product declared its settings is "rejected" (try again), not "not_lost".
@@ -754,7 +755,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.122"
+CODE_VERSION = "0.123"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1325,17 +1326,21 @@ def load_wifi_credentials():
     If only the Store copy survived a bad power cut, the file is rewritten
     from it so the next boot is normal — a setup-class write, once.
     DEV-398: saved with the password encrypted (noknok_secret), returned readable. A plain
-    one (older brain software) is converted here."""
+    one (older brain software) is converted here.
+    DEV-457: the file also holds a copy of the paired phones, see _pair_back()."""
     global _seal_tried, _legacy_checked
     if not _legacy_checked:                  # a power cut between saving and the delete below
         _legacy_checked = True
         new = nk.read_json(WIFI_CREDENTIALS_FILE)
         if isinstance(new, dict) and new.get("ssid") and nk.read_json(_LEGACY_WIFI_FILE):
             nk.remove(_LEGACY_WIFI_FILE)
+    _pair_back()
     for path in (WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE, None):
         saved = nk.read_json(path) if path else nk.store().get(WIFI_STORE_KEY)
         if not isinstance(saved, dict) or not saved.get("ssid"):
             continue
+        saved = dict(saved)
+        saved.pop(PAIR_FIELD, None)          # stays in the file, see _pair_back()
         creds = sec.opened(saved)
         if creds is None:
             log("[storage] saved WiFi password is damaged or from another brain - not used")
@@ -1346,13 +1351,70 @@ def load_wifi_credentials():
                 _save_sealed(creds)
         elif path is None:
             log("[storage] wifi.json missing — restored from the Store copy")
-            nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
+            _write_creds(saved)
         else:                                # DEV-196: back-fill a missing copy (no-op if equal)
             _store_creds(saved)
         return creds
     return None
 
-_seal_tried = _legacy_checked = False
+_seal_tried = _legacy_checked = _pair_checked = False
+
+# DEV-457: the paired phones live in the Store, and on a Pico a power cut during any save empties the
+# whole Store. So wifi.json carries a second copy, encrypted like the password. In the SAME file on
+# purpose: the WiFi data and the phones then stay together or go together (a factory reset deletes the
+# file), and a brain that is back on the WiFi always knows its phones. The Store wins when both exist.
+PAIR_STORE_KEY = "pair"                      # = noknok_pair.STORE_KEY
+PAIR_FIELD     = "phones"                    # in wifi.json only, never in the Store's WiFi copy
+
+def _open_phones(sealed):
+    """The paired phones from the file's copy, or None (no copy, damaged, from another brain)."""
+    if not sealed:
+        return None
+    try:
+        rec = json.loads(sec.unseal(sealed))
+        return rec if isinstance(rec, dict) and rec.get("p") else None
+    except (ValueError, TypeError):
+        return None
+
+def _write_creds(saved):
+    """wifi.json: the WiFi data plus the phones the Store has now."""
+    out = dict(saved)
+    out.pop(PAIR_FIELD, None)
+    rec = nk.store().get(PAIR_STORE_KEY)
+    if rec:
+        out[PAIR_FIELD] = sec.seal(json.dumps(rec))
+    if not nk.write_json_atomic(WIFI_CREDENTIALS_FILE, out):
+        return False
+    nk.remove(_LEGACY_WIFI_FILE)             # it may still hold the password in plain text
+    return True
+
+def _pair_back():
+    """Once per start, before anything asks "is this brain paired?" and before any other write:
+    phones only in wifi.json = the Store was lost, put them back; phones only (or newer) in the Store
+    = a brain set up before DEV-457, make the copy. File first, then the Store may be written: a
+    power cut in either write leaves the other copy."""
+    global _pair_checked
+    if _pair_checked:
+        return
+    _pair_checked = True
+    saved = nk.read_json(WIFI_CREDENTIALS_FILE) or nk.read_json(_LEGACY_WIFI_FILE)
+    if not isinstance(saved, dict) or not saved.get("ssid"):
+        return
+    phones = _open_phones(saved.get(PAIR_FIELD))
+    now = nk.store().get(PAIR_STORE_KEY)
+    if now:
+        if now != phones:
+            _write_creds(saved)              # refused (drive read-only): again at the next start
+    elif phones:
+        nk.store().set(PAIR_STORE_KEY, phones)   # refused by the flash: valid until the next start
+        event("[PAIR] the saved phones were lost - restored from wifi.json (%d)" % len(phones["p"]))
+
+def _pair_saved():
+    """A phone was paired (setup mode). A brain that already has WiFi data gets the copy now, a new
+    one with its first save_wifi_credentials()."""
+    saved = nk.read_json(WIFI_CREDENTIALS_FILE)
+    if isinstance(saved, dict) and saved.get("ssid"):
+        _write_creds(saved)
 
 def _store_creds(saved):
     """The Store copy. Replacing a plain one also clears what is left of it behind the record."""
@@ -1372,10 +1434,7 @@ def _save_sealed(creds):
     same = isinstance(st, dict) and not sec.is_plain(st) and sec.opened(st) == creds
     saved = st if same else sec.sealed(creds)
     in_store = _store_creds(saved)
-    in_file = nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
-    if in_file:
-        nk.remove(_LEGACY_WIFI_FILE)         # it may still hold the password in plain text
-    return in_store, in_file
+    return in_store, _write_creds(saved)
 
 def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
                           product_id=None, manifest_url=None):
@@ -2449,7 +2508,8 @@ def register_ops():
     d = rpc.dispatcher()
     p = _pair()                                    # DEV-35: `pair` + signed requests, first,
     if p is not None:                              # so _controls_on() below can see "paired"
-        p.install(d, nk.store(), _in_setup, log)
+        _pair_back()                               # DEV-457
+        p.install(d, nk.store(), _in_setup, log, _pair_saved)
     d.register("hello", _h_hello)
     d.register("status", _h_status)
     d.register("setup.search", _h_setup_search)    # DEV-398

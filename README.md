@@ -157,9 +157,9 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    one record at a fixed offset. It never touches the FAT, so a power cut can never damage
    the filesystem, but **a cut during a Store write loses the record**: the brain comes back
    with module state re-enumerated, the event history empty and **product settings back to
-   their defaults** (the app can see it: `settings.origin` = `lost`, DEV-210). Phones have to be
-   paired again. Every key is deliberately self-healing for that reason; credentials
-   also live in `/data/wifi.json`. The ESP32-S3 image keeps the old record at such a cut (code.py 0.108). Bench-measured write: ~79 ms.
+   their defaults** (the app can see it: `settings.origin` = `lost`, DEV-210). Every key is
+   deliberately self-healing for that reason; the WiFi credentials and the paired phones
+   (code.py 0.123, DEV-457) also live in `/data/wifi.json` and survive. The ESP32-S3 image keeps the old record at such a cut (code.py 0.108). Bench-measured write: ~79 ms.
    **Memory (DEV-302, noknok.py 1.33):** the Store takes ONE 4 KB record buffer at its first
    use (early in boot) and every write encodes into it piece by piece, so a write never needs
    a new record-sized block. (Before, each write built the ~4 KB record 4-6 times and failed
@@ -182,7 +182,7 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
 3. **Stable module addresses.** Enumeration gives a known module its previous address, so
    the state record only changes when hardware changes — it used to be rewritten on most
    power-ons because modules were numbered in arrival order.
-4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password encrypted
+4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password and paired phones encrypted
    since code.py 0.94, `noknok_secret.py`: hidden, but not safe from someone with USB access), `product.py`
    (compiled before it replaces the running copy), the firmware cache, and a copy of the
    roles. Those are moments the customer is holding the phone and the app says *keep it

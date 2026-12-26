@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.123, noknok_pair 1.1.0 - 2026-12-26
+
+- DEV-457 - **a power cut during a save no longer unpairs the phones on a Pico 2 W.** The paired phones have a second copy in
+  `/data/wifi.json`, encrypted like the WiFi password. If the Store is lost, the brain takes them from there at the next start, before it
+  answers any request: the same phone works on without a new setup, and requests without a signature stay refused. The copy is made at the
+  setup, when a further phone is paired, and once at the next start of a brain that was set up before. A factory reset deletes both
+  copies. Test: `tools/test_dev457_pair_copy.py` (a power cut at every single write). Not yet on a brain. Breaking: no.
+
 ## code.py 0.122 - 2026-12-26
 
 - DEV-454 - **the product is back sooner after a power cut that damaged it.** When the first three WiFi joins failed, a brain without its

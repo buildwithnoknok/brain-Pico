@@ -325,7 +325,7 @@ check("...drive hidden: damaged", script() is None)
 # the drive is made new
 stub("storage", erase_filesystem=lambda: erased.append(1))
 sealed = {"ssid": "x", "password": "p", "manifest_url": URL}
-env["sec"] = types.SimpleNamespace(opened=lambda s: s, is_plain=lambda s: False)
+env["sec"] = types.SimpleNamespace(seal=lambda t: t, unseal=lambda t: t, opened=lambda s: s, is_plain=lambda s: False)
 real_renew = env["_renew_drive"]
 WIFI_KEY = env["WIFI_STORE_KEY"]
 nvm[28] = 0xFF                                      # an unused byte

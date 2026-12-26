@@ -454,8 +454,14 @@ WiFi, not someone with USB access to the brain.
 **`pair`** (setup mode only): args `phone` (8-32 chars `a-z 0-9 -`, chosen by the phone and kept), `name`
 (optional, max 32). Reply `phone`, `key` (64 hex = 32 random bytes), `boot`. Outside setup mode:
 `error:"pair_setup_only"`. Up to 4 phones; a new fifth one gets `pair_full`. The same `phone` again gets a new
-key and its old key stops working (a lost reply is fixed by asking again). One Store write (key `pair`), only here.
-**Factory reset forgets every phone** (`pair` is in `Conductor._RESET_KEYS`).
+key and its old key stops working (a lost reply is fixed by asking again). Written only here (Store key `pair` and its second copy).
+**Factory reset forgets every phone** (`pair` is in `Conductor._RESET_KEYS`; the second copy goes with `wifi.json`).
+
+**Second copy (code.py 0.123, DEV-457):** `/data/wifi.json` also holds the paired phones, encrypted with the key from the chip
+ID (field `phones`). A power cut during a save can empty the Store of a Pico 2 W; the brain then takes the phones from the
+file at the next start, before it answers any request. The app notices nothing: `hello.auth.paired` stays `true` and the
+same key works. The Store wins when both exist. Written at the setup, when a phone is paired on a brain that already has WiFi data, and once
+at the next start of a brain set up before 0.123. The keys are hidden there, not safe from someone with USB access.
 
 **`hello.auth`**: `{"v": 1, "boot": "<16 hex>", "paired": true|false}`; `null` on a brain whose image lacks
 `noknok_pair`. `boot` is random and new at every start of the brain.
@@ -718,7 +724,7 @@ when the internet cannot be reached, else E4. `provision` answering `not_saved` 
 | `seq` | the counter of `settings.get`: goes up with every change, before it is saved |
 
 **Why a missing record means lost:** every install writes one. A power cut during a save erases the whole nvm of a Pico 2 W:
-settings, history, saved orders and paired phones. The WiFi is also in `/data/wifi.json` and stays. On the ESP32-S3 image (code.py 0.108+) a cut keeps the
+settings, history and saved orders. The WiFi data and the paired phones (code.py 0.123) are also in `/data/wifi.json` and stay. On the ESP32-S3 image (code.py 0.108+) a cut keeps the
 old record, so `lost` should not appear there.
 
 **How long it says `lost`** (code.py 0.121, noknok 1.61)**:** until a restore (`settings.set` with `restore: true`) or a `settings.reset`; installing the product again
@@ -774,6 +780,7 @@ setup/OTA-time files live in `/data/`.
 | Where | Written by | Purpose |
 |-------|-----------|---------|
 | Store `wifi` + `/data/wifi.json` | `/connect` | home WiFi creds + `script_url` + `module_firmware` (file is primary at boot; rebuilt from the Store copy if lost) |
+| Store `pair` + field `phones` in `/data/wifi.json` | `pair` | paired phones and their keys (the Store is primary; restored from the file if lost, code.py 0.123) |
 | Store `roles` + `/data/noknok_roles.json` | `/roles/*` | `role_id → module UID` map |
 | Store `state` | `enumerate()` | UID → address/type/bootloader (stable addresses; written only when hardware changes) |
 | Store `settings` | DEV-34 `settings.*` | product runtime settings |
