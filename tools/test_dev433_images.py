@@ -186,15 +186,37 @@ check("no output of the check: 'could not run'", "could not run" in alert.text("
 check("found something and then stopped: both are said", "a b: replaced" in alert.text("2", '["a b: replaced"]', "u") and
       "may be unchecked" in alert.text("2", '["a b: replaced"]', "u"))
 check("an error about no single image", "no single image" in alert.text("1", "[]", "u"))
+check("'could not check' and a changed image are told apart", "COULD NOT CHECK" in alert.text("2", "[]", "u") and
+      "DIFFERS" not in alert.text("2", "[]", "u") and "COULD NOT CHECK" not in body and "IMAGE DIFFERS" in body)
+
+print("test of the alarm (DEV-449)")
+fine = [{"tag_name": e["tag"], "assets": [{"name": f, "browser_download_url": f} for f in e["files"]]}
+        for e in json.loads(Path(ci.PUBLISHED).read_bytes())["downloads"][:1]]
+one_list = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+json.dump({"downloads": [{"tag": fine[0]["tag_name"], "files": ["a.uf2", "b.uf2"], "size": len(GOOD), "sha256": sha(GOOD)}]}, one_list)
+one_list.close()
+fine[0]["assets"] = [{"name": n, "browser_download_url": n} for n in ("a.uf2", "b.uf2")]
+found = []
+with contextlib.redirect_stdout(io.StringIO()):
+    good = ci.check(published=one_list.name, rels=fine, get=lambda u: GOOD)
+    wrong = ci.check(published=one_list.name, rels=fine, get=lambda u: GOOD, differs=found, test="replaced")
+os.remove(one_list.name)
+check("test 'replaced': exactly one image differs, without it none", good == 0 and wrong == 1 and
+      found == [fine[0]["tag_name"] + " a.uf2: replaced"], found)
+with contextlib.redirect_stdout(io.StringIO()):
+    code = ci.main(["check", "--test", "unreachable"])
+check("test 'unreachable': exit code 2", code == 2)
+check("the text says that it is a test", "test of the alarm" in alert.text("1", '["a b: replaced"]', "u", "replaced") and
+      "test" not in alert.text("1", '["a b: replaced"]', "u"))
 
 
-def issues(found):
+def issues(found, title=alert.TITLE):
     calls = []
 
     def api(method, path, body=None):
         calls.append((method, path, body))
         return found if method == "GET" else {"number": 8}
-    return alert.report("o/r", "text", "someone", api), calls
+    return alert.report("o/r", "text", "someone", api, title), calls
 
 
 n, calls = issues([])
@@ -202,6 +224,10 @@ check("no open issue: one is opened and assigned", n == 8 and calls[-1][:2] == (
       and calls[-1][2]["assignees"] == ["someone"] and "creator=github-actions" in calls[0][1], calls)
 n, calls = issues([{"number": 3, "title": "something else"}, {"number": 5, "title": alert.TITLE}])
 check("an open issue: a comment, no second issue", n == 5 and len(calls) == 2 and calls[-1][1] == "/repos/o/r/issues/5/comments", calls)
+n, calls = issues([{"number": 5, "title": alert.TEST_TITLE}])
+check("a real failure does not hide in an open test issue", calls[-1][1] == "/repos/o/r/issues" and calls[-1][2]["title"] == alert.TITLE)
+n, calls = issues([{"number": 5, "title": alert.TITLE}], alert.TEST_TITLE)
+check("a test does not write into a real issue", calls[-1][1] == "/repos/o/r/issues" and calls[-1][2]["title"] == alert.TEST_TITLE)
 
 pub = json.loads(Path(ci.PUBLISHED).read_bytes())["downloads"]
 check("published.json: every entry is well-formed", pub and not [e for e in pub if ci.entry_problem(e)])

@@ -23,6 +23,8 @@ Images on no list in a pre-release with no listed image are test builds: shown, 
 record (release_record.py build --downloads) or into published.json, in the same step as the release.
 Standard library only. Exit code: 0 good, 1 errors, 2 could not check (network, cut-off or unreadable answer).
 In a GitHub job it also writes what differs to $GITHUB_OUTPUT, for alert.py.
+--test replaced | unreachable: a trial of the alarm (DEV-449). The expected value of one image is made wrong in memory, or
+GitHub "does not answer". It always fails and changes nothing.
 """
 import argparse
 import hashlib
@@ -185,7 +187,7 @@ def compare(want, rels, say, get=get, differs=None):
         bad(tag, name, "missing", "%s %s: listed in %s, but not in the release" % (tag, name, want[(tag, name)][2]))
 
 
-def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get, differs=None):
+def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get, differs=None, test=None):
     """Number of errors."""
     errors = []
 
@@ -198,6 +200,11 @@ def check(ecosystem=None, mode="report", published=PUBLISHED, rels=None, get=get
     if ecosystem:
         sources += records(ecosystem, mode, say)
     want = expected(sources, say)
+    if test == "unreachable":
+        raise CannotCheck("this is a test")
+    if test == "replaced":
+        key = min(want)
+        want[key] = ("0" * 64, want[key][1], "a wrong value on purpose (test)")
     compare(want, releases(get) if rels is None else rels, say, get, differs)
     print("\n%s: %d images on the lists, %d errors" % ("FAIL" if errors else "PASS", len(want), len(errors)))
     return len(errors)
@@ -233,6 +240,7 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("--ecosystem")
     c.add_argument("--mode", choices=("report", "required"), default="report")
+    c.add_argument("--test", choices=("replaced", "unreachable"))
     n = sub.add_parser("list")
     n.add_argument("folder")
     n.add_argument("tag")
@@ -245,7 +253,7 @@ def main(argv=None):
         return 0
     differs, code = [], 2
     try:
-        code = 1 if check(a.ecosystem, a.mode, differs=differs) else 0
+        code = 1 if check(a.ecosystem, a.mode, differs=differs, test=a.test) else 0
     except CannotCheck as e:
         print("COULD NOT CHECK: %s" % e)
     finally:        # also after a program error: what was found so far goes into the alert

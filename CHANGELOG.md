@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Image check (no brain change) - 2026-12-26
+
+- DEV-449 - the issue of a red image check says in its first words what happened: "A PUBLISHED IMAGE DIFFERS" (release, file,
+  what differs) or "COULD NOT CHECK". New: a trial of the alarm that touches no release (`-f test=replaced` or
+  `test=unreachable`), with its own issue title. Breaking: no.
+
 ## Bench tools (no brain change) - 2026-12-25
 
 - DEV-441 - **host tests stay off the PC's own `/data` and `/wifi.json`.** `tools/hostfs.py` gives a test its own empty

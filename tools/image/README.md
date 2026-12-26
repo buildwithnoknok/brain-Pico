@@ -185,8 +185,12 @@ write access to this repository can replace a file of a release. Two things guar
   the release was switched to pre-release.
 - **The alert.** A red run opens one issue in this repository, "brain-images: the check of the published brain images
   failed", or adds a comment to the open one (`alert.py`, job `alert`, the only job that may write and only issues). The
-  issue is public and says only which file differs, or that the check could not run. It is assigned to `TunalunaORG`.
+  issue is public and says only which file of which release differs ("A PUBLISHED IMAGE DIFFERS"), or that nothing was
+  checked ("COULD NOT CHECK"). It is assigned to `TunalunaORG`.
   Close it by hand when the matter is settled; a green run does not close it.
+- **Trying the alarm.** `gh workflow run brain-images.yml -R buildwithnoknok/brain-Pico -f test=replaced` (or
+  `test=unreachable`) makes the check fail on purpose, without touching a release. It opens an issue whose title starts
+  with "TEST"; close it afterwards.
 - **Could not check.** No answer, a cut-off download or an unreadable answer from GitHub ends as `COULD NOT CHECK` (exit
   code 2). That is red too, because nothing was checked.
 
