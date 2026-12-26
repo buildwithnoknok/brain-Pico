@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
+
+- DEV-448 - **Pico 2 W: the right WiFi password works after a wrong one.** CircuitPython fixed this on 25 December, too late for
+  11.0.1; we take the official change unmodified (patches `raspberrypi/0003` and `0004`) until a release has it. Without it, the
+  project measured only 8 good joins of 36 after a wrong password. Not yet on a brain. Breaking: no.
+
 ## code.py 0.110, ESP32-S3 image - 2026-12-26
 
 - DEV-447 - **ESP32-S3: our WiFi patch no longer ignores a corrected password.** `wifi.radio.connect(timeout=...)` still

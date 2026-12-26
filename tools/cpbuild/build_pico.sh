@@ -32,6 +32,9 @@ git apply --include='shared-bindings/*' "$HERE"/patches/espressif/0002-*.patch
 git apply "$HERE"/patches/espressif/0003-*.patch
 for p in "$HERE"/patches/raspberrypi/*.patch; do git apply "$p"; done
 grep -q "auth == CYW43_AUTH_WPA2_AES_PSK) {" $P/lib/cyw43-driver/src/cyw43_ll.c || { echo "FAIL: patch 0002 is not in the submodule"; exit 1; }
+# patches 0003 and 0004 (DEV-448) are official changes: these files must be exactly the official ones
+[ "$(cd $P && git hash-object common-hal/wifi/Radio.c lib/cyw43-driver/src/cyw43.h lib/cyw43-driver/src/cyw43_ctrl.c | cut -c1-12 | xargs)" \
+  = "39c5ce05f030 1505ff2958f4 666b738d44b6" ] || { echo "FAIL: the files of patches 0003 and 0004 are not the official ones"; exit 1; }
 cp -r "$HERE/boards/$BOARD" "$B"
 cp $P/boards/raspberry_pi_pico2_w/{pins.c,pico-sdk-configboard.h} "$B/"
 VER=$(python3 -I "$REPO/tools/image/freeze_set.py" --board pico2w --out "$CP/$B/frozen" "$@")
