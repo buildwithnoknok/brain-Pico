@@ -42,6 +42,29 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.112, ESP32-S3 image - 2026-12-26
+
+- DEV-447 - **ESP32-S3: a wrong WiFi password is named again.** On the bench 0.111 only said "Unknown failure 1" after the full
+  15 s, because the time limit ended in the middle of a retry and the reason of the failed try was forgotten. Now the call
+  reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
+  rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
+  also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
+
+## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
+
+- DEV-448 - **Pico 2 W: the right WiFi password works after a wrong one.** CircuitPython fixed this on 25 December, too late for
+  11.0.1; we take the official change unmodified (patches `raspberrypi/0003` and `0004`) until a release has it. Without it, the
+  project measured only 8 good joins of 36 after a wrong password. Not yet on a brain. Breaking: no.
+
+## code.py 0.110, ESP32-S3 image - 2026-12-26
+
+- DEV-447 - **ESP32-S3: our WiFi patch no longer ignores a corrected password.** `wifi.radio.connect(timeout=...)` still
+  returns at its time limit and lets the join finish in the background. New: the next `connect()` stops a join that is still
+  running and uses its own network and password; before, the radio kept the old ones. The same goes for a router that never
+  gives an address. A `connect()` with the same data now also starts the join again instead of leaving the running one alone.
+  `connect()` without a time limit is unchanged. Test with the real code and a simulated radio: `tools/wifi_connect`.
+  Bench results: see 0.112. Breaking: no.
+
 ## code.py 0.109, noknok 1.58.4, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
 
 - DEV-415 - **an official CircuitPython option replaces our own patch for the loose-plug fault (0.106).**
@@ -62,7 +85,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   CircuitPython's for a crash at power-on (patch 0007). `noknok.nvm_ready()` keeps the upper half of the 8 KB empty, so two
   copies always fit, and makes going back to an older image safe. The first start after the update writes once.
   The Pico is not affected and stays on 11.0.0. Checked in a simulation with the real code and a power cut at every step
-  (`tools/nvm_cut`), not yet on a brain. Breaking: no.
+  (`tools/nvm_cut`) and on two ESP32-S3-Zero: 24 and 31 real power cuts inside a save, nothing lost. Breaking: no.
 
 ## code.py 0.107, noknok 1.58.2, noknok_install 1.6.2 - 2026-12-25
 

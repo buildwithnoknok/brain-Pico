@@ -42,6 +42,9 @@ jobs:
       - name: a power cut during a save keeps the Store (DEV-445)
         if: matrix.run == 'a'
         run: bash tools/nvm_cut/run.sh "$RUNNER_TEMP/w/cp" "" 1500
+      - name: connect() keeps its time limit and takes a corrected password (DEV-447)
+        if: matrix.run == 'a'
+        run: bash tools/wifi_connect/run.sh "$RUNNER_TEMP/w/cp"
       - name: recovery image
         if: matrix.run == 'a' || matrix.run == 'b'
         run: |

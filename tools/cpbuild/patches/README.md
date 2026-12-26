@@ -6,7 +6,8 @@ Empty on purpose (DEV-182: prove the unpatched build first). A patch is one `NNN
 patches, an upgrade taking more than about a day, or more than a third failing to apply.
 
 `espressif/`: patches for the ESP32-S3 brain build (DEV-224, CircuitPython 11.x), not applied by `../build.sh`
-(which builds the Pico). `0001-wifi-connect-returns-at-timeout.patch` = DEV-399 (S3 join no longer holds the product).
+(which builds the Pico). `0001-wifi-connect-returns-at-timeout.patch` = DEV-399 / DEV-447: the S3 join no longer holds the product, and a
+corrected password is used at the next try. Goes with the first official version that fixes CircuitPython issue 7557.
 `0002-dualbank-confirm-info-watchdog.patch` = DEV-224: `dualbank.confirm()`, `dualbank.info()`, a 45 s watchdog for
 an image that is not confirmed yet, `flash()` refused until it is. `0003-frozen-first.patch` = DEV-225: frozen
 `boot.py` / `code.py` / `safemode.py` run and frozen modules win over files on the drive (board setting
@@ -19,4 +20,6 @@ old Store; Adafruit: no crash at power-on). **Drop both when the next CircuitPyt
 `raspberrypi/`: the Pico 2 W build with two slots (`../build_pico.sh`, board `../boards/noknok_pico2w/`; not applied by
 `../build.sh`). `0001-rp2350-dualbank.patch` = DEV-223: `dualbank` for the RP2350 with the boot ROM's A/B partitions, nvm
 and drive behind both slots. `0002-cyw43-ap-wpa2-only.patch` = DEV-428: the protected setup hotspot announces WPA2 only, no
-WPA1 element (one line in the submodule `lib/cyw43-driver`). That build also takes the API part of `espressif/0002` and the whole of `espressif/0003`.
+WPA1 element (one line in the submodule `lib/cyw43-driver`). `0003-official-rejoin-after-failed-join.patch` and
+`0004-official-cyw43-retry-aborted-join.patch` = DEV-448: official, unmodified (CircuitPython pull request 12170 and cyw43-driver 3);
+the right WiFi password works after a wrong one. **Drop both as soon as we build on a version that contains them.** That build also takes the API part of `espressif/0002` and the whole of `espressif/0003`.
