@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.123.1 (Sue): DEV-457 review - the copy of the paired phones is made before the start markers are written.
 # v0.123 (Sue): DEV-457 - the paired phones have a second, encrypted copy in wifi.json: a power cut that empties the Store no longer unpairs them.
 # v0.122 (Sue): DEV-454 - no product and three failed joins, but the saved WiFi is in range: up to 5 more joins before the hotspot opens.
 # v0.121 (Sue): DEV-210 - lost settings stay lost until a restore or a reset; a restore leaves keys touched since alone (`kept`).
@@ -755,7 +756,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.123"
+CODE_VERSION = "0.123.1"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -5548,6 +5549,8 @@ def _main():
     # power-on run we do the fresh-start bookkeeping and reload once; the
     # second run joins. Costs ~3 s per power-on. Real fix = no boot-time
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
+    if _is_fresh_start():                # DEV-457: the start markers below are in the Store's flash sector
+        _pair_back()                     # not after a reload: the TLS block comes before the Store (DEV-331)
     _rewifi_boot(_is_fresh_start())      # DEV-418: plugged in? Before the reload below
     if _is_fresh_start():
         # DEV-303 / DEV-212: our own hard reset keeps the strikes

@@ -8,7 +8,7 @@
 # leaves the sector empty (Pico 2 W: erase, then write), at a file write the old file (write + rename).
 #   1 Store lost: still paired, unsigned refused, same key works, the owner can restore settings
 #   2 brain set up before: gets the copy at the next start, once; a cut at EVERY write of that start
-#     and of the start after a loss costs neither the WiFi data nor the pairing
+#     (the real _main() included, with every start marker set) and of the start after a loss costs neither the WiFi data nor the pairing
 #   3 factory reset: both copies gone, old key refused; a cut at every write of the reset never leaves
 #     a brain that is on the WiFi without its phones
 #   4 WiFi change, product data, further phone, same phone again: both copies the same
@@ -274,6 +274,52 @@ for name, make in (("first start after the update", set_up_before), ("  same, no
         if not (b.creds and b.creds["password"] == PASSWORD and protected(b, key)):
             bad.append(n)
     check("%s: cut at each of %d writes, nothing lost" % (name, n), n and not bad, (n, bad))
+
+
+
+class End(BaseException):
+    pass
+
+
+def main_start(w):
+    """The real _main() after a power-on, up to the start of the product (fast path)."""
+    b = start(w, run=False)
+    ns = b.ns
+
+    def end(*a, **k):
+        raise End()
+    RR = types.SimpleNamespace(POWER_ON=1, SOFTWARE=2, WATCHDOG=3, RESET_PIN=4)
+    sup, mc = sys.modules["supervisor"], sys.modules["microcontroller"]
+    sup.RunReason = types.SimpleNamespace(STARTUP=1)
+    sup.runtime = types.SimpleNamespace(run_reason=1)
+    mc.ResetReason, mc.cpu.reset_reason = RR, RR.POWER_ON
+    sup.reload = ns["_fast_boot"] = end
+    ns["set_signal"] = ns["_report_pin_config"] = ns["_settings_back"] = lambda *a, **k: None
+    ns["_heal_writes"], ns["_image_step"], b.nk.clean_tmp = lambda *a, **k: True, lambda: None, lambda *a: 0
+    with contextlib.redirect_stdout(w.log):
+        try:
+            ns["_main"]()
+        except End:
+            return b
+    raise AssertionError("_main() returned")
+
+
+def marked():
+    """Set up before, and every marker that the start clears is set."""
+    w, key = set_up_before()
+    ns = start(w, run=False).ns
+    for i, v in (("REWIFI_NVM_INDEX", "REWIFI_ARMED"), ("WFIX_NVM_INDEX", "WFIX_DONE"), ("SM_NVM_INDEX", "SM_MAGIC")):
+        w.nvm[ns[i]] = ns[v]
+    w.nvm[ns["CRASH_NVM_INDEX"]] = ns["CRASH_MAGIC"] | 2
+    return w, key
+
+
+n, bad = 0, []
+for n, w, key in every_cut(marked, main_start):
+    b = start(w)
+    if not (b.creds and b.creds["password"] == PASSWORD and protected(b, key)):
+        bad.append(n)
+check("whole start, all start markers set: cut at each of %d writes, nothing lost" % n, n >= 4 and not bad, (n, bad))
 
 print("3 factory reset")
 w, key = new_brain()

@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.123.1 - 2026-12-26
+
+- DEV-457 (review) - the second copy of the paired phones is now the first thing a fresh start writes. The start markers (failed starts, new
+  WiFi, repair) are in the same flash sector as the Store and were written before it, so a power cut in the first start after the update could
+  still lose the pairing. Test: the same file, now with the real start code. Breaking: no.
+
 ## code.py 0.123, noknok_pair 1.1.0 - 2026-12-26
 
 - DEV-457 - **a power cut during a save no longer unpairs the phones on a Pico 2 W.** The paired phones have a second copy in
