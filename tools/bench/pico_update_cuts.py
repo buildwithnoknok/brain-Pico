@@ -144,6 +144,7 @@ class Power:
 class Test:
     def __init__(self, a, power, rig):
         self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
+        self.lost = []                      # cuts after which the WiFi, not the cut, ended the new try
 
     def hello(self):
         req = urllib.request.Request("http://%s/rpc" % self.a.brain_ip, b'{"id":1,"op":"hello"}', {"Content-Type": "application/json"})
@@ -309,6 +310,13 @@ class Test:
                 m = h.get("image") or {}
                 if m.get("confirmed") and m.get("version") in ["noknok-" + v for v in want] and h["uptime"] > 45:
                     return h, time.time() - t0
+                # The WiFi failed in the new try: the brain keeps its complete old version and tries again after an hour
+                # (noknok_orders.RETRY_S). Safe, so the cut counts; the note says that the update did not get through.
+                last = m.get("last") or {}
+                if m.get("confirmed") and m.get("version") == "noknok-" + self.r.base and h["uptime"] > 45 \
+                        and last.get("result") == "failed" and str(last.get("why")).startswith("download: "):
+                    self.lost.append(last["why"])
+                    return h, time.time() - t0
             except (OSError, ValueError, KeyError):
                 pass
             if time.time() > end:
@@ -330,7 +338,10 @@ class Test:
         return False
 
     def judge(self, name, c, note, want):
+        lost = len(self.lost)
         h, took = self.settle(c, want)
+        if len(self.lost) > lost:
+            want, note = want + [self.r.base], note + ", new try lost its WiFi"
         if h is None:
             m = (took or {}).get("image")
             raise Bad("%s (%s): 15 minutes after the cut no confirmed %s, last answer: %s" % (name, note, "/".join(want), m))
@@ -405,7 +416,7 @@ class Test:
             tally[where] += 1
             wait += {"before": -0.5, "after": 0.5, "inside": 0}[where] * step
             step = max(0.02, step * 0.85)
-        say("confirm: %s" % tally)
+        say("confirm: %s; new tries that lost their WiFi: %d %s" % (tally, len(self.lost), sorted(set(self.lost))))
         if tally["inside"] < 3:
             raise b.Setup("only %d cuts inside confirm(), no verdict on that phase; the others are good" % tally["inside"])
 

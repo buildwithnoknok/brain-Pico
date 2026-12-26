@@ -22,6 +22,7 @@ class World:
     def __init__(self, **fault):
         self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
         self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
+        self.last = None
         self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
 
     def tick(self, s):
@@ -54,7 +55,12 @@ class World:
             return
         if self.new and self.new[1] == "trial":         # not confirmed: the old one is back, the order is over
             self.new, self.order = None, False
-        if self.order:
+        self.last = None
+        if self.order and self.f.get("wifi_lost_at") == self.cuts:
+            self.order, self.last = False, {"result": "failed", "why": "download: x"}
+            self.f["wifi_lost_at"] = None
+            self.at(33, self.text(b.PRODUCT))
+        elif self.order:
             self.at(8, self.download)
         else:
             self.at(3, self.text(b.PRODUCT))
@@ -233,7 +239,7 @@ def hello(self):
     if W.run is None or not W.usb or W.now - W.born < 5 or (W.new and W.new[1] in ("part", "go", "trial")):
         raise OSError("no answer")
     return {"uptime": W.now - W.born, "_start": W.born, "state": "provisioned",
-            "image": {"confirmed": W.run != "broken", "version": "noknok-%s" % W.run}}
+            "image": {"confirmed": W.run != "broken", "version": "noknok-%s" % W.run, "last": W.last}}
 
 
 class Clock:
@@ -285,5 +291,6 @@ case("a Store entry changed", "run", "Store entry 'wifi' changed", 9, bad_at=9, 
 case("the product does not run", "run", "the product does not run", 12, bad_at=12, bad="no product")
 case("a new image stays without its confirm", "run", "RESULT FAIL run after 15 good cuts", 16, keeps_trial=True)
 case("the plug does not answer: round repeated", "run", "RESULT PASS run", plug_gap=8)
+case("the new try loses its WiFi: safe, counted", "run", "new tries that lost their WiFi: 1", wifi_lost_at=2)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
 sys.exit(1 if fails else 0)
