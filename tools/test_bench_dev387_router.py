@@ -111,6 +111,27 @@ class Brain:
                 f()
     def pump(self):
         pass
+    def repl(self):
+        if self in self.clock.brains: self.clock.brains.remove(self)
+    def ex(self, code, timeout=30):
+        """The join test by hand."""
+        out, me = [], self
+        class R:
+            enabled = True
+            def start_scanning_networks(s): return [types.SimpleNamespace(ssid="noknok-t197", rssi=-40)] if me.radio.air.on else []
+            def stop_scanning_networks(s): pass
+            def stop_station(s): me.radio.stop_station()
+            def connect(s, ssid, pw, timeout):
+                assert (ssid, pw) != ("home", "secret-home-pw")
+                if me.refused(): raise ConnectionError("Unknown failure 205")
+                me.radio.link, me.radio.life, me.radio.ip = True, me.radio.air.life, None
+                me.radio.tick()
+        with self.here():
+            sys.modules["wifi"] = types.SimpleNamespace(radio=R())
+            exec(code, {"print": lambda *a: out.append(" ".join(str(x) for x in a))})
+        self.radio.stop_station()
+        return "\n".join(out)
+    refused = lambda self: False
 
 class Router:
     """Stands for bench.Board: runs the script's own router code on the simulated access point."""
@@ -194,6 +215,9 @@ def off(rpc): rpc.DEAF_PINGS = 10 ** 9
 def forever(rpc): rpc.DEAF_ROW_MAX = rpc.DEAF_BLIND_MAX = 10 ** 6; rpc.DEAF_WAIT_MAX_S = 60
 def deaf_to_app(rpc): rpc.link_alive = lambda: None
 def lost(rpc): rpc.kick = lambda *a, **k: "no"
+def never_back(rpc):                              # leaves a dead link, but never joins again
+    kick, t = rpc.kick, []
+    rpc.kick = lambda *a, **k: "no" if rpc._link["dead"] else kick(*a, **k)
 for name, change, cases in (("a watch that never notices a dead link", off, ("dead",)), ("endless rejoins, silent router", forever, ("silent",)),
                             ("endless rejoins, router that stopped answering", forever, ("stopped",)),
                             ("a watch that ignores app requests", deaf_to_app, ("proof",))):
@@ -265,15 +289,27 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.re
     def load(name): Serial.boards["/dev/fake"]["version"] = "new"; return True, b""
     bench.slots = lambda b, image=None: types.SimpleNamespace(state=state, load=load)
     r = bench.Run(None, [], d); r.wait = lambda s: None
+    tries = []
+    r.probe = lambda b, own, n: (tries.append(own), (len(tries) > 2, ""))[1]
     was = bench.install(r, b, "/x/app.bin")
     now = state()["version"]
     bench.go_back(r, b, was)
-    check5 = (was, now, state()["version"], r.bad) == ("old", "new", "old", []) and "199500" in r.rows[0][1]
+    check5 = (was, now, state()["version"], r.bad) == ("old", "new", "old", []) and "199500" in r.rows[0][1] and tries == [True] * 3
     b.close()
     bench.time.sleep = real_sleep
 check("console: code runs, an error is an error, half lines wait, a restart with a lost port is survived", check1 and check2 and check3 and check4,
       str((check1, check2, check3, check4)))
 check("install, memory before and after, back to the old software", check5, r.rows[0][1])
+
+res, mins, r = run(("dead",), change=never_back)
+check("not back, but joins by hand: the link watch is at fault", "FAIL before that" in res and "joins by hand" in res, res[:200] if "joins by hand" not in res else "")
+Brain.refused = lambda self: self.rpc._link["dead"] > 0
+res, mins, r = run(("dead",), change=never_back)
+check("not back, and the network refuses it by hand, too: not blamed on the link watch",
+      res.startswith("RESULT SETUP") and "joins by hand:" not in res and any("not the link watch" in t for _, t in r.rows), "" if "SETUP" in res else res)
+Brain.refused = lambda self: True
+res, mins, r = run(("dead",))
+check("a brain that joins badly from the start gets no verdict", res.startswith("RESULT SETUP") and "too badly" in res, res[:120])
 
 print("%s (%d failures)" % ("FAIL" if fails else "PASS", fails))
 sys.exit(1 if fails else 0)

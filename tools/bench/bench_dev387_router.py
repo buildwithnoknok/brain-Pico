@@ -86,6 +86,29 @@ def _rep():
 m.service_tasks.append(_rep)
 m.main()
 '''
+# Joins from the console, the brain's program stopped: does the radio still work, and does this network take it? No restart
+# before it, so a WiFi chip in a bad state stays in it. Prints the signal and the error texts, no password.
+PROBE = '''
+import time, wifi
+ssid, pw = %(ssid)r, %(pw)r
+if ssid is None:
+    import noknok_main as m
+    c = m.load_wifi_credentials() or {}
+    ssid, pw = c.get("ssid"), c.get("password")
+r = wifi.radio; r.enabled = True; rssi = None
+try:
+    for n in r.start_scanning_networks():
+        if n.ssid == ssid: rssi = max(n.rssi, rssi or -999)
+except Exception as e: print("scan", e)
+r.stop_scanning_networks()
+good, said = 0, []
+for i in range(%(n)d):
+    r.stop_station(); time.sleep(0.5)
+    try:
+        r.connect(ssid, pw, timeout=10); good += 1
+    except Exception as e: said.append(str(e))
+print("PROBE rssi=%%s joined=%%d/%(n)d errors=%%s" %% (rssi, good, said))
+'''
 REP = re.compile(r"B197 up=(\d+) link=(\d) dead=(\d+) row=(\d+) ok=(\d+) miss=(\d+) drops=(\d+) joins=(\d+) gap=([\d.]+) free=(\d+)")
 KEYS = ("up", "link", "dead", "row", "ok", "miss", "drops", "joins", "gap", "free")
 
@@ -279,14 +302,30 @@ class Run:
         k = self.reps(b, since)
         return len(k) > 1 and k[-1]["link"] == 1 and k[-1]["ok"] > k[0]["ok"]
 
+    def probe(self, b, own=False, n=5):
+        """Joins by hand, see PROBE. (joined, text). Ends the brain's program."""
+        b.repl()
+        text = b.ex(PROBE % {"ssid": None if own else self.ssid, "pw": None if own else self.pw, "n": n}, 20 + 14 * n)
+        m = re.search(r"PROBE rssi=(\S+) joined=(\d+)/.*", text)
+        if not m:
+            raise Setup("%s: no answer from the join test" % b.name)
+        self.log("%s, %s: %s" % (b.name, "its own WiFi" if own else "test network", m.group(0)))
+        return int(m.group(2)), m.group(0)
+
     def heal(self, why):
         """Network fine, all brains on it and their pings answered: the start of the next case."""
         self.net("ok")
         since = self.mark()
         if not self.wait(150, lambda: all(self.answered(b, since) for b in self.brains)):
-            self.check(False, "%s: a brain does not come back to a working network in 150 s: %s" % (
-                why, ", ".join(b.name for b in self.brains if not self.answered(b, since))))
-            raise Setup("no use to go on")
+            for b in self.brains:               # the link watch, or a network that takes nobody? (DEV-387, 26 Dec: phases of 205)
+                if self.answered(b, since):
+                    continue
+                joined, text = self.probe(b)
+                if joined:
+                    self.check(False, "%s, %s: not back on a working network in 150 s, but joins by hand: %s" % (why, b.name, text))
+                else:
+                    self.note("%s, %s: not back, and does not join by hand either (radio or network, not the link watch): %s" % (why, b.name, text))
+            raise Setup("%s: no use to go on" % why)
 
     def back(self, b, since, t0, what):
         """After a dead link: how long until it is on the network again, how many rejoins of ours that took."""
@@ -436,6 +475,10 @@ class Run:
     def go(self, cases):
         self.router_start()
         self.router_up("silent" if "silent" in cases else "ok")
+        for b in self.brains:                   # a weak place fails a join now and then: then this run would prove nothing
+            joined, text = self.probe(b)
+            if joined < 4:
+                raise Setup("%s joins the test network too badly for a verdict: %s" % (b.name, text))
         for b in self.brains:
             b.start(BRAIN % {"ssid": self.ssid, "pw": self.pw})
         since = {b.name: 0 for b in self.brains}
@@ -510,6 +553,12 @@ def install(run, b, image):
     old = off_console(b, s.state)
     if old["state"] != "confirmed":
         raise Setup("%s: %s is not confirmed" % (b.name, old["version"]))
+    for n in range(60):                         # its self-test needs its own WiFi, and that refuses it at times (error 205)
+        if run.probe(b, own=True, n=2)[0]:
+            break
+        run.wait(60)
+    else:
+        raise Setup("%s: does not join its own WiFi for an hour, nothing installed" % b.name)
     before = product_memory(b)
     ok, _ = off_console(b, lambda: s.load(os.path.basename(image)))
     if not ok:
