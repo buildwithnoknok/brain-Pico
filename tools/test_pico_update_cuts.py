@@ -71,6 +71,9 @@ class World:
     def download(self):
         self.text(b"[upd] get")()
         w, self.new = self.web, (B, "part")
+        if w.drops:
+            t, w.drops = 26 * w.drops[0], ()
+            self.at(t, self.text(b"[upd] try 1 of 3"))
         for k in range(1, 101):
             def part(k=k):
                 if w.at and k / 100 >= w.at[0]:
@@ -253,6 +256,7 @@ class Clock:
 
 class Web:
     at = rate = None
+    drops = ()
 
     def __init__(self, *_a):
         W.web = self
@@ -279,7 +283,7 @@ def case(name, what, want, cuts=None, **fault):
 
 case("proof, good brain", "proof", "RESULT PASS proof: 1 real cuts", 1)
 t = case("all phases, good brain", "run", "RESULT PASS run")
-for word in ("download", "write", "switch", "start", "trial"):
+for word in ("download", "retry", "write", "switch", "start", "trial"):
     if sum(" %s " % word in x and " ok " in x for x in t.splitlines()) != 5:
         fails += 1
         print("FAIL: not 5 good cuts in", word, "\n", t)
@@ -292,7 +296,7 @@ case("an incomplete image starts", "run", "RESULT FAIL run after 3 good cuts", 4
 case("nothing starts any more", "run", "RESULT FAIL run after 6 good cuts", 7, bad_at=7, bad="dead")
 case("a Store entry changed", "run", "Store entry 'wifi' changed", 9, bad_at=9, bad="lost store")
 case("the product does not run", "run", "the product does not run", 12, bad_at=12, bad="no product")
-case("a new image stays without its confirm", "run", "RESULT FAIL run after 15 good cuts", 16, keeps_trial=True)
+case("a new image stays without its confirm", "run", "RESULT FAIL run after 20 good cuts", 21, keeps_trial=True)
 case("the plug does not answer: round repeated", "run", "RESULT PASS run", plug_gap=8)
 case("the new try loses its WiFi: safe, counted", "run", "new tries that lost their WiFi: 1", wifi_lost_at=2)
 u.random = type("R", (), {"random": staticmethod(lambda: 0.9), "uniform": staticmethod(u.random.uniform)})

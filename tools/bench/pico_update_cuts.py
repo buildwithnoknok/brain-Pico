@@ -209,6 +209,18 @@ class Test:
         late, self.near_end = self.seen(CHECKED, since, c[2]), part > 0.88
         return c, "at %.0f %%%s" % (part * 100, ", download was complete" if late else ""), self.both if late else [self.r.good]
 
+    def retry(self, i, n):
+        """DEV-458: the line breaks once, the cut comes in the pause or while the download goes on."""
+        since = self.update("retry")
+        self.r.web.drops = [random.uniform(0.2, 0.5)]
+        self.need(b"[upd] get", 300, since)
+        self.p.arm()
+        self.need(b"[upd] try 1 of", 60, since)
+        d = 9.0 * i / max(1, n - 1)
+        time.sleep(d)
+        c = self.p.cut(self.con)
+        return c, "%.1f s after the broken line" % d, [self.r.good]
+
     def write(self, i, n):
         self.quiet_base()
         self.con = self.r.console("write")
@@ -389,7 +401,7 @@ class Test:
                 say("   not counted, again: %s" % (x,))
                 if self.con:
                     self.con.close()
-                self.r.web.at = None
+                self.r.web.at, self.r.web.drops = None, ()
                 self.p.on()
                 if not self.network():
                     raise b.Setup("no network for 20 minutes")
@@ -406,7 +418,9 @@ class Test:
 
     def run(self):
         n = self.a.each
-        for name in ("download", "write", "switch", "start", "trial"):
+        for name in ("download", "retry", "write", "switch", "start", "trial"):
+            if name == "retry" and not hasattr(b.Web, "drops"):
+                continue                    # a tools/bench without DEV-458
             for i in range(n):
                 def do():
                     c, note, want = getattr(self, name)(i, n)
