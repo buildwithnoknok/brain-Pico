@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.122 (Sue): DEV-454 - no product and three failed joins, but the saved WiFi is in range: up to 5 more joins before the hotspot opens.
 # v0.121 (Sue): DEV-210 - lost settings stay lost until a restore or a reset; a restore leaves keys touched since alone (`kept`).
 # v0.120 (Sue): review DEV-210 - a restore before the product declared its settings is "rejected" (try again), not "not_lost".
 # v0.119 (Sue): DEV-210 / DEV-217 - settings.get / set / reset also reply origin, epoch, gen; settings.set `restore: true`
@@ -753,7 +754,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.121"
+CODE_VERSION = "0.122"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1588,6 +1589,31 @@ def _join_reason(err):
 # DEV-411: weakest signal (dBm) at which a join that only times out is taken as
 # a wrong password. Below it, a weak link is as likely as a typo.
 AUTH_GUESS_RSSI = -75
+
+JOIN_AGAIN = 5              # DEV-454: more joins without a product, before the hotspot opens
+
+def _join_again(creds):
+    """DEV-454: no product to run and the first joins failed. At a weak signal every third join fails
+    ("Unknown failure 205", 35 starts at -70 dBm), so three in a row happen while the WiFi is there, and the
+    hotspot then costs the customer 5 minutes. So look (the scan the hotspot needs anyway) and, if the saved
+    network is in range, try on. A wrong password (auth; on the Pico only time-outs, DEV-411) goes to the
+    hotspot at once. True = joined."""
+    def no_use():
+        return _join_reason(_wifi_error) in ("auth", "timeout")
+    if no_use():
+        return False
+    _scan_before_ap()
+    if not any(n["ssid"] == creds["ssid"] for n in _scan_cache or ()):
+        return False
+    for attempt in range(1, JOIN_AGAIN + 1):
+        log(f"[boot] the saved WiFi is in range - join attempt {attempt}/{JOIN_AGAIN} before the hotspot")
+        if connect_wifi(creds["ssid"], creds["password"]):
+            return True
+        if no_use():
+            break
+        if attempt < JOIN_AGAIN:
+            time.sleep(3)
+    return False
 
 def _timeout_means_auth(ssid, reasons):
     """DEV-411: True when every join attempt timed out on a network the boot
@@ -5555,6 +5581,8 @@ def _main():
             break
         if attempt < 3:
             time.sleep(3)
+    if not connected and not product_script_exists():
+        connected = _join_again(creds)
     log(f"[boot] connect_wifi result: {'CONNECTED' if connected else 'FAILED'}")
     if connected:
         _rewifi_off()

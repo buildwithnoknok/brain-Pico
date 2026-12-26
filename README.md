@@ -407,7 +407,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
   `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),
-  and a brain without its product tries the saved WiFi again every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
+  and a brain without its product tries the saved WiFi 3 times, 5 more times if it is in range, then every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
   From code.py 0.107 (DEV-443) a brain that has to download its product again first reads the whole drive. Damaged tables (a file
   that cannot be read, files on top of each other), seen in two starts, also make the drive new. WiFi, pairing, app settings and your own

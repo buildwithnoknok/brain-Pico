@@ -495,5 +495,86 @@ env["_refresh_cache"](Tls(), spec, {})
 check("...brain software on the drive: never made new", len(renewed) == 1)
 time.sleep = real_sleep
 
+# -- 4. the saved WiFi is there, but the first joins fail (DEV-454) -------------------------
+print("4. no product, the first three joins fail")
+
+
+class End(BaseException):
+    pass
+
+
+def brain(joins, nets, product=False):
+    """One start of the real _main(). joins: result of each join (True or the error text, the last one repeats);
+    nets: network names in range. Returns (how it ended, joins made, scans made, seconds spent)."""
+    ns = {"__name__": "code_under_test"}
+    exec(code, ns)
+    made, scans, clock = [], [], [0.0]
+
+    def ends(what):
+        def f(*a, **k):
+            raise End(what)
+        return f
+
+    def connect(ssid, password, timeout=None):
+        r = joins[min(len(made), len(joins) - 1)]
+        made.append((ssid, password))
+        clock[0] += 15 if r == "Unknown failure 1" else 4
+        if r is not True:
+            raise ConnectionError(r)
+
+    def scan():
+        scans.append(len(made))
+        clock[0] += 0.7
+        return [{"ssid": n, "rssi": -70, "open": False} for n in nets]
+    ns["time"] = types.SimpleNamespace(sleep=lambda s: clock.__setitem__(0, clock[0] + s), monotonic=lambda: clock[0], time=lambda: 0)
+    ns["wifi"] = types.SimpleNamespace(radio=types.SimpleNamespace(connect=connect, ipv4_address="10.0.0.2", ap_active=False))
+    ns["rpc"] = types.SimpleNamespace(fresh_join=lambda *a: None)
+    ns["_scan_networks"] = scan
+    for n in ("log", "event", "log_new_boot", "set_signal", "_report_pin_config", "_hold_tls_room", "_release_conductor", "_need_tls_run",
+              "sync_time_ntp", "_log_link", "_rewifi_off", "_restart_after_hotspot", "_check_damage", "_sm_report", "_settings_back",
+              "_release_got", "_orders_due", "_crash_count", "_rogue_lease", "_reload_for_clean_heap", "_back_to_fast_boot",
+              "rescue_offline", "alert_customer", "_hard_reset_if_needed", "start_app_channel", "_is_fresh_start", "_fast_boot_wanted"):
+        ns[n] = lambda *a, **k: 0
+    ns["_heal_writes"] = lambda *a, **k: True
+    ns["_board_line"], ns["_image_step"] = lambda: "host", lambda: None
+    ns["_run_orders"] = lambda c: c
+    ns["socketpool"] = _Any()
+    ns["load_wifi_credentials"] = lambda: {"ssid": "home", "password": "pw", "manifest_url": URL}
+    ns["product_script_exists"] = lambda: product
+    ns["_attempt_install"], ns["run_product"] = ends("download"), ends("product")
+
+    def hotspot(retry_s=None):
+        ns["_scan_before_ap"]()                     # what run_ap_provisioning() does first
+        raise End("hotspot, again in %s s" % retry_s)
+    ns["run_ap_provisioning"] = hotspot
+    try:
+        ns["_main"]()
+    except End as e:
+        return e.args[0], len(made), scans, clock[0]
+    return "returned", len(made), scans, clock[0]
+
+
+nk.store().delete("switch")
+F205 = "Unknown failure 205"
+r = brain([F205] * 3 + [True], ["other", "home"])
+check("WiFi in range: joined at the 4th try, download at once, no hotspot", r[0] == "download" and r[1] == 4, r)
+r = brain([F205] * 7 + [True], ["home"])
+check("...also at the 8th try, less than 70 s after the start", r[0] == "download" and r[1] == 8 and r[3] < 70, r)
+r = brain([F205], ["home"])
+check("...no luck at all: hotspot as before, 5 minutes, one network search", r[0] == "hotspot, again in 300 s" and r[1] == 8 and r[2] == [3] * 4
+      and r[3] < 70, r)
+r = brain([F205], ["other"])
+check("WiFi not in range: as before, 3 joins and the hotspot", r[0] == "hotspot, again in 300 s" and r[1] == 3 and r[2] == [3] * 4, r)
+r = brain(["Authentication failure"], ["home"])
+check("wrong password (ESP32-S3): no more joins", r[0] == "hotspot, again in 300 s" and r[1] == 3, r)
+r = brain(["Unknown failure 1"], ["home"])
+check("wrong password (Pico, only time-outs): no more joins", r[0] == "hotspot, again in 300 s" and r[1] == 3, r)
+r = brain([F205] * 3 + ["Unknown failure 1"], ["home"])
+check("a time-out among the extra joins: hotspot", r[0] == "hotspot, again in 300 s" and r[1] == 4, r)
+r = brain([True], ["home"])
+check("first join works: no network search", r[0] == "download" and r[1] == 1 and not r[2], r)
+r = brain([F205], ["home"], product=True)
+check("product there: it starts offline as before, no more joins, no search", r[0] == "product" and r[1] == 3 and not r[2], r)
+
 print("RESULT", "FAIL %d" % bad if bad else "PASS")
 sys.exit(bool(bad))

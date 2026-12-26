@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.122 - 2026-12-26
+
+- DEV-454 - **the product is back sooner after a power cut that damaged it.** When the first three WiFi joins failed, a brain without its
+  product opened the setup hotspot and waited 5 minutes, also with the WiFi in range. At a weak signal (-70 dBm) every third or fourth join
+  fails by chance, so this hit 3 of 30 cuts. Now the brain looks for networks first, as it did anyway, and tries up to 5 more joins if the
+  saved one is there (at most about 35 s) before it opens the hotspot. Unchanged: network not in range, wrong password, a product that
+  is there, and the hotspot itself, which is never interrupted for this. Test: `tools/test_dev437_power_cut.py` part 4.
+  Not yet on a brain. Breaking: no.
+
 ## code.py 0.121, noknok 1.61.0 - 2026-12-26
 
 - DEV-210 - **one press on the device no longer costs the customer the rest of the lost settings.** After a power cut wiped the
