@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.118 (Sue): DEV-359 - a read-protected module that needs a newer bootloader raises alert E11 (once per version).
 # v0.117 (Sue): DEV-359 - a bootloader (stage-1) update goes only to a module whose app says that its flash is
 #   not read-protected (0xB5, noknok 1.60). Protected or unknown = not sent; app updates as before.
 # v0.116 (Sue): DEV-452 - the crash record names missing third-party boards too, and a type once per missing piece.
@@ -748,7 +749,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.117"
+CODE_VERSION = "0.118"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -3208,24 +3209,42 @@ def _s1_slot(layout):
     return "stage1_%d" % layout
 
 
+def _last_fw_line(uid):
+    """The newest [FW] event of a module: the one that decides its alert (noknok_alerts)."""
+    for l in reversed(events()):
+        if "[FW]" in l and "uid=" + uid in l:
+            return l
+    return ""
+
+
 def _stage1_allowed(c, entry, have, version):
     """DEV-359: True only when the module says that its flash is NOT read-protected.
 
     On a protected chip a new stage-1 leaves the module dead until it gets a clamp.
-    Unknown (module firmware too old to say) counts as protected. No customer alert:
-    the module works and nobody at home can change it. A protected module goes into
-    the event history once per published version, for support; unknown only into the log."""
+    Unknown (module firmware too old to say) counts as protected.
+    Protected = alert E11 in the app, and buzzer / red flash once per published version.
+    Unknown = log only: every module is unknown until its firmware answers 0xB5, and
+    nobody at home could do anything about it."""
+    mtype, uid = entry["type"], entry["uid"]
     state = c.flash_protection(entry)
     if state == "off":
         return True
-    line = (f"[BL]    {entry['type']:<11} uid={entry['uid']}  stage-1 {'.'.join(map(str, have))} -> "
-            f"{version}  NOT SENT ("
-            f"{'flash is read-protected' if state == 'on' else 'read protection unknown'})")
-    if state == "on" and not any(line in l for l in events()):
+    if state != "on":
+        log(f"[bl] {mtype} {uid}: stage-1 {'.'.join(map(str, have))} -> {version} NOT SENT "
+            f"(read protection unknown)")
+        return False
+    line = f"[FW] E11 {mtype:<11} uid={uid} refused: bootloader {version}, flash is read-protected"
+    if not any(line in l for l in events()):
+        _field_alerts.append("read-protected %s" % uid)
+    if line not in _last_fw_line(uid):       # an app update since then took the alert away
         event(line)
-    else:
-        log(line)
     return False
+
+
+def _stage1_current(mtype, uid, have):
+    """The module has the published stage-1: take an E11 for its read protection back."""
+    if uid and "flash is read-protected" in _last_fw_line(uid):
+        event(f"[FW]    {mtype:<11} uid={uid}  bootloader {'.'.join(map(str, have))} is current")
 
 
 def _stage1_pass(c, s1_by_layout):
@@ -3303,7 +3322,10 @@ def _stage1_pass(c, s1_by_layout):
         if s1 is None:
             continue              # no published stage-1 for this layout: not ours
         want = _semver3(s1["version"])
-        if want is None or have >= want:
+        if want is None:
+            continue
+        if have >= want:
+            _stage1_current(mf_key, uid, have)
             continue
         got = s1_for(layout)
         if got is None:
@@ -3397,7 +3419,10 @@ def _usb_stage1_plan(c, s1_by_layout, report):
                 lay = c.layout_of(bl)
                 s1 = usb_s1.get(lay)
                 want = _semver3(s1["version"]) if s1 else None
-                if want is None or (bl[1], bl[2], bl[3]) >= want:
+                if want is None:
+                    continue
+                if (bl[1], bl[2], bl[3]) >= want:
+                    _stage1_current(mf_key, serial, bl[1:4])
                     continue
                 meta = _cache_meta(_s1_slot(lay)) or {}
                 if meta.get("version") != s1["version"]:

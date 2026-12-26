@@ -657,9 +657,10 @@ for name, reply in (("read-protected", b"\xB5\x02\xFD"), ("old app, no answer", 
     MODS[S].protection = reply
     noknok.store().set("usb", {S: dict(KNOWN)})
     SimFlasher.log = []
-    check("%s: no visit, no 0xB0, no reset, no alert" % name,
-          not day_pass() and SimFlasher.log == [] and rec() == KNOWN and not ns["_field_alerts"],
-          (SimFlasher.log, rec()))
+    check("%s: no visit, no 0xB0, no reset; alert only for 'protected'" % name,
+          not day_pass() and SimFlasher.log == [] and rec() == KNOWN
+          and len(ns["_field_alerts"]) == (name == "read-protected"),
+          (SimFlasher.log, rec(), ns["_field_alerts"]))
     ok, why = conductor().usb_schedule_visit(S, "2.0.1", "usb_leds_16x", "2.2.2")
     check("  ...usb_schedule_visit() called directly refuses too", not ok and "protect" in why
           and SimFlasher.log == [], why)

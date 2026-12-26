@@ -317,6 +317,8 @@ check("right bus, ACKed but never enters: 'ACKed' (not NOT) in the error",
 # -- 8. DEV-359: only a module that says "not read-protected" gets a stage-1 ------
 print("\nDEV-359: read-protected or unknown -> no stage-1, module not touched")
 ns["events"] = lambda: list(events)                # the event history
+import noknok_alerts                                # noqa: E402  (real file)
+codes = lambda: noknok_alerts.codes(events)
 CASES = (("read-protected", b"\xB5\x02\xFD", "on"),
          ("old app, answers its normal read", b"\x00\x00\x00", None),
          ("old app, zeros after its status", None, None),
@@ -329,12 +331,14 @@ for bus_name, addr in (("A", 0x08), ("B", 0x0C)):
         d.protection = reply
         rig = run_pass([("uidP", addr, bus_name, d)])
         ent = {"bus": "i2c", "address": addr, "uid": "uidP", "type": "buzzer", "i2c_bus": bus_name}
-        check("bus %s, %s: no 0xB0, old stage-1, app running, no alert" % (bus_name, name),
-              d.b0_seen == 0 and d.s1[:4] == (1, 1, 2, 0) and d.mode == "app"
-              and not ns["_field_alerts"], (d.b0_seen, d.s1, d.mode, ns["_field_alerts"]))
+        check("bus %s, %s: no 0xB0, old stage-1, app running" % (bus_name, name),
+              d.b0_seen == 0 and d.s1[:4] == (1, 1, 2, 0) and d.mode == "app", (d.b0_seen, d.s1, d.mode))
+        check("  ...customer alert only for 'protected'",
+              len(ns["_field_alerts"]) == (want == "on") and codes() == (["E11"] if want == "on" else []),
+              (ns["_field_alerts"], codes()))
         check("  ...flash_protection() = %r, the reason is logged" % want,
               rig.flash_protection(ent) == want
-              and any("NOT SENT" in l and ("is read-protected" in l) == (want == "on")
+              and any(("is read-protected" if want == "on" else "protection unknown") in l
                       for l in events + logs), (events, logs))
         check("  ...only 'protected' goes into the event history", len(events) == (want == "on"), events)
         try:
@@ -348,18 +352,29 @@ d = FakeV003(0x08)
 d.protection = b"\xB5\x02\xFD"
 rig = run_pass([("uidP", 0x08, "A", d)])
 ns["_stage1_pass"](rig, S1_PUB)
-check("next day, same version: no second event line", len(events) == 1, events)
+check("next day, same version: no second event line, no second cue, E11 stays",
+      len(events) == 1 and len(ns["_field_alerts"]) == 1 and codes() == ["E11"], events)
 S1_PUB[2]["version"] = IMG["stage1_2"][1]["version"] = "1.4.0"
 ns["_stage1_pass"](rig, S1_PUB)
-check("a newer stage-1 is published: one more line", len(events) == 2 and "1.4.0" in events[-1], events)
+check("a newer stage-1 is published: one more line and cue", len(events) == 2 and "1.4.0" in events[-1]
+      and len(ns["_field_alerts"]) == 2, events)
 S1_PUB[2]["version"] = IMG["stage1_2"][1]["version"] = "1.3.0"
 
 rig.update_module({"bus": "i2c", "address": 0x08, "uid": "uidP", "type": "buzzer"}, b"\x22" * 3048)
 check("app update of the read-protected module still runs", d.b0_seen == 1 and d.mode == "app"
       and d.app_valid and d.s1[:4] == (1, 1, 2, 0), (d.b0_seen, d.mode, d.app_valid))
+events.append("[FW]    buzzer uid=uidP bus=i2c  3.5.0 -> 3.6.0  OK (verified 3.6.0)")
+ns["_field_alerts"].clear()
+ns["_stage1_pass"](rig, S1_PUB)
+check("an app update took E11 away: the next pass brings it back, without a cue",
+      codes() == ["E11"] and not ns["_field_alerts"], (events, ns["_field_alerts"]))
 d.protection = b"\xB5\x01\xFE"                    # opened with a clamp meanwhile
 ns["_stage1_pass"](rig, S1_PUB)
 check("protection gone: asked live, so the stage-1 goes out now", d.s1[:4] == (1, 1, 3, 0), d.s1)
+ns["_stage1_pass"](rig, S1_PUB)
+n = len(events)
+ns["_stage1_pass"](rig, S1_PUB)
+check("  ...and the next pass clears E11, with one line only", codes() == [] and len(events) == n, events)
 
 rig = Rig([("uidP", 0x08, "A", FakeV003(0x08))])
 check("module without an address (in its bootloader): unknown",

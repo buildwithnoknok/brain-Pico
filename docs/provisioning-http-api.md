@@ -237,7 +237,7 @@ handled, because it is the first point at which the Pico has internet:
    layout only; legacy bootloaders skipped. A module's stage-1 version is read
    once and remembered in the Store's module state (`"bl"`). Only a module whose app
    answers `0xB5` with "not read-protected" gets it (DEV-359, code.py 0.117), I²C and USB;
-   protected or no clear answer = not sent, no alert, app updates as usual.
+   protected (alert E11, code.py 0.118) or no clear answer (log only) = not sent, app updates as usual.
    **USB modules (DEV-298):** a CH32V203 on bootloader 2.0.0 (layout 4) cannot be
    updated in-session; the pass only schedules a *bootloader visit* (Store record
    `usb`, then `0xB0` and a hard reset before the product): one version read per
@@ -681,7 +681,7 @@ Customer wording lives in the app and on the public troubleshooting page, not he
 | E6 | product_parked | brain | three crash strikes (`park.reason` says why) | alert + event |
 | E7 | wifi_join_failed | brain | setup join `timeout` / `other` | alert |
 | E10 | module_missing | brain | a module or board of the saved set did not answer; the product runs | alert + event |
-| E11 | module_needs_service | brain | update refused: the bootloader layout does not match | alert + event |
+| E11 | module_needs_service | brain | update refused: the bootloader layout does not match, or a bootloader update for a read-protected module (DEV-359) | alert + event |
 | E12 | module_update_failed | brain | flash or verify failed; or the product is halted after a failed update | alert + event |
 | E13 | module_rescue_failed | brain | a parked module could not be rescued; the product is halted | alert + event |
 | E14 | module_type_mismatch | brain | a different module type at a saved address (DEV-204 guard) | not built |

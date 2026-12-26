@@ -348,7 +348,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   (`"bl"`), so later checks and the layout gate are a free comparison.
   **Only to a module that says its flash is not read-protected (DEV-359, code.py 0.117):** a new stage-1 on a read-protected
   chip leaves the module dead until it gets a clamp, so the brain asks the app first (`0xB5` -> `[0xB5, state, state ^ 0xFF]`,
-  `0x01` = not protected, `0x02` = protected). Protected or no clear answer = not sent, app updates go on. No released module
+  `0x01` = not protected, `0x02` = protected). Protected (alert E11) or no clear answer (log only) = not sent, app updates go on. No released module
   firmware answers `0xB5` yet, so today no module gets a stage-1 update. The same rule holds for USB modules below.
   The `0xB0` goes out on the module's own I²C bus (A or B, `i2c_bus`) and is asked twice if 0x7E does not answer (DEV-316, code.py 0.56).
 - **USB bootloader updates (DEV-298, code.py 0.54).** A CH32V203 USB module on bootloader
