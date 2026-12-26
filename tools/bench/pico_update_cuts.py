@@ -339,10 +339,18 @@ class Test:
             except (OSError, ValueError, KeyError):
                 pass
             if time.time() > end:
+                if self.offline(c[2]) and time.time() < t0 + 3 * 3600:
+                    end = time.time() + 120                 # its product runs, only the router refuses it
+                    continue
                 if longer or not self.network():
                     return None, h
                 longer, end = True, time.time() + 300       # the Pi's own WiFi was away perhaps
             time.sleep(3)
+
+    def offline(self, since):
+        """Does the brain itself say that it cannot join the WiFi (rejoin lines, none of them a success)?"""
+        text = self.con.buf[since:]
+        return text.rfind(b"[wifi] rejoin attempt") > max(text.rfind(b"[wifi] joined"), text.rfind(b"[wifi] Connected"))
 
     def product_runs(self):
         """Stop the program: does the message come from product.py?"""
@@ -392,12 +400,17 @@ class Test:
     # -- the runs ----------------------------------------------------------------------------------------------------
     def again(self, do, tries=4):
         """A round that did not get to its cut is made again. A cut that was not real ends the test."""
-        for n in range(tries):
+        n, end = 0, time.time() + 3 * 3600
+        while True:
+            n += 1
             try:
                 return do()
             except (b.Setup, OSError, TimeoutError) as x:
-                if "NO REAL CUT" in str(x) or n == tries - 1:
+                if "NO REAL CUT" in str(x) or n >= tries:
                     raise
+                if "never came" in str(x) and self.con and self.offline(0) and time.time() < end:
+                    n -= 1                          # the router refuses the brain: wait for it
+                    x = "%s (no WiFi)" % x
                 say("   not counted, again: %s" % (x,))
                 if self.con:
                     self.con.close()
