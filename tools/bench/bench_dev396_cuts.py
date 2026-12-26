@@ -26,6 +26,7 @@
 #              a brain that is paired with a phone, which refuses unsigned requests. The pairing is not touched.
 #              Without it the brain needs NOKNOK_APP_CONTROLS = 1 (controls_flag.py).
 # The WiFi of the Pi or the plug may drop: a round waits up to 20 minutes for the network.
+# The test stops at the first bad cut and leaves the brain as it is, with both supplies on.
 # --shared-log FILE  one line per USB switch, for a session that watches another board on the same Pi:
 #              "<unix seconds, 3 decimals> <local date time> USB OFF cut=<n>" and "... USB ON cut=<n>" (n counts every cut of
 #              the USB, also over several runs of this script).
@@ -334,14 +335,17 @@ def main(argv=None):
         sys.exit("SETUP FAIL: another plug answers at %s" % a.plug)
     os.makedirs("cuts", exist_ok=True)
     todo = [("idle", None, 5.0)] * a.idle + [WHERE[n % 3] for n in range(3 * a.rounds)]
-    bad = 0
+    bad = n = 0
     try:
         for n, (where, marker, spread) in enumerate(todo, 1):
             with open("cuts/%s_c%02d_%s.log" % (time.strftime("%H%M%S"), n, where), "wb") as log:
                 bad += not one("cut %2d of %d" % (n, len(todo)), where, marker, spread, a.repair or not marker, log)
+            if bad:
+                say("stopped after the first bad cut: the brain stays as it is, power on")
+                break
     finally:
         power_on()
-    print("RESULT %s: %d real cuts, %d bad" % ("PASS" if todo and not bad else "FAIL", len(todo), bad), flush=True)
+    print("RESULT %s: %d real cuts, %d bad" % ("PASS" if todo and not bad else "FAIL", n, bad), flush=True)
     return bad
 
 
