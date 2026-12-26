@@ -93,7 +93,15 @@ Supply >= 5.0 V (DEV-107).
 | 8 | Drag the image onto a brain that runs an OLDER release | boots the new code; setup data in `/data` is gone (expected: whole filesystem replaced), Store kept |
 
 Known edge: RP2350-E10 - a Pico that once ran a firmware with a picotool **partition table**
-may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). Drag `flash_nuke.uf2` first.
+may ignore a drag-and-drop UF2 (CircuitPython's own UF2 too). `flash_nuke.uf2` first helps, but it **erases
+everything, also WiFi, settings and paired phones**. The two-slot image (below) has such a table; to install it again and
+keep the Store, use picotool instead of dragging (BOOTSEL, then):
+
+```
+picotool load --ignore-partitions -v -x noknok-brain-pico2w-<version>.uf2
+```
+
+Both ways are not tested on a board with the two-slot image yet (DEV-223).
 
 ## Use a published image
 
@@ -363,6 +371,45 @@ the browser page (recovery and wipe variant) and `release-entry.json`, the `brai
 **Flashing it over an older S3 image:** WiFi and settings survive, the drive is made new, the brain downloads its product again.
 Host test: `tools/test_brain_s3_image.py`. Bench tests: `tools/bench/s3rig/s3_slots.py` (slots) and `s3_update.py` (a
 real update over WiFi).
+
+## Pico 2 W image with two slots (DEV-223)
+
+**Status: builds in CI, not yet proven on hardware. Do not publish it before the bench tests below have passed.**
+The published images above stay the ones to use until then.
+
+Same idea as on the ESP32-S3: the noknok program is inside the image, there are two slots, and an update goes into the
+spare one. The boot ROM of the RP2350 does the fallback ("try before you buy"): a new image starts exactly once, and
+unless it confirms itself the next restart is the old one again.
+
+| Flash | What | Recovery `.uf2` | `-wipe.uf2` |
+|---|---|---|---|
+| `0x000000` (4 KB) | partition table | written | written |
+| `0x001000` (4 KB) | "freshly installed" mark for the first start | written | written |
+| `0x002000` (1856 KB) | slot A | first 4 KB blanked | first 4 KB blanked |
+| `0x1D2000` (1856 KB) | slot B | the image | the image |
+| `0x3A2000` (4 KB) | nvm = the noknok **Store** | not touched | blanked |
+| `0x3A3000` (372 KB) | the drive: product, module firmware cache | new, only `settings.toml` | new |
+
+- **Why slot B:** a brain with the old one-copy image has its Store at `0x180000`, inside today's slot A. At its first
+  start the new image moves it to `0x3A2000` (`tools/cpbuild/boards/noknok_pico2w/board.c`). WiFi and settings survive,
+  the drive is made new and the brain downloads its product again.
+- **After this image, a plain CircuitPython `.uf2` or one of the older noknok images does not install by dragging:** the
+  boot ROM finds no place for it in the partition table. To go back, drag `flash_nuke.uf2` first (erases WiFi and settings too), or restore
+  a full backup (`tools/bench/pico_flash_backup.py`).
+- **Write areas:** the software writes at real flash addresses, whichever slot it runs from. `dualbank.flash` refuses anything
+  outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.
+- The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
+
+Image size at code.py 0.100: **1,781,268 bytes, 119,276 bytes of the slot free** (the build fails below 100 KB).
+
+```
+tools/cpbuild/build_pico.sh WORKDIR        # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
+python3 -I tools/image/build_brain_pico_slots.py --fw WORKDIR/out/firmware.bin
+```
+
+The GitHub workflow `brain-pico-image` does both, twice, and fails when the two results differ. Host test:
+`tools/test_brain_pico_slots.py`. Bench test: `tools/bench/pico_slots.py` (over the USB console, no WiFi, no hands).
+`*-app.bin` is what an update installs, `release-entry.json` the `brain` entry `pico2w` for a noknok release record.
 
 ## Release of the whole set (DEV-227)
 

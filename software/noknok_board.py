@@ -38,7 +38,7 @@
 
 import os
 
-__version__ = "1.0.1"   # 1.0.1 = DEV-319: board_pin() resolves "IOnn" to the chip pin when the board file has no such name (S3-Zero IO19/IO20); 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
+__version__ = "1.0.2"   # 1.0.2 = DEV-223: our own Pico 2 W build reports itself as raspberry_pi_pico2_w; 1.0.1 = DEV-319: board_pin() resolves "IOnn" to the chip pin when the board file has no such name (S3-Zero IO19/IO20); 1.0.0 = DEV-320: board profile, USB host shim, reserved pins
 
 # Chip family -> facts. Keep this table small: it is in RAM on every boot.
 _FAMILIES = {
@@ -91,6 +91,8 @@ def profile(refresh=False):
     try:
         import board
         board_id = board.board_id
+        if board_id == "noknok_pico2w":     # DEV-223: our own build of the same board (two slots);
+            board_id = "raspberry_pi_pico2_w"   # the app and noknok_release know it by this name
     except (ImportError, AttributeError):
         board_id = "unknown"
     try:

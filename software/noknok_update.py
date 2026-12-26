@@ -20,7 +20,7 @@ import json
 import sys
 import noknok as nk
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"   # 1.2.0 = DEV-437: a broken drive is made new once
 
 KEY = "inst"                        # Store: {"src", "n", "why", "rel"}, the product install under way
 MAX_TRIES = 3
@@ -45,9 +45,12 @@ def attempt(env, url, approve=None):
     env["log"]("[install] attempt %d of %d" % (rec["n"], MAX_TRIES))
     if env["install_product"](url, approve):
         st.delete(KEY)
+        env["_drive_ok"]()
         return True
     env["_heal_writes"]()                           # DEV-408: saving refused = restart, try again
     why, code, need = env["_install_why"]
+    if "drive fault" in why:                        # DEV-437: does not return when it helps
+        env["_renew_drive"](why, lambda: st.set(KEY, dict(rec, n=rec["n"] - 1)))
     if code in NEED:
         if bring(env, need, rec):
             rec["n"] -= 1                           # this one only found out what is missing
@@ -159,6 +162,7 @@ def get(env, to):
         nk.write_atomic(RECORD, json.dumps({"data": keep["data"].decode("utf-8"),
                                             "sig": keep["sig"].decode("utf-8") if keep["sig"] else None}))
     except OSError as e:
+        env["_check_drive"]("release record")
         return False, "cannot save the release record: %r" % (e,)
     if ns.required() and not rec["signed"]:
         return False, "release record is not signed"

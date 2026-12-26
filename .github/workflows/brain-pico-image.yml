@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
+# SPDX-License-Identifier: MIT
+#
+# DEV-223: the Pico 2 W brain image for two slots, built twice (must be byte-identical), plus on request
+# the images for the update tests. Manual start:
+#   gh workflow run brain-pico-image.yml -R buildwithnoknok/brain-Pico [-f tests=yes]
+name: brain-pico-image
+on:
+  push:                # work branches build everything, incl. the test images
+    branches: ["pico-image-**"]
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: also build the update test images (9.0.1 good, 9.0.2 hangs, 9.0.3 crashes)
+        default: "no"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON((github.event_name == 'push' || github.event.inputs.tests == 'yes') && '["a","b","good","hang","crash"]' || '["a","b"]') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: build
+        run: |
+          case "${{ matrix.run }}" in
+            good) X="--test-version 9.0.1" ;;
+            hang) X="--test-version 9.0.2 --test-hang" ;;
+            crash) X="--test-version 9.0.3 --test-crash" ;;
+            *) X="" ;;
+          esac
+          bash tools/cpbuild/build_pico.sh "$RUNNER_TEMP/w" $X
+      - name: files to install
+        run: |
+          O="$RUNNER_TEMP/w/out"
+          python3 -I tools/image/build_brain_pico_slots.py --fw "$O/firmware.bin" --version "$(cat "$O/version.txt")" --out "$O/install"
+      - name: test
+        run: |
+          curl -fsSL -o pt.tar.gz "$PICOTOOL_URL"
+          echo "$PICOTOOL_SHA256  pt.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/pt" && tar xzf pt.tar.gz -C "$RUNNER_TEMP/pt" && rm pt.tar.gz
+          python3 -I tools/test_board_store_move.py
+          python3 -I tools/test_brain_pico_slots.py "$RUNNER_TEMP/w/out/firmware.bin" "$(find "$RUNNER_TEMP/pt" -name picotool -type f)"
+        env:
+          PICOTOOL_URL: https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x86_64-lin.tar.gz
+          PICOTOOL_SHA256: 878a1a1e7d8336b8be60300c7218f366d9790c0d3a211b181d6d172e80b1248e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: brain-pico-${{ matrix.run }}
+          path: ${{ runner.temp }}/w/out/
+  same:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - run: |
+          cmp brain-pico-a/firmware.bin brain-pico-b/firmware.bin
+          diff -r brain-pico-a/install brain-pico-b/install
+          echo "two builds are byte-identical"

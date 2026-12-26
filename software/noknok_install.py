@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.5.1"
+__version__ = "1.6.1"   # 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -341,12 +341,124 @@ def product_path(src):
         return True, None
 
 
-def _wipe(folder):
+DRIVE = "drive fault"            # start of the reason when the drive itself is broken or full (DEV-437)
+
+
+LOW_KB, LOST_KB = 48, 8          # "full" by mistake: under 48 KB free although 8 KB belong to no file
+
+
+def _in_use(bs):
+    """Blocks that all files and folders need. ValueError: too many to count."""
+    todo, n, left = [("", 0)], 0, 400
+    while todo:                      # no recursion: small stack
+        folder, depth = todo.pop()
+        if depth > 40:               # a damaged folder that contains itself
+            raise OSError(5, "folders without end")
+        names = os.listdir(folder or "/")
+        left -= 1 + len(names)
+        if left < 0:
+            raise ValueError
+        n += 1 + sum(32 * (2 + len(x) // 13) for x in names) // bs
+        for x in names:
+            st = os.stat(folder + "/" + x)
+            if st[0] & 0x4000:
+                todo.append((folder + "/" + x, depth + 1))
+            else:
+                n += -(-st[6] // bs)
+    return n
+
+
+def drive_broken():
+    """DEV-437: the reason when the drive itself does not work, else None. Asks the drive, not the error
+    of a download: CircuitPython's TLS raises the same numbers (5, 28) for a lost connection. Writes, reads
+    and deletes one small file. A drive that is really full, or read-only, is not broken."""
+    test = nk.DATA_DIR + "/drive.tmp"
+    try:
+        st = os.statvfs("/")
+        try:
+            lost = (st[2] - st[3] - _in_use(st[0])) * st[0] // 1024
+        except UnicodeError:
+            raise
+        except ValueError:
+            lost = 0                 # a maker's many files: only the write test counts
+        if st[3] * st[0] < LOW_KB * 1024 and lost >= LOST_KB:
+            return "%d KB belong to no file" % lost
+        data = bytes(range(256)) * 8
+        nk.ensure_dir(test)
+        with nk.writable():
+            try:
+                with open(test, "wb") as fh:
+                    fh.write(data)
+                with open(test, "rb") as fh:
+                    if fh.read() != data:
+                        return "a test file reads back wrong"
+            finally:
+                try:
+                    os.remove(test)
+                except OSError:
+                    pass
+    except OSError as err:           # EIO: FAT or flash error, ENODEV: no filesystem. Nothing else counts
+        return "test: %r" % (err,) if err.args and err.args[0] in (5, 19) else None
+    except UnicodeError as err:
+        return "a file name is damaged: %r" % (err,)
+    return None
+
+
+def _crc(data, crc=0):
+    import binascii
+    return binascii.crc32(data, crc)
+
+
+def file_crc(path):
+    c, buf = 0, bytearray(512)
+    view = memoryview(buf)
+    with open(path, "rb") as fh:
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                return c
+            c = _crc(view[:n], c)
+
+
+def damaged(rec):
+    """DEV-437: the reason when an installed file of slot record `rec` is not what was installed (a power
+    cut while the drive rewrote a neighbour), else None. Other files in the folder do not matter. An
+    older record has no checksums."""
+    for name, want in (rec.get("crc") or {}).items():
+        try:
+            if file_crc(SLOTS[rec["n"]] + "/" + name) != want:
+                return "%s is damaged" % name
+        except (OSError, ValueError) as err:
+            return "%s cannot be read: %r" % (name, err)
+    return None
+
+
+def _make_room(need, log):
+    """Too little room for `need` bytes: delete the module firmware cache (it is downloaded again)."""
+    try:
+        st = os.statvfs("/")
+    except (AttributeError, OSError):
+        return
+    if st[3] * st[0] >= need + 8 * 1024:
+        return
+    old = [nk.DATA_DIR + "/" + n for n in os.listdir(nk.DATA_DIR) if n.startswith("fw_")]
+    if old:
+        log("[install] little room: %d cached firmware files deleted" % nk.remove(*old))
+
+
+def _wipe(folder, depth=0):
+    if depth > 10:                               # too deep, or damaged and containing itself: no install here
+        raise OSError(5, "folders without end")
     try:
         names = os.listdir(folder)
     except OSError:
         nk.ensure_dir(folder + "/x")
         return
+    for n in names:                               # a folder can only be a maker's own
+        if os.stat(folder + "/" + n)[0] & 0x4000:
+            _wipe(folder + "/" + n, depth + 1)
+            with nk.writable():
+                os.rmdir(folder + "/" + n)
     if names:
         nk.remove(*[folder + "/" + n for n in names])
 
@@ -393,12 +505,13 @@ def _fs_reason(err):
     """Why the drive took no file: read-only (EROFS) only when it is (DEV-243)."""
     if err.args and err.args[0] == 30:
         return "filesystem read-only (drive visible to a PC? see settings.toml)"
-    return "cannot write: %r" % (err,)
+    why = drive_broken()
+    return "%scannot write: %r" % ("%s (%s), " % (DRIVE, why) if why else "", err)
 
 
 def _fetch_one(session, e, folder, log, timeout=30, limit=None):
     """Download one plan entry into `folder`, verified. (ok, reason). DEV-396: no new try and no
-    further chunk after `limit` (time.monotonic)."""
+    further chunk after `limit` (time.monotonic). Sets e["crc"] from the downloaded bytes."""
     import time
     dest = e["dest"]
     path = folder + "/" + dest
@@ -406,7 +519,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
     for attempt in range(1, 4):
         if late(limit):
             return False, "download took too long"
-        got, expected, h = 0, None, _sha256()
+        got, expected, h, crc = 0, None, _sha256(), 0
         try:
             resp = session.get(e["url"], timeout=timeout)
             try:
@@ -422,6 +535,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
                             fh.write(chunk)
                             got += len(chunk)
                             h.update(chunk)
+                            crc = _crc(chunk, crc)
                             if got > MAX_TOTAL:
                                 raise InstallError("larger than %d bytes" % MAX_TOTAL)
                             if late(limit):
@@ -444,6 +558,10 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
             return False, str(err)
         except Exception as err:
             nk.remove(tmp)
+            if isinstance(err, OSError) and err.args and err.args[0] in (5, 28):   # the drive's, or TLS
+                why = _fs_reason(err)
+                if DRIVE in why:
+                    return False, why
             if attempt == 3 or late(limit):
                 return False, "download failed: %r" % (err,)
             log("[install] %s attempt %d: %r" % (dest, attempt, err))
@@ -460,6 +578,7 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
         return False, why
     with nk.writable():
         os.rename(tmp, path)
+    e["crc"] = crc
     log("[install] %s ok (%d bytes)" % (dest, got))
     return True, None
 
@@ -472,6 +591,7 @@ def install(session, plan, src, log=print, limit=None):
     folder = SLOTS[n]
     try:
         _wipe(folder)
+        _make_room(sum(e["size"] for e in plan), log)
     except OSError as err:
         return False, _fs_reason(err)
     for e in plan:
@@ -488,7 +608,11 @@ def install(session, plan, src, log=print, limit=None):
                     pass
                 return False, "%s: %s" % (e["dest"], why)
             log("[install] optional %s left out: %s" % (e["dest"], why))
-    new = {"n": n, "src": src, "fp": fingerprint(plan)}
+    new = {"n": n, "src": src, "fp": fingerprint(plan), "crc": {e["dest"]: e["crc"] for e in plan if "crc" in e}}
+    why = damaged(new)                            # DEV-437: read back what the drive really holds
+    if why:
+        log("[install] REFUSED: %s" % why)
+        return False, "%s, %s" % (DRIVE, why)
     for e in plan:
         if e.get("boards"):
             new["boards"] = e["boards"]

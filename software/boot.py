@@ -66,21 +66,46 @@ def _image():
         lost = os.getenv("NOKNOK_USB_DRIVE") is None and os.getenv("NOKNOK_I2C_SDA") is None
     except Exception:                                      # a damaged file
         lost = True
+    try:                                                   # DEV-437: half of it can still be readable
+        with open("settings.toml", "rb") as f:
+            data = f.read()
+        for c in data:                                     # bytes no editor writes (an ANSI umlaut is fine)
+            if c < 9 or 13 < c < 32:
+                lost = True
+                break
+        if b"\xff\xff" in data:
+            lost = True
+    except OSError as e:                                   # there, but not readable; 2 = not there
+        if e.args and e.args[0] != 2:
+            lost = True
     if lost:
-        try:
-            if os.stat("settings.toml")[6]:                # somebody's own file: keep a copy
-                os.rename("settings.toml", "settings.old")
+        try:                                               # somebody's own file: keep the FIRST copy
+            os.stat("settings.old")
         except OSError:
-            pass
-        with open("settings.toml", "w") as f:
-            f.write(im.SETTINGS)
-        print("noknok boot: settings.toml was missing, default settings written")
+            try:
+                if os.stat("settings.toml")[6]:
+                    os.rename("settings.toml", "settings.old")
+            except OSError:
+                pass
+        try:
+            with open("settings.toml", "w") as f:
+                f.write(im.SETTINGS)
+            print("noknok boot: settings.toml was missing or damaged, default settings written")
+        except OSError as e:                               # a broken drive: stay hidden, below
+            print("noknok boot: settings.toml cannot be written: %r" % (e,))
     return im
 
 
 try:
     _im = _image()
-    v = os.getenv("NOKNOK_USB_DRIVE")                      # int 0/1, or None if absent
+    try:
+        v = os.getenv("NOKNOK_USB_DRIVE")                  # int 0/1, or None if absent
+        if v is None and _im is not None and os.getenv("NOKNOK_I2C_SDA") is None:
+            v = 0                                          # DEV-437: no settings at all and they cannot be
+    except Exception:                                      # written: hidden, or the brain cannot repair the drive
+        if _im is None:
+            raise
+        v = 0
     hide = v is not None and int(v) == 0                   # absent key -> visible
     if _im is None:
         os.stat("code.py")                                 # missing -> OSError -> visible

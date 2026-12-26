@@ -10,6 +10,8 @@
 #
 #   sudo python3 bench_dev396_cuts.py --brain <ip> --port /dev/serial/by-id/<pico> --plug <ip>
 #        --plug-id <shellyplugmg3-...> [--rounds 5]
+# --repair (DEV-437, two-slot image only): after every cut the product must also START again without a
+# person (console line "product.py present"), whatever the cut damaged. Prints which repairs were needed.
 # Needs NOKNOK_APP_CONTROLS = 1 (controls_flag.py). `where` cycles: during the manifest download, during the
 # file downloads, right after a file was written. Console log of every round in ./cuts/.
 import argparse, json, os, random, subprocess, sys, threading, time, urllib.request
@@ -19,7 +21,10 @@ ap = argparse.ArgumentParser()
 for k in ("--brain", "--port", "--plug", "--plug-id"):
     ap.add_argument(k, required=True)
 ap.add_argument("--rounds", type=int, default=5, help="cuts per place")
+ap.add_argument("--repair", action="store_true", help="the product must start again by itself")
 a = ap.parse_args()
+RUNS = b"product.py present"
+REPAIRS = (b"it is downloaded again", b"drive made new", b"nobody is setting up", b"default settings written")
 POC = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/"
 PRODUCTS = {"button-light-v1": ("manifests/button-light.json", "scripts/button_light.py"),
             "multi-file-test-v1": ("manifests/multi-file-test.json", "scripts/multi_file_test.py")}
@@ -100,6 +105,17 @@ def wait_line(marker, limit, log):
     return False
 
 
+def started(log):
+    """The product starts within 10 minutes. The line may be over before the port was open: one restart to see it."""
+    if wait_line(RUNS, 60, log):
+        return True
+    try:
+        rpc("reboot")
+    except Exception:
+        pass
+    return wait_line(RUNS, 540, log)
+
+
 if plug("/shelly")["id"] != a.plug_id:
     sys.exit("SETUP FAIL: another plug answers at %s" % a.plug)
 os.makedirs("cuts", exist_ok=True)
@@ -133,6 +149,14 @@ try:
             "POWER WAS NOT OFF", h and h["alerts"]), "| last line:", (last or ["(nothing new)"])[0][:90], flush=True)
         if not h:
             break
+        if a.repair:
+            with open("cuts/r%02d_%s.after.log" % (n + 1, where), "w+b") as log:
+                runs = started(log)
+                log.seek(0)
+                text = log.read()
+            print("         product %s; repairs: %s" % ("runs" if runs else "DOES NOT START: FAIL", ", ".join(
+                x.decode() for x in REPAIRS if x in text) or "none seen"), flush=True)
+            bad += ok and not runs
         time.sleep(45)                  # an interrupted switch goes on after the restart: let it end
         h = wait_hello(180) or sys.exit("RESULT FAIL: the brain went away after cut %d" % (n + 1))
 finally:

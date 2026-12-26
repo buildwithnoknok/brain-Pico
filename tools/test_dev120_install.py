@@ -96,6 +96,8 @@ stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST
 import noknok as nk          # noqa: E402
 import noknok_install as ni  # noqa: E402
 
+ni.drive_broken = lambda: None   # DEV-437: the host has no brain drive; tested in test_dev437_power_cut.py
+
 os.rename = os.replace       # CircuitPython's rename replaces the target; Windows' does not
 
 

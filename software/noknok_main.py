@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.104 (Sam): DEV-437 - after a power cut damaged the drive: product files checked at every start and downloaded again,
+#   a broken drive made new once, a brain without its product tries the saved WiFi again by itself.
+# v0.100 (Sam): DEV-223 - Pico 2 W image with two slots (the brain can replace its own software, as on the ESP32-S3)
 # v0.99.2 (Sam): DEV-436 - new brain software that cannot read the saved WiFi data falls back (noknok_image_step 1.0.1)
 # v0.99.1 (Sam): DEV-418 - ESP32-S3: a corrected WiFi password works, in the first setup and in the new-WiFi hotspot
 #   (noknok_rpc 0.9.1 fresh_join(): the radio kept trying the wrong one until a restart).
@@ -721,7 +724,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.99.2"
+CODE_VERSION = "0.104"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1403,6 +1406,8 @@ def product_script_path(creds=None):
         rec = nk.store().get(PRODUCT_SLOT_KEY)
         if isinstance(rec, dict) and rec.get("n") in (0, 1) and rec.get("src") == murl:
             path = "%s/p%d/product.py" % (nk.DATA_DIR, rec["n"])
+            if _slot_damaged(rec):
+                return None
             try:
                 os.stat(path)
                 return path
@@ -1416,6 +1421,28 @@ def product_script_path(creds=None):
         except OSError:
             pass
     return None
+
+_slot_seen = None                    # DEV-437: (slot, checksum, damaged) of this start's check
+
+def _slot_damaged(rec):
+    """DEV-437: True when the installed product files changed on the drive. CircuitPython rewrites
+    4 KB at a time, so a power cut during any write can damage files next to it. The product then
+    counts as missing and the brain downloads it again. Only where the brain software itself is in
+    the image, and not while a PC can edit the files (drive visible, or NOKNOK_SLOT_CHECK = 0)."""
+    global _slot_seen
+    key = (rec["n"], str(rec.get("crc") or ""))
+    if _slot_seen is None or _slot_seen[:2] != key:
+        why = None
+        if key[1] and nk.own_image() and not nk.usb_drive_visible() and str(nk.env("NOKNOK_SLOT_CHECK", "1")).strip() != "0":
+            loaded = "noknok_install" in sys.modules
+            import noknok_install as ni
+            why = ni.damaged(rec)
+            if not loaded:
+                sys.modules.pop("noknok_install", None)
+        _slot_seen = key + (why is not None,)
+        if why:
+            log("[boot] product: %s - it is downloaded again" % why)
+    return _slot_seen[2]
 
 def product_script_exists():
     return product_script_path() is not None
@@ -2696,10 +2723,32 @@ def _ble_event(state, **extra):
     if _ble.push(msg):
         log(f"[ble] pushed join state '{state}'")
 
-def run_ap_provisioning():
+SETUP_RETRY_OFFLINE_S = 300          # DEV-437: the router is often later than the brain after a power cut
+SETUP_RETRY_FAILED_S  = 3600         # online, but the download failed: 1 h, 2 h, 4 h ... at most 1 day
+ROUNDS_NVM_INDEX = 29                # one byte: failed rounds in a row (each one writes the Store)
+
+def _setup_rounds(n=None):
+    """Read, or set, the number of failed rounds (0..5; anything else counts as 0)."""
+    try:
+        have = microcontroller.nvm[ROUNDS_NVM_INDEX]
+        have = have if have <= 5 else 0
+        if n is not None and n != have:
+            microcontroller.nvm[ROUNDS_NVM_INDEX] = have = n
+        return have
+    except Exception:
+        return 0
+
+def _failed_wait_s():
+    n = _setup_rounds()
+    _setup_rounds(min(n + 1, 5))
+    return min(SETUP_RETRY_FAILED_S << n, 86400)
+
+def run_ap_provisioning(retry_s=None):
     """
     Start a WiFi hotspot + HTTP server and wait for credentials.
     Retries (restarts the AP) if the WiFi join fails.
+    retry_s (DEV-437): a set-up brain without its product restarts to try again after so many
+    seconds without an app request.
     """
     _free_tls_room()                     # DEV-331: TLS / product get the block
     _rewifi_off()                        # DEV-418: this is the real setup
@@ -2738,7 +2787,7 @@ def run_ap_provisioning():
 
         # Reset state and serve requests until credentials arrive
         pending["ready"] = False
-        last_beat = time.monotonic()
+        last_beat = opened = time.monotonic()
         while not pending["ready"]:
             _serve_setup()                   # poll + deferred work (reboot etc.), HTTP + BLE
             if _search_due:
@@ -2747,6 +2796,10 @@ def run_ap_provisioning():
             if now - last_beat > 5:
                 log("[ap] waiting for setup… (server alive)")
                 last_beat = now
+            if retry_s and now - max(opened, rpc.last_request()) > retry_s \
+                    and not wifi.radio.stations_ap:
+                log("[ap] nobody is setting up - restarting to try the saved WiFi again")
+                nk.hard_reset()
             time.sleep(0.01)
 
         # Credentials received. DEV-141: keep the hotspot and the server up
@@ -3852,6 +3905,90 @@ def _heal_writes(probe=False, before=None):
         log(f"[fs] self-heal skipped ({e!r})")
     return False
 
+# ── A broken drive (DEV-437) ──────────────────────────────────────────────────
+# A power cut can also damage the drive's own tables: files lie on top of each other, or it is
+# "full" for ever. With the brain software in the image nothing on the drive is unique, so it is made new:
+#   - never while the installed product is in order (then an update fails, but the product runs)
+#   - only when the fault is seen again after a restart
+#   - once, until an install succeeds or the customer resets the brain (no loop on worn-out flash)
+DRIVE_NVM_INDEX = 28                 # one byte; anything but these = nothing
+DRIVE_SEEN      = 0x5D               # fault seen, not made new yet
+DRIVE_FORMAT    = 0x5C               # format started
+DRIVE_SEEN_2    = 0x5B               # it had no effect (power cut, or worn-out flash): one more try
+DRIVE_FORMAT_2  = 0x5A               # second format started
+DRIVE_RENEWED   = 0x5E               # made new, no install succeeded since
+_drive_seen_now = False
+
+def _drive_mark(value=None):
+    """Read the byte, or set it (written only when it changes). None = it does not work."""
+    try:
+        have = microcontroller.nvm[DRIVE_NVM_INDEX]
+        if value is not None and value != have:
+            microcontroller.nvm[DRIVE_NVM_INDEX] = value
+            have = microcontroller.nvm[DRIVE_NVM_INDEX]
+        return have
+    except Exception:
+        return None
+
+def _drive_boot():
+    """At every start: did a started format happen? A new drive has no /data. A power cut before it
+    does not use up the one try, but two formats without effect are the end (no loop on worn-out flash)."""
+    if _drive_mark() == DRIVE_FORMAT_2:
+        _drive_mark(DRIVE_RENEWED)
+    elif _drive_mark() == DRIVE_FORMAT:
+        try:
+            os.stat(nk.DATA_DIR)
+            _drive_mark(DRIVE_SEEN_2)
+        except OSError:
+            _drive_mark(DRIVE_RENEWED)
+
+def _drive_ok():
+    """An install succeeded: forget the fault and the waiting time."""
+    _drive_mark(0)
+    _setup_rounds(0)
+
+def _renew_drive(why, before=None):
+    """The drive is broken. Format it and restart (before() runs right before it), or return False when
+    that is not allowed: see above, or brain software on the drive, drive open to a PC, or no copy of
+    the WiFi data in the Store."""
+    global _drive_seen_now
+    if not nk.own_image() or nk.usb_drive_visible() or product_script_exists():
+        return False
+    saved = nk.store().get(WIFI_STORE_KEY)
+    if not isinstance(saved, dict) or not saved.get("ssid") or sec.opened(saved) is None:
+        return False
+    mark = _drive_mark()
+    if mark not in (DRIVE_SEEN, DRIVE_SEEN_2):       # an unused byte is 0 or 0xFF
+        if mark is not None and mark != DRIVE_RENEWED and _drive_mark(DRIVE_SEEN) == DRIVE_SEEN:
+            _drive_seen_now = True
+            event("[FS] %s - looking again after a restart" % why)
+        return False
+    if _drive_seen_now:                  # still the start that saw it first
+        return False
+    if before is not None:
+        before()
+    event("[FS] drive made new (%s)" % why)
+    started = DRIVE_FORMAT if mark == DRIVE_SEEN else DRIVE_FORMAT_2
+    if _drive_mark(started) != started:
+        return False
+    _release_conductor()
+    try:
+        wifi.radio.enabled = False   # DEV-172: radio off before a hard reset
+    except Exception:
+        pass
+    import storage
+    storage.erase_filesystem()       # restarts the brain
+    return True
+
+def _check_drive(what):
+    """After something else than a product could not be saved: is it the drive? Then make it new."""
+    if not nk.own_image():
+        return
+    import noknok_install as ni
+    why = ni.drive_broken()
+    if why:
+        _renew_drive("drive fault, %s: %s" % (what, why))
+
 def _ota_check_again():
     """Forget today's update check: its downloads could not be saved (DEV-408)."""
     microcontroller.nvm[OTA_NVM_INDEX:OTA_NVM_INDEX + 4] = bytes(4)
@@ -4419,6 +4556,8 @@ def _refresh_cache(session, resolved, stage1, limit=None):
         except Exception as e:
             log(f"[fw] fetch FAILED {mtype}: {e!r}")
             failed.append(mtype)
+            if isinstance(e, OSError) and e.args and e.args[0] in (5, 19, 28):   # not a timeout
+                _check_drive("firmware of " + mtype)
     return failed
 
 def _flash_from_cache(resolved, stage1):
@@ -5075,6 +5214,7 @@ def _fast_boot(creds, fresh):
 def main():
     try:
         nk.lock_fs()                 # DEV-421: before anything else runs
+        _drive_boot()                # DEV-437: before anything makes /data
         _main()
     except Exception as e:
         _boot_crash(e)
@@ -5183,6 +5323,7 @@ def _main():
     if not creds:
         log("[boot] No credentials — starting AP provisioning")
         _set_crash_count(0)              # DEV-212: a new setup starts without old strikes
+        _drive_ok()                      # DEV-437: and with a new try to repair the drive
         run_ap_provisioning()
         return
 
@@ -5311,8 +5452,8 @@ def _main():
                 _again("first install")
                 return
             log("[boot] download failed — no product to run; offering setup "
-                "(credentials kept, retried on next boot)")
-            run_ap_provisioning()
+                "(credentials kept, retried after 1 hour, later once a day)")
+            run_ap_provisioning(_failed_wait_s())
     else:
         if product_script_exists():
             # Offline: the product runs anyway. No OTA, no NTP; a module parked
@@ -5335,8 +5476,8 @@ def _main():
             run_product(connected=False)
         else:
             log("[boot] offline and no product.py — offering setup "
-                "(credentials kept, retried on next boot)")
-            run_ap_provisioning()
+                "(credentials kept, retried every 5 minutes)")
+            run_ap_provisioning(SETUP_RETRY_OFFLINE_S)
 
 # No main() call here: code.py (the stub) calls noknok_main.main() (DEV-283).
 

@@ -188,9 +188,10 @@ class Con:
     """Console on the made-up clock."""
     def __init__(self, port, log):
         self.ser, self.gone = self, False
+        self.start = len(BRAIN.out)                     # like the real one: nothing from before it was opened
 
-    buf = property(lambda self: BRAIN.out)
-    mark = lambda self: len(BRAIN.out)
+    buf = property(lambda self: BRAIN.out[self.start:])
+    mark = lambda self: len(BRAIN.out) - self.start
     wait = b.Console.wait
     write = lambda self, d: BRAIN.typed(d) if len(d) > 4 or d == b"\x01" else None
     note = close = lambda self, *a: None

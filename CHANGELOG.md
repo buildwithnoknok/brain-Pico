@@ -42,6 +42,30 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.104, noknok 1.58.1, noknok_install 1.6.1, noknok_update 1.2.0, boot.py - 2026-12-25
+
+- DEV-437 - **a power cut during an install repairs itself.** A Pico's drive rewrites 4 KB at a time, so a cut can damage
+  files that were not being written, on an old Pico image even the noknok program itself. With the program inside the
+  image (ESP32-S3, new Pico 2 W image) only the drive is at risk, and the brain now repairs it over WiFi. The installed
+  product files are checked at every start against checksums saved at the install and downloaded again when damaged (not
+  while the drive is visible to a PC). A drive that fails its own write test in two starts is made new, once, and
+  never while the installed product is in order; network errors and a full drive never count. A full drive first gives up the
+  module firmware cache. A settings.toml with bytes no editor writes, or that cannot be read, is replaced by the default (the
+  first old one stays as settings.old). A brain without its product tries the saved WiFi again after 5 minutes, after a failed
+  download in 1 hour, later once a day, instead of waiting in setup mode. Brains that run the program from the drive behave as before and are not protected: use the new image.
+  Two formats without effect are the end. Pico 2 W: a power cut
+  while the saved settings move to their new place can no longer lose them. (0.101 to 0.103 were builds for review and bench.) `NOKNOK_SLOT_CHECK = 0` allows editing installed product files on a bench brain. Breaking: no.
+
+## code.py 0.100, noknok_image_step 1.1.0, noknok_board 1.0.2, Pico 2 W image with two slots - 2026-12-24
+
+- DEV-223 - **Pico 2 W: two copies of the brain software.** Own board `noknok_pico2w`: two slots of 1856 KB, the saved
+  settings and a 372 KB drive behind both, the noknok program inside the image. An update goes into the spare slot with the
+  same calls as on the ESP32-S3 (`dualbank.flash/switch/confirm/info`). The new software runs once and has 45 seconds
+  to confirm itself; after a crash, a hang or a power cut the old one is back by itself (RP2350 boot ROM). New workflow
+  `brain-pico-image`, installed once with BOOTSEL. **Breaking: yes, for the Pico 2 W:** the flash is divided differently, so
+  every Pico brain has to be installed once by hand with the new `.uf2`. WiFi and settings are kept, the drive is
+  made new and the brain downloads its product again. Until then a Pico with the old image works as before.
+
 ## code.py 0.99.2, noknok_image_step 1.0.1 - 2026-12-24
 
 - DEV-436 - **new brain software that cannot read the saved WiFi data falls back.** Its self-test took the brain for
