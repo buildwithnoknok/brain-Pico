@@ -440,8 +440,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   stays in safe mode on purpose (USB console + drive reachable, recover with the brain image,
   DEV-38) - no reboot loop. The count (`nvm[6]`, reason in `nvm[7:23]`) goes back to 0 on a real
   power-on or after 10 min of the product running; each restart is a `[SAFE]` event in the
-  history (`status`). Entering safe mode on purpose (buttons at boot) is never restarted -
+  history (`status`). Entering safe mode on purpose (BOOT button in the first second) is never restarted -
   CircuitPython does not run `safemode.py` then. Bench proof: `tools/bench/bench_dev154_safemode.sh`.
+  In our two-slot images (from 0.106) a second reset or a power dip in that first second is a normal start (DEV-415); with
+  the stock CircuitPython image it opens the same safe mode and the brain stays dark until the next restart.
 - **No flash writes while a product runs.** `log.txt` is written only on a bench brain with the
   marker `/debug_log` present (and then also gets a "RING FLUSH" of the last ~80 lines on a
   crash); otherwise logging is serial + a RAM ring. Module state and the event history

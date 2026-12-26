@@ -7,7 +7,7 @@
 name: brain-s3-image
 on:
   push:                # work branches build everything, incl. the test images
-    branches: ["s3-image-**"]
+    branches: ["s3-image-**", "image-**"]
   workflow_call:       # brain-release.yml (DEV-227): builds a and b, no test images
   workflow_dispatch:
     inputs:
@@ -37,6 +37,8 @@ jobs:
             *) X="" ;;
           esac
           bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
+      - name: no safe mode by a second reset (DEV-415)
+        run: python3 -I tools/test_safe_mode_mark.py "$RUNNER_TEMP/w/cp" "$RUNNER_TEMP/w/out/circuitpython-firmware.bin"
       - name: recovery image
         if: matrix.run == 'a' || matrix.run == 'b'
         run: |

@@ -42,6 +42,14 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.106, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
+
+- DEV-415 - **a loose plug no longer leaves the brain dark.** A second reset or a short power dip in the first second of a
+  start opened CircuitPython's "user" safe mode: no product, no WiFi. Patch `tools/cpbuild/patches/espressif/0005-*.patch`
+  (used by both images) removes only that trigger. The BOOT button in the first second still opens safe mode; crashes and
+  power dips still go through `safemode.py`. Gone: safe mode by pressing RESET twice. Built and checked on a computer,
+  not yet on a brain. Breaking: no.
+
 ## code.py 0.105, Pico 2 W image with two slots - 2026-12-25
 
 - DEV-428 - **the Pico's protected setup hotspot announces WPA2 only.** The WiFi driver also switched on WPA1 (with AES).

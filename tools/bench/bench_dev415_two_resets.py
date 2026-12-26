@@ -5,7 +5,18 @@
 # bench_dev415_two_resets.py - DEV-415: does a second reset in the first second of a start leave an ESP32-S3
 # brain in "user" safe mode, where safemode.py does not run and the brain stays dark?
 # Runs on the bench host, brain on a UART adapter:
-#   PICO_PORT=/dev/serial/by-id/<adapter> python3 bench_dev415_two_resets.py [tries, default 20]
+#   PICO_PORT=/dev/serial/by-id/<adapter> python3 bench_dev415_two_resets.py [tries, default 20] [fixed | hand]
+#
+# Without a second word: the fault on an image before 0.106. NOT a test of the fix: the cases early and dip plant
+# the mark themselves, and a fixed image (0.106 and later) still obeys a planted mark. It only no longer saves one.
+#
+# fixed = for images from 0.106 on. Nothing plants the mark:
+#   plain  a normal restart                                  -> normal start
+#   dip    reset reported as a power dip, no mark            -> safemode.py runs once, then a normal start
+#   other  safe mode asked for by the program                -> the same (the marks of other reasons still work)
+#   That no mark is saved in the first second is proven without hardware (tools/test_safe_mode_mark.py + the check of
+#   the finished image in the workflow), with real resets by "hand".
+# hand = a person makes the resets, the script says when and reads the result. Also for a Pico 2 W.
 #
 # How the second reset is made: no program runs in the first second, so nothing on the serial line can reset
 # the brain there. CircuitPython (supervisor/shared/safe_mode.c) writes a mark into a register that survives a
@@ -36,9 +47,12 @@ MARK = 0xAD000000 | (18 << 8) | 0xAF        # SAFE_MODE_DATA_GUARD | SAFE_MODE_U
 DIP = 0x80000000 | (9 << 16) | 9            # esp_reset_reason_set_hint(ESP_RST_BROWNOUT)
 STORE0, STORE6 = 0x60008050, 0x600080C8     # RTC_CNTL_STORE0_REG, RTC_CNTL_STORE6_REG (ESP32-S3)
 
-ASK = """import supervisor, microcontroller, memorymap, struct
-r = memorymap.AddressRange(start=%d, length=4)
-print("ST", supervisor.runtime.safe_mode_reason, microcontroller.cpu.reset_reason, "%%08x" %% struct.unpack("<I", r[0:4])[0], microcontroller.nvm[6])
+ASK = """import sys, supervisor, microcontroller, struct
+w = "-"
+if sys.platform == "Espressif":
+    import memorymap
+    w = "%%08x" %% struct.unpack("<I", memorymap.AddressRange(start=%d, length=4)[0:4])[0]
+print("ST", supervisor.runtime.safe_mode_reason, microcontroller.cpu.reset_reason, w, microcontroller.nvm[6])
 """ % STORE0
 
 
@@ -89,19 +103,53 @@ def run(p, code):
     return out.decode("utf-8", "replace")
 
 
+def hand(tries):
+    """A person resets the brain; every try reads the safe mode reason. Only reads, writes nothing."""
+    count = {}
+    for n in range(1, tries + 1):
+        input("%d/%d: do the step now, wait until the brain has started (about 20 s), then press Enter " % (n, tries))
+        got = None
+        for _ in range(10):                                # a Pico's USB console comes back after a while
+            try:
+                p = Pico()
+                got = state(p)
+                p.enter_raw()                              # start the program again for the next try
+                p.ser.write(b"import microcontroller\nmicrocontroller.reset()\n\x04")
+                p.ser.flush()
+                time.sleep(0.5)
+                p.ser.close()
+                break
+            except (OSError, TimeoutError, SystemExit):
+                time.sleep(2)
+        name = got[0] if got else "NO ANSWER"
+        count[name] = count.get(name, 0) + 1
+        print("  safe mode %s, reset %s" % (name, got[1] if got else "?"), flush=True)
+    print("RESULT hand:", ", ".join("%s %d" % kv for kv in count.items()))
+
+
 def main():
     tries = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+    mode = sys.argv[2] if len(sys.argv) > 2 else ""
+    if mode not in ("", "fixed", "hand"):
+        raise SystemExit("unknown mode %r" % mode)
+    if mode == "hand":
+        return hand(tries)
+    fixed = mode == "fixed"
+    mark = "" if fixed else poke(STORE0, MARK)
+    cases = [("plain", ""), ("early", mark), ("dip", mark + poke(STORE6, DIP))]
+    if fixed:
+        cases[1] = ("other", "import microcontroller\nmicrocontroller.on_next_reset(microcontroller.RunMode.SAFE_MODE)\n")
     p = Pico()
     print("found:", state(p))
     nvm = re.search(r"NVM ([0-9a-f]+)", run(p, "import microcontroller, binascii\n"
                     "print('NVM', binascii.hexlify(microcontroller.nvm[0:64]).decode())\n")).group(1)
     count = {}
     sm_text = {}
+    back = None
     try:
-        for case, code in (("plain", ""), ("early", poke(STORE0, MARK)),
-                           ("dip", poke(STORE0, MARK) + poke(STORE6, DIP))):
+        for case, code in cases:
             for n in range(1, tries + 1):
-                if case == "dip":                          # full count of restarts for safemode.py
+                if case in ("dip", "other"):                        # full count of restarts for safemode.py
                     code_n = "import microcontroller\nmicrocontroller.nvm[6] = 0xA0\n" + code
                 else:
                     code_n = code
@@ -116,8 +164,8 @@ def main():
                 if got[0] != "NONE":                       # out of safe mode the same way a person would
                     reset(p, "", 4)
         reset(p, "import microcontroller\nmicrocontroller.nvm[6] = 0xA0\n"
-              + poke(STORE0, MARK) + poke(STORE6, DIP), 6)
-        text = listen(p, 120)
+              + mark + poke(STORE6, DIP), 0.1)
+        text = listen(p, 126)
         back = re.search(r"code\.py output|noknok_main|Connect", text)
         got = state(p)
         print("dark: 120 s after one dip: %s, still %s" % ("came back" if back else "nothing started", got[0]))
@@ -131,6 +179,10 @@ def main():
             print("nvm[0:64] as found, brain restarted")
         except Exception as e:                             # noqa: BLE001
             print("RESTORE FAILED: %r - nvm[0:64] was %s" % (e, nvm))
+    if fixed:
+        good = (all(set(count.get(c, {})) == {"NONE"} for c in ("plain", "dip", "other", "dark")) and back
+                and sm_text.get("dip") == tries and sm_text.get("other") == tries and sm_text.get("plain") == 0)
+        print("VERDICT", "PASS" if good else "FAIL")
     print("RESULT", "; ".join("%s: %s" % (c, ", ".join("%s %d" % kv for kv in v.items()))
                               for c, v in count.items()), "| safemode.py ran in tries:", sm_text)
 

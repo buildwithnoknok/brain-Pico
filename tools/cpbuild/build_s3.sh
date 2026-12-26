@@ -17,9 +17,10 @@ if [ ! -d "$CP/.git" ]; then
 fi
 cd "$CP"
 [ "$(git rev-parse HEAD)" = $COMMIT ] || { echo "not CircuitPython $TAG"; exit 1; }
-git checkout -q -- main.c py ports/espressif shared-bindings
+git checkout -q -- main.c py ports/espressif shared-bindings supervisor
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 for p in "$HERE"/patches/espressif/*.patch; do git apply "$p"; done
+grep -q "SAFE_MODE_USER << 8" supervisor/shared/safe_mode.c && { echo "FAIL: patch 0005 is not in safe_mode.c"; exit 1; }
 B=ports/espressif/boards/$BOARD
 rm -rf "$B"; cp -r "$HERE/boards/$BOARD" "$B"
 cp ports/espressif/boards/waveshare_esp32_s3_zero/{pins.c,board.c} "$B/"

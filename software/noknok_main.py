@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.106 (Sam): DEV-415 - images: a second reset or a power dip in the first second no longer opens safe mode (CircuitPython
+#   patch, no change here)
 # v0.105 (Sam): DEV-428 - Pico image: the protected setup hotspot announces WPA2 only (WiFi driver patch, no change here)
 # v0.104 (Sam): DEV-437 - after a power cut damaged the drive: product files checked at every start and downloaded again,
 #   a broken drive made new once, a brain without its product tries the saved WiFi again by itself.
@@ -725,7 +727,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.105"
+CODE_VERSION = "0.106"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
