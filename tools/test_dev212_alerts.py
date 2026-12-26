@@ -169,6 +169,22 @@ for n in (1, 2, 3):
 check("event has file:line and E32", "[CRASH] E32 product.py:2 KeyError: 'lamp'  strike 3/3" in evs[-1], evs[-1])
 check("record for the app", kv["crash"]["at"] == "product.py:2" and kv["crash"]["missing"] == ["buzzer"]
       and kv["crash"]["count"] == 3, str(kv.get("crash")))
+# DEV-452: every missing part, third-party boards too, a type once per missing piece
+B1, B2 = {"type": "msa311", "address": "0x62"}, {"type": "veml7700", "address": "0x10"}
+for what, fit_res, want in (
+        ("one noknok module", {"missing": {"knob": 1}}, ["knob"]),
+        ("two of the same type", {"missing": {"led_button": 2}, "boards": []}, ["led_button", "led_button"]),
+        ("one third-party board", {"missing": {}, "boards": [B1]}, ["msa311"]),
+        ("a mix", {"missing": {"led_button": 2, "buzzer": 1}, "boards": [B2, B1]},
+         ["buzzer", "led_button", "led_button", "msa311", "veml7700"]),
+        ("nothing", {}, [])):
+    ns["_fit"].clear()
+    ns["_fit"].update(fit_res)
+    ns["_crash_event"]("product", ValueError("x"), 3, d)
+    check("missing at the crash: %s" % what, kv["crash"]["missing"] == want, kv["crash"]["missing"])
+ns["_fit"].clear()
+ns["_fit"]["missing"] = {"buzzer": 1}
+ns["_crash_event"]("product", KeyError("lamp"), 3, d)
 check("parked, reason module_missing", ns["_device_state"]() == "parked" and ns["_park_reason"]() == "module_missing")
 check("other nvm bytes untouched", bytes(nvm[1:5]) == b"\x01\x02\x03\x04")
 check("hello.alerts E6 + E10", [r["code"] for r in ns["_alert_rows"]()] == ["E6", "E10"])

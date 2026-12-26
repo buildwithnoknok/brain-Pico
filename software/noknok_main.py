@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.116 (Sue): DEV-452 - the crash record names missing third-party boards too, and a type once per missing piece.
 # v0.115 (Sue): DEV-210 - `settings` {origin, epoch, gen, seq} in hello and status: the app sees when a power cut during a
 #   save wiped the settings (noknok 1.59).
 # v0.114 (Sue): DEV-453 - ESP32-S3: after a failed setup try the hotspot gives the phone an address again (_stop_ap() stops
@@ -745,7 +746,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.115"
+CODE_VERSION = "0.116"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -3742,6 +3743,12 @@ def _add_strike(n, reason, usb):
 
 CRASH_KEY = "crash"             # Store: the last crash, for the app's report
 
+def _missing_parts():
+    """DEV-452: every part of the product that was not there at this start, a type once per missing piece: noknok
+    modules first, then third-party boards. ["knob", "knob", "msa311"]"""
+    return [t for t, n in sorted((_fit.get("missing") or {}).items()) for _ in range(n)] \
+        + sorted(b["type"] for b in _fit.get("boards") or [])
+
 def _crash_event(stage, e, n, folder):
     """The [CRASH] event with file:line, and the crash record, in one Store write."""
     at = ""
@@ -3754,7 +3761,7 @@ def _crash_event(stage, e, n, folder):
         nk.store().stage(CRASH_KEY, {
             "stage": stage, "type": type(e).__name__, "message": str(e)[:100], "at": at,
             "count": n, "uptime": int(time.monotonic()), "mem_free": gc.mem_free(),
-            "missing": sorted(_fit.get("missing") or {}), "boot": _boot_reason()})
+            "missing": _missing_parts(), "boot": _boot_reason()})
     except Exception:
         pass
     event("[CRASH] E32 %s %s: %s  strike %d/%d" % (

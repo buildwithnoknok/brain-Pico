@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.116 - 2026-12-26
+
+- DEV-452 - **the crash record names every missing part.** `report.crash.missing` (saved when a product stops) now lists
+  third-party boards too, and a type once per missing piece: two LED Buttons gone = `["led_button", "led_button"]`. Before, a missing
+  board was not named and two modules of a type looked like one. Same field, still a list of types, so an app that does not
+  know the change names each part as before (a type twice when two are gone). Test: `tools/test_dev212_alerts.py`.
+  Not yet on a brain. Breaking: no.
+
 ## code.py 0.115, noknok 1.59.0 - 2026-12-26
 
 - DEV-210 - **the app can see that a power cut wiped the settings.** On a Pico 2 W a cut during a save loses everything saved in nvm,
