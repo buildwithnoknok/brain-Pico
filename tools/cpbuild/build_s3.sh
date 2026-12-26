@@ -7,7 +7,7 @@
 # WORKDIR/cp = CircuitPython checkout (made when missing), WORKDIR/out = firmware.bin (merged),
 # circuitpython-firmware.bin (= one slot, what an update installs), firmware.elf, SHA256SUMS.
 set -euo pipefail
-TAG=11.0.0; COMMIT=490c2d0460ba38a6e25a71f16db35cf96d3fe7e5
+TAG=11.0.1; COMMIT=228e03512682270807d8d6384144f4b55b30454d   # DEV-445; the Pico has its own pin (build_pico.sh)
 BOARD=noknok_s3_zero; SLOT=$((1856 * 1024)); FREE=$((100 * 1024))
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd); CP=$W/cp
@@ -18,9 +18,12 @@ fi
 cd "$CP"
 [ "$(git rev-parse HEAD)" = $COMMIT ] || { echo "not CircuitPython $TAG"; exit 1; }
 git checkout -q -- main.c py ports/espressif shared-bindings supervisor
+git -C ports/espressif/esp-idf checkout -q -- components   # a submodule: the line above does not reset it (patches 0006, 0007)
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 for p in "$HERE"/patches/espressif/*.patch; do git apply "$p"; done
 grep -q "SAFE_MODE_USER << 8" supervisor/shared/safe_mode.c && { echo "FAIL: patch 0005 is not in safe_mode.c"; exit 1; }
+grep -q "item.datatype != nvs::ItemType::BLOB_DATA) {" ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp || { echo "FAIL: patch 0006 is not in the submodule"; exit 1; }
+grep -q "threadptr -= (8 + align" ports/espressif/esp-idf/components/esp_system/port/cpu_start.c || { echo "FAIL: patch 0007 is not in the submodule"; exit 1; }
 B=ports/espressif/boards/$BOARD
 rm -rf "$B"; cp -r "$HERE/boards/$BOARD" "$B"
 cp ports/espressif/boards/waveshare_esp32_s3_zero/{pins.c,board.c} "$B/"

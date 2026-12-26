@@ -1,0 +1,33 @@
+From e4cd1639f8ee152b3bc136151d405290765534e1 Mon Sep 17 00:00:00 2001
+From: "radek.tandler" <radek.tandler@espressif.com>
+Date: Tue, 22 Dec 2026 13:19:51 +0100
+Subject: [PATCH] fix(nvs): Preserve blob version after an interrupted update
+
+- skip a trailing BLOB_DATA chunk when removing a duplicate item during page load
+
+noknok: Espressif's own commit without its host tests, unchanged otherwise. It was merged into ESP-IDF one day
+after CircuitPython 11.0.1 came out. Drop this file when CircuitPython's ESP-IDF contains it.
+Reason: DEV-445. A power cut after the data of a save and before its index made the next start erase the OLD
+data too: the whole Store of an ESP32-S3 brain was gone (espressif/esp-idf#19212).
+Test: tools/nvm_cut/run.sh CIRCUITPYTHON_CHECKOUT (fails without this patch, also on 11.0.1).
+The file is in the submodule ports/espressif/esp-idf.
+---
+ components/nvs_flash/src/nvs_page.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp b/ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp
+index 2a1226e..c613686 100644
+--- a/ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp
++++ b/ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp
+@@ -811,8 +811,9 @@ esp_err_t Page::mLoadEntryTable()
+             }
+         }
+ 
+-        // check that last item is not duplicate
+-        if (lastItemIndex != INVALID_ENTRY) {
++        // check that last item is not duplicated on this page
++        // unfinished BLOB_DATA is left for Storage::init() orphan cleanup
++        if (lastItemIndex != INVALID_ENTRY && item.datatype != nvs::ItemType::BLOB_DATA) {
+             size_t findItemIndex = 0;
+             Item dupItem;
+             if (findItem(item.nsIndex, item.datatype, item.key, findItemIndex, dupItem) == ESP_OK) {

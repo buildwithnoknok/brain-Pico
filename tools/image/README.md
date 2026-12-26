@@ -240,6 +240,14 @@ reachable to a customer (buttons, or BOOT reachable while plugging in), and the 
 must reach a computer when the hub is unplugged. Without that the brain has no customer
 recovery.
 
+**A power cut during a save (DEV-445).** CircuitPython 11.0.0 erases the whole Store before it writes the new one, so a cut in
+between loses WiFi, pairing and settings. From code.py 0.108 the image is built on 11.0.1 with Espressif's fix (patch 0006): the
+old Store stays until the new one is complete. That needs room for two copies in the 20 KB. The Store (at most 4032 bytes) fits
+twice, all 8 KB of nvm do not: **never store anything at nvm[4096] or higher.** `noknok.nvm_ready()` keeps that part empty except
+for one mark, which also makes it safe to go back to an image on 11.0.0 (which then still has the old fault).
+Test: `tools/nvm_cut/run.sh CIRCUITPYTHON_CHECKOUT` runs the real CircuitPython and ESP-IDF code against a simulated flash with a cut at every
+step (also in CI); on a brain: `tools/bench/bench_dev445_save_cuts.py`.
+
 ### What the image writes (CircuitPython at the D-019 pin, DevKitC N8R8 build)
 
 | Flash | Partition | Written by the repair | Source |
@@ -353,7 +361,7 @@ update goes into the spare one and the old software stays until the new one has 
 | Flash | Partition | Written by the repair |
 |---|---|---|
 | `0x0` | bootloader + partition table | yes |
-| `0x9000` (20 KB) | `nvs` = the noknok **Store** | no (kept); the wipe variant blanks it |
+| `0x9000` (20 KB) | `nvs` = the noknok **Store** (nvm bytes 0 to 4095; nothing may use more, see below) | no (kept); the wipe variant blanks it |
 | `0xe000` (8 KB) | `otadata`: which slot starts, confirmed or not | yes, slot 0 |
 | `0x10000` (1856 KB) | `ota_0`, the image | yes |
 | `0x1e0000` (1856 KB) | `ota_1`, the spare slot | no |
@@ -362,7 +370,7 @@ update goes into the spare one and the old software stays until the new one has 
 Image size at code.py 0.99: **1,735,344 bytes, 165,200 bytes of the slot free** (the build fails below 100 KB).
 
 ```
-tools/cpbuild/build_s3.sh WORKDIR          # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out
+tools/cpbuild/build_s3.sh WORKDIR          # CircuitPython 11.0.1 + our patches + the program; WORKDIR/out
 python3 -I tools/image/build_brain_s3.py --board zero-slots --cp-bin WORKDIR/out/firmware.bin
 ```
 

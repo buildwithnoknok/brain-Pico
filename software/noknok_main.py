@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.108 (Sam): DEV-445 - ESP32-S3 image: a power cut during a save no longer loses the settings (CircuitPython 11.0.1 and
+#   Espressif's NVS fix); nk.nvm_ready() keeps the way back to an older image safe.
 # v0.107 (Sam): DEV-443 - images: a drive with damaged tables is found by reading all of it (only while the product is
 #   missing) and made new; own lines in settings.toml survive that.
 # v0.106 (Sam): DEV-415 - images: a second reset or a power dip in the first second no longer opens safe mode (CircuitPython
@@ -729,7 +731,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.107"
+CODE_VERSION = "0.108"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -5298,6 +5300,7 @@ def _fast_boot(creds, fresh):
 
 def main():
     try:
+        nk.nvm_ready()               # DEV-445: before the first nvm write
         nk.lock_fs()                 # DEV-421: before anything else runs
         _drive_boot()                # DEV-437: before anything makes /data
         _main()

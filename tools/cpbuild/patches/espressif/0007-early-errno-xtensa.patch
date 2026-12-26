@@ -1,0 +1,56 @@
+From c2512af3fb35edfb1a48dee7f7c88333263e6ebb Mon Sep 17 00:00:00 2001
+From: Adafruit <noreply@adafruit.com>
+Date: Fri, 25 Dec 2026 03:54:28 +0000
+Subject: [PATCH] esp_system: correct early TLS and getreent pointers on Xtensa
+
+noknok: adafruit/esp-idf#27, unchanged. Merged into CircuitPython's own ESP-IDF branch (circuitpython-v6.1) after
+11.0.1 came out. Drop this file when CircuitPython's release contains it (adafruit/circuitpython#12163).
+Reason: DEV-445, needed because of the step to 11.0.1. A write to errno early in the start can land on the variable
+that releases the second core. An ESP32 board then went to safe mode in 6 of 10 cold starts. The same code runs on
+the ESP32-S3; Adafruit saw no failure there in 10 resets by software, cold starts were not tried.
+Test: at least 20 cold starts of the ESP32-S3 brain, none in safe mode (NOT RUN YET, 25 Dec 2026; T-BRAIN-195).
+The files are in the submodule ports/espressif/esp-idf.
+---
+ components/esp_libc/src/picolibc/getreent.c | 9 ++++++++-
+ components/esp_system/port/cpu_start.c      | 10 +++++++++-
+ 2 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/ports/espressif/esp-idf/components/esp_libc/src/picolibc/getreent.c b/ports/espressif/esp-idf/components/esp_libc/src/picolibc/getreent.c
+index b494d52ee500..937e580d4887 100644
+--- a/ports/espressif/esp-idf/components/esp_libc/src/picolibc/getreent.c
++++ b/ports/espressif/esp-idf/components/esp_libc/src/picolibc/getreent.c
+@@ -15,5 +15,12 @@ void *__getreent(void)
+      * Note: if code accesses other fields in struct _reent
+      * that are not intended to be "public," data corruption may occur.
+      */
+-    return esp_cpu_get_threadptr();
++    uintptr_t threadptr = (uintptr_t)esp_cpu_get_threadptr();
++#if __XTENSA__
++    // On Xtensa, TLS data starts the aligned TCB size (8) above the thread pointer.
++    extern char _tls_section_alignment;
++    const uintptr_t align = (uintptr_t)&_tls_section_alignment;
++    threadptr += (8 + align - 1) & ~(align - 1);
++#endif
++    return (void *)threadptr;
+ }
+diff --git a/ports/espressif/esp-idf/components/esp_system/port/cpu_start.c b/ports/espressif/esp-idf/components/esp_system/port/cpu_start.c
+index 408b39e14837..1d0114a2ac86 100644
+--- a/ports/espressif/esp-idf/components/esp_system/port/cpu_start.c
++++ b/ports/espressif/esp-idf/components/esp_system/port/cpu_start.c
+@@ -212,7 +212,15 @@ FORCE_INLINE_ATTR IRAM_ATTR void init_pre_rtos_tls_area(int cpu_num)
+      * variable as guaranteed by the linker script.
+      */
+     static int s_errno_array[SOC_CPU_CORES_NUM];
+-    esp_cpu_set_threadptr(&s_errno_array[cpu_num]);
++    uintptr_t threadptr = (uintptr_t)&s_errno_array[cpu_num];
++#if __XTENSA__
++    // On Xtensa, the linker adds the TCB size (8, aligned up to the TLS section alignment) to every
++    // TLS offset, so take it off here. See uxInitialiseStackTLS() in the FreeRTOS port.
++    extern char _tls_section_alignment;
++    const uintptr_t align = (uintptr_t)&_tls_section_alignment;
++    threadptr -= (8 + align - 1) & ~(align - 1);
++#endif
++    esp_cpu_set_threadptr((void *)threadptr);
+ }
+ #endif
+ 

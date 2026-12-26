@@ -39,6 +39,9 @@ jobs:
           bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
       - name: no safe mode by a second reset (DEV-415)
         run: python3 -I tools/test_safe_mode_mark.py "$RUNNER_TEMP/w/cp" "$RUNNER_TEMP/w/out/circuitpython-firmware.bin"
+      - name: a power cut during a save keeps the Store (DEV-445)
+        if: matrix.run == 'a'
+        run: bash tools/nvm_cut/run.sh "$RUNNER_TEMP/w/cp" "" 1500
       - name: recovery image
         if: matrix.run == 'a' || matrix.run == 'b'
         run: |
