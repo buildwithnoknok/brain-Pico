@@ -121,6 +121,10 @@ next2:
     e = join(NET, GOOD, 15); CHECK("station restarted between the two: joins, no extra wait", e == 0 && took < 2100);
     fresh(); join(NET, "wrong-password", 0.5); st = IDLE; left_at = 0;      // the radio was turned off and on
     e = join(NET, GOOD, 15); CHECK("radio restarted between the two: joins, 0.5 s later at most", e == 0 && took < 2600);
+    // DEV-387: the radio says "connected" but nothing gets through: leave, then a 0.5 s join must really join
+    fresh(); join(NET, GOOD, 15); e = join(NET, GOOD, 0.5); CHECK("online, joined again without leaving: does nothing", e == 0 && joins == 1);
+    common_hal_wifi_radio_stop_station(&radio); wait(50); e = join(NET, GOOD, 0.5); wait(3000);
+    CHECK("online, left, 0.5 s join: joins anew in the background", e == 1 && joins == 2 && st == ONLINE);
     // 3. no time limit: nothing may change (run.sh compares these lines with the official code)
     #define SAME(name) printf("same  %s: error %d, %u ms, %d joins, %d disconnects\n", name, e, took, joins, disconnects)
     fresh(); e = join(NET, GOOD, 0); SAME("no limit, good");

@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.112 (Sue): DEV-387 / DEV-238 - a WiFi link that says "connected" but passes no traffic is noticed by the router pings,
+#   left and joined again (noknok_rpc 0.10.0 _check_deaf); a [WIFI] event says so, `link.dead` counts it.
 # v0.111 (Sam): DEV-448 - Pico 2 W image: CircuitPython's own fix for joins that fail after a wrong password (patches
 #   raspberrypi/0003 and 0004, official and unmodified); no change in this file.
 # v0.110 (Sam): DEV-447 - ESP32-S3 image: a corrected WiFi password is used at the next try also inside CircuitPython
@@ -737,7 +739,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.111"
+CODE_VERSION = "0.112"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -5000,6 +5002,7 @@ def start_app_channel():
             # bounded, never inside a module read.
             rpc.set_wifi_credentials(creds["ssid"], creds.get("password") or "", 80,
                                      on_up=_after_join)
+            rpc.on_event = event             # DEV-238: a dead link shows in the event history
         if str(nk.env("NOKNOK_WATCHDOG", "0")) == "1":
             rpc.arm_watchdog(8, log)
             rpc.dispatcher().register("bench.wifi_drop", _h_bench_wifi_drop)

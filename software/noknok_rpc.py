@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.9.1"   # 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.10.0"   # 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -134,6 +134,15 @@ LINK_FIRST_S     = 5        # DEV-399: first pause after a brain that was never 
 LINK_MAX_S       = 60       # longest pause between attempts. DEV-168: was 300 s, so a
                             # brain stayed offline up to 5 min after the WiFi was back;
                             # each attempt costs the product a LINK_KICK_S pause
+# DEV-387 / DEV-238: "connected", but nothing gets through. Judged by the router pings
+DEAF_PINGS       = 8        # this many missed in a row = dead (a weak link loses up to 45 %
+                            # of its pings, DEV-168: 8 in a row by chance = 1 in 600)
+DEAF_PING_S      = 5        # after a missed ping: the next one this soon, not LINK_CHECK_S.
+                            # Never under 3 s: a ping on the ESP32 needs 2 s to clean up
+DEAF_WAIT_S      = 60       # shortest pause between two rejoins of a dead link, doubled each time
+DEAF_WAIT_MAX_S  = 900      # ... up to this
+DEAF_BLIND_MAX   = 2        # a router that never answered a ping may simply not answer pings:
+                            # this many rejoins, then no more until it answers one
 
 
 class BodyTooLarge(Exception):
@@ -681,7 +690,13 @@ _last_req = 0.0             # monotonic time of the last known op (DEV-212: sile
 _link     = {"ssid": None, "password": None, "next": 0.0, "was_up": True,
              "drops": 0, "rejoins": 0, "port": 80, "backoff": LINK_CHECK_S,
              "retry_at": 0.0, "on_up": None, "gw_miss": 0, "gw_ok": 0,
-             "kicked": -60.0, "last_err": None}     # DEV-418: time and error of the last attempt
+             "kicked": -60.0, "last_err": None,     # DEV-418: time and error of the last attempt
+             # DEV-387: network these are about / its router ever answered / pings missed in a row /
+             # requests at the first miss / a request came in meanwhile / rejoins of a dead link:
+             # since boot, in a row, not before / on_up and event still to do
+             "net": None, "seen": False, "miss": 0, "reqs": 0, "heard": False,
+             "dead": 0, "dead_row": 0, "dead_next": 0.0, "owed": False, "told": False}
+on_event = None             # DEV-238: fn(text), writes a line of the event history (code.py: event)
 link_hook = None            # DEV-418: fn() -> bool, called before every link check; False = remove it
 
 def set_wifi_credentials(ssid, password, port=80, on_up=None):
@@ -722,10 +737,70 @@ def _ping_gateway():
         if gw is None:
             return None
         t = wifi.radio.ping(gw, timeout=GW_PING_S)
+        _link["miss"] = 0 if t is not None else _link["miss"] + 1
     except Exception:
-        t = None
+        t = None                    # no ping was sent (memory): says nothing about the link (DEV-387)
     _link["gw_ok" if t is not None else "gw_miss"] += 1
     return t
+
+def _tell(text):
+    """One line for the event history, written after this service pass."""
+    _link["told"] = True
+    if on_event is not None:
+        defer(lambda: on_event(text))
+
+def _check_deaf(now, t):
+    """DEV-387 / DEV-238, after each router ping (t = its answer) on a link that says "connected".
+
+    DEAF_PINGS misses in a row: the link is dead. Leave the network and close the carrier; the rejoin
+    of _watch_link() does the rest. Leaving comes first because connect() does nothing while the radio
+    still says "connected". It costs the product at most 0.5 s, once per rejoin; the kick is a later pass.
+
+    Not every router answers pings. So: a request that came in meanwhile proves that the link
+    works, and a router that never answered gets DEAF_BLIND_MAX rejoins, not more."""
+    k = _link
+    if k["net"] != k["ssid"]:                       # first look, or another network since (DEV-418)
+        k.update(net=k["ssid"], seen=False, heard=False, dead_row=0, dead_next=0.0,
+                 told=False, miss=0 if t is not None else min(k["miss"], 1))
+    if t is not None:
+        if k["dead_row"]:
+            text = "[WIFI] the router answers again after %d rejoin(s) of a dead link" % k["dead_row"]
+            _logfn(text) if k["told"] else _tell(text)
+        k.update(seen=True, heard=False, dead_row=0, dead_next=0.0, told=False)
+        if k["owed"]:
+            k["owed"] = False
+            defer(k["on_up"])
+        return
+    if not k["miss"]:
+        return                                      # no router address: nothing to judge by
+    if k["miss"] == 1:
+        k["reqs"] = _poll_stats["req"]
+    if k["miss"] < DEAF_PINGS:
+        if not k["heard"]:
+            k["next"] = now + DEAF_PING_S
+        return
+    if _poll_stats["req"] != k["reqs"]:             # the app got through: the router is just silent
+        k.update(seen=False, heard=True, miss=0)    # and from here on the pings stay LINK_CHECK_S apart
+        return
+    if now < k["dead_next"] or (not k["seen"] and k["dead_row"] >= DEAF_BLIND_MAX):
+        return
+    k["dead"] += 1
+    k["drops"] += 1
+    wait = min(DEAF_WAIT_MAX_S, DEAF_WAIT_S * 2 ** min(k["dead_row"], 8))
+    k["dead_row"] += 1
+    k["dead_next"] = now + wait
+    _logfn("[wifi] link DEAD - no router reply to %d pings - rejoin (%d in a row, next in %d s at the "
+           "earliest)" % (k["miss"], k["dead_row"], wait))
+    if k["seen"] and not k["told"]:     # a router that may just be silent: that would be a write per start
+        _tell("[WIFI] connected, but no answer from the router - joining again")
+    k["miss"] = 0
+    try:
+        import wifi
+        wifi.radio.stop_station()
+    except Exception as e:
+        _logfn("[wifi] leaving the network: %r" % (e,))
+    stop_http()                                     # _link_up() builds a new one
+    k.update(was_up=False, backoff=LINK_CHECK_S, retry_at=0.0, next=0.0)
 
 def _link_up(how):
     """The link is (back) up: reset the backoff, rebuild the carrier, run on_up."""
@@ -746,12 +821,18 @@ def _link_up(how):
     if _carrier is None or _carrier.server is None:
         _restart_http()                     # first time online, or after a drop
     if back and _link["on_up"] is not None:
-        defer(_link["on_up"])
+        if _link["dead_row"] and t is None:
+            _link["owed"] = True            # still dead: its NTP would only hold the product up
+        else:
+            defer(_link["on_up"])
+    if back:
+        _check_deaf(time.monotonic(), t)
 
 def _watch_link(now):
     """Called from service(): note drops, rejoin with backoff (DEV-79).
 
-    Up: look again in LINK_CHECK_S. Down: look every LINK_POLL_S (a kicked join
+    Up: look again in LINK_CHECK_S and ping the router (dead link: _check_deaf()).
+    Down: look every LINK_POLL_S (a kicked join
     may complete in the background), and start a new attempt when its backoff
     (30 -> 60 s, then every 60 s) is over. A kick blocks the product for at
     most LINK_KICK_S; every LINK_FULL_EVERY-th attempt blocks up to LINK_JOIN_S
@@ -768,13 +849,14 @@ def _watch_link(now):
         _link_up("link is back" if _link["rejoins"] == 0 else
                  "joined (attempt %d)" % _link["rejoins"])
         if not back:
-            _ping_gateway()                     # keep the network's path to us fresh
+            _check_deaf(now, _ping_gateway())   # also keeps the network's path to us fresh
         return
     if _link["was_up"]:
         _link["drops"] += 1
         _logfn("[wifi] link DOWN — rejoin with backoff (%d s .. %d s)"
                % (LINK_CHECK_S, LINK_MAX_S))
     _link["was_up"] = False
+    _link["miss"] = 0
     _link["next"] = now + LINK_POLL_S
     if now < _link["retry_at"]:
         return                              # waiting: backoff, or a kicked join running
@@ -863,7 +945,7 @@ def link_stats():
           "send_errors": _poll_stats["send_err"], "last_send_err": _poll_stats["last_err"],
           "client_closed": _poll_stats["ling_ok"], "brain_closed": _poll_stats["ling_closed"],
           "gw_miss": _link["gw_miss"],
-          "gw_ok": _link["gw_ok"]}
+          "gw_ok": _link["gw_ok"], "dead": _link["dead"]}
     _poll_stats["max_ms"] = 0
     return st
 

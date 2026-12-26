@@ -4,6 +4,18 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.112, noknok_rpc 0.10.0 - 2026-12-26
+
+- DEV-387, DEV-238 - **a brain whose WiFi says "connected" but passes no traffic recovers by itself.** Until now it looked dead in
+  the app until someone unplugged it: the link watch only asked the radio, and `connect()` does nothing while the radio says
+  "connected". Now 8 missed router pings in a row (one every 30 s, after a miss every 5 s) count as a dead link: the brain leaves the
+  network, joins again in the background and restarts the app channel, on the computer about 40 s after the link died. Pauses between
+  such rejoins grow from 1 to 15 minutes. No endless rejoins on a router that does not answer pings: a request from the app counts as a
+  working link, and a router that never answered gets 2 rejoins at most. New: `link.dead`, a `[WIFI]` line in the event history.
+  Likely cause on the Pico: the WiFi driver can keep saying "connected" after the router ended the connection
+  (georgerobotics/cyw43-driver pull request 180, not merged yet). Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain.
+  Breaking: no.
+
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 
 - DEV-448 - **Pico 2 W: the right WiFi password works after a wrong one.** CircuitPython fixed this on 25 December, too late for

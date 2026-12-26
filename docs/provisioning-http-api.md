@@ -520,6 +520,11 @@ finish the join in the background (bench-proven on the Pico 2 W: link up ~3 s la
 noknok_rpc 0.3 runs kicks only, `LINK_FULL_EVERY = 0`; N = every Nth attempt a full ≤ 5 s one). Once the link is up the carrier restarts and
 code.py's post-join work runs (NTP with a 2 s budget, mDNS if enabled).
 `status.link` reports `drops` / `rejoins` / `backoff`; an offline boot is not a drop.
+**Dead link (noknok_rpc 0.10.0, DEV-387 / DEV-238):** a radio can say "connected" while nothing gets through. The brain
+pings the router once per check; after a miss every 5 s. After 8 misses in a row it leaves the network, joins again and
+restarts the carrier (about 40 s to 70 s after the link died). If that does not help, it tries again after 1, 2, 4, 8, then every 15
+minutes. A request that reaches the brain counts as a working link. A router that has never answered a ping gets 2 rejoins, then
+none until it answers one. `link.dead` counts these rejoins (they are also in `drops`), and the event history gets one `[WIFI]` line.
 
 **Connections (noknok_rpc 0.7.0, DEV-198):** `/rpc` honours HTTP keep-alive (rules and bounds:
 [device-protocol.md § 3](device-protocol.md#3-carrier)). Reuse ONE connection: each new
