@@ -71,6 +71,7 @@ class World:
         assert on or not self.plug_on, "the USB was cut before the plug was off"
         self.usb_cuts += not on
         self.usb_on = on
+        b.shared(on)
         self.supply(was)
 
     # brain
@@ -176,6 +177,15 @@ def case(name, args, expect, cuts=None, **fault):
 os.chdir(tempfile.mkdtemp())
 w, t = case("good brain: 2 idle + 6 install cuts", ["--idle", "2", "--rounds", "2", "--repair"], "RESULT PASS: 8 real cuts, 0 bad", 8)
 print("    simulated time per cut: %.0f s" % ((w.now - 1000) / 8))
+w, t = case("shared log", ["--idle", "2", "--rounds", "0", "--shared-log", "s.log"], "RESULT PASS", 2)
+case("shared log, second run", ["--idle", "1", "--rounds", "0", "--shared-log", "s.log"], "RESULT PASS", 1)
+rows = [x.split() for x in open("s.log")]
+if [x[3:] for x in rows] != [["USB", s, "cut=%d" % n] for n in (1, 2, 3) for s in ("OFF", "ON")]:
+    bad.append("shared log")
+    print("FAIL", rows)
+if not 8 <= float(rows[1][0]) - float(rows[0][0]) < 14:
+    bad.append("off time")
+    print("FAIL off time", rows[:2])
 case("start line over before the port opens: found by stopping the product", ["--idle", "1", "--rounds", "1", "--repair"],
      "RESULT PASS: 4 real cuts, 0 bad", 4, line_at=0.5)
 case("another supply keeps the brain alive", ["--idle", "3", "--rounds", "0"], "no real power loss (ping while off: answered", 0, other_supply=1)

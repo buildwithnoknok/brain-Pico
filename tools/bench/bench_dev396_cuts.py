@@ -26,6 +26,9 @@
 #              a brain that is paired with a phone, which refuses unsigned requests. The pairing is not touched.
 #              Without it the brain needs NOKNOK_APP_CONTROLS = 1 (controls_flag.py).
 # The WiFi of the Pi or the plug may drop: a round waits up to 20 minutes for the network.
+# --shared-log FILE  one line per USB switch, for a session that watches another board on the same Pi:
+#              "<unix seconds, 3 decimals> <local date time> USB OFF cut=<n>" and "... USB ON cut=<n>" (n counts every cut of
+#              the USB, also over several runs of this script).
 # Console log of every round in ./cuts/. Host test: tools/test_bench_cuts.py.
 import argparse
 import json
@@ -68,6 +71,24 @@ def plug(p):
 
 def usb(on):
     subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"], check=True, capture_output=True)
+    shared(on)
+
+
+def shared(on):
+    """The time is taken when uhubctl has finished. A second ON without an OFF before it is not written."""
+    if not a.shared_log:
+        return
+    try:
+        rows = open(a.shared_log).read().splitlines()
+    except OSError:
+        rows = []
+    offs = sum(" USB OFF " in x for x in rows)
+    if on and not (rows and " USB OFF " in rows[-1]):
+        return
+    t = time.time()
+    with open(a.shared_log, "a") as f:
+        f.write("%.3f %s USB %s cut=%d\n" % (t, time.strftime("%Y-%m-%d %H:%M:%S"), "ON" if on else "OFF", offs + (not on)))
+    os.chmod(a.shared_log, 0o644)
 
 
 def github():
@@ -307,6 +328,7 @@ def main(argv=None):
     ap.add_argument("--idle", type=int, default=0, help="cuts while the product runs, before the installs")
     ap.add_argument("--repair", action="store_true", help="the product must start again by itself")
     ap.add_argument("--console", action="store_true", help="order over the console, not over /rpc")
+    ap.add_argument("--shared-log", help="one line per USB switch, see above")
     a = ap.parse_args(argv)
     if plug("/shelly")["id"] != a.plug_id:
         sys.exit("SETUP FAIL: another plug answers at %s" % a.plug)
