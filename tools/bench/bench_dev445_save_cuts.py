@@ -8,8 +8,9 @@
 #   PICO_PORT=<console> python3 bench_dev445_save_cuts.py --plug IP --plug-id shellyplugmg3-... [--usb-hub 2] [--cuts 20]
 #
 # A brain that gets ALL its power and its console from the Pi's USB: PICO_PORT=<by-id name> ... --usb-only 2 (uhubctl -l 2: every
-# USB port of the Pi goes dark, tell the others first). Proof of a cut is then: the console went away and the reset reason is
-# POWER_ON. The console dies a few ms before the brain does, so up to two more saves than it reported are accepted.
+# USB port of the Pi goes dark, tell the others first) --ip <brain>. Its console comes back too late to see the product start, so
+# `hello` is asked instead. Proof of a cut: the console went away and the uptime began again. A reset reason other than POWER_ON
+# then means the brain restarted itself once more (safe mode). The console dies a few ms before the brain does, so up to two more saves than it reported are accepted.
 # --cut-log FILE writes every switch with its time, for others who watch.
 #
 # The brain's program is stopped and saves one test entry again and again, in turn with a full and with a normal Store.
@@ -25,6 +26,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
 import bench_brain_update as b          # noqa: E402  (plug, console, proof of the cut)
@@ -46,11 +48,11 @@ while True:
     print('<E %%d>' %% n)
 """
 READ = """
-import noknok as nk, sys
+import noknok as nk, sys, time
 v = nk.store().get(%r)
 good = isinstance(v, list) and len(v) == 2 and v[1] == chr(65 + v[0] %% 26) * len(v[1])
 import microcontroller
-print('WHY', microcontroller.cpu.reset_reason)
+print('WHY', microcontroller.cpu.reset_reason, int(time.monotonic()))
 print('ENTRY', v[0] if good else -1 if v is None else -2, sys.version.split()[2] if ' CircuitPython ' in sys.version else sys.version.split()[0])
 """
 
@@ -73,6 +75,7 @@ class UsbOnly:
 
     def on(self):
         self.usb(True)
+        self.t_on = time.time()
 
     def wait_on(self, _con):
         time.sleep(9)
@@ -85,9 +88,23 @@ class Rig(b.Rig):
         self.rounds, self.bad = 0, []
         os.makedirs(a.logs, exist_ok=True)
 
+    def product_runs(self, limit=420):
+        end = time.time() + limit
+        while time.time() < end:
+            try:
+                q = urllib.request.Request("http://%s/rpc" % self.a.ip, data=b'{"id":1,"op":"hello"}', headers={"Content-Type": "application/json"})
+                h = json.load(urllib.request.urlopen(q, timeout=3))
+                if h.get("state") == "provisioned" and h.get("uptime", 1e9) < time.time() - self.power.t_on + 5:
+                    return True
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.5)
+        return False
+
     def entry(self):
         out = self.must(READ % KEY, "ENTRY", "no answer from the brain")
-        self.why = re.search(r"WHY (\S+)", out).group(1)
+        w = re.search(r"WHY (\S+) (\d+)", out)
+        self.why, self.up = w.group(1), int(w.group(2))
         m = re.search(r"ENTRY (-?\d+) (\S+)", out)
         return int(m.group(1)), m.group(2)
 
@@ -106,12 +123,14 @@ def one(r, n, full, keep):
     since = r.cut(con)
     said = re.findall(rb"<([BE]) (\d+)>", con.buf[at:since])
     word, last = said[-1][0], int(said[-1][1])
-    ran = con.wait(b.PRODUCT, 420, since)
+    ran = r.product_runs() if r.a.usb_only else con.wait(b.PRODUCT, 420, since)
     safe = b"safe mode (" in con.buf[since:]        # said by safemode.py; every round is a cold start
     con.close()
     got, _ = r.entry()
-    if r.a.usb_only and "POWER_ON" not in r.why:
-        raise b.Setup("no real power loss: reset reason %s" % r.why)
+    if r.a.usb_only:
+        if r.up > time.time() - r.power.t_on + 5:
+            raise b.Setup("no real power loss: the brain is up for %d s" % r.up)
+        safe = safe or "POWER_ON" not in r.why          # one more restart after the power came back
     now = r.look()["keep"]
     inside = word == b"B"
     why = ([] if ran else ["the product did not start"]) + (["the start went through safe mode"] if safe else [])
@@ -136,11 +155,14 @@ def main(argv=None):
     ap.add_argument("--plug-id")
     ap.add_argument("--usb-only", metavar="HUB", help="the Pi's USB hub is the brain's only supply")
     ap.add_argument("--cut-log")
+    ap.add_argument("--ip", help="the brain's address, with --usb-only")
     ap.add_argument("--usb-hub")
     ap.add_argument("--cuts", type=int, default=20, help="cuts that must hit a save (default 20)")
     ap.add_argument("--logs", default="save_cuts")
     a = ap.parse_args(argv)
     a.brain = "pico2w" if a.usb_only else "esp32s3"     # how a cut is proven: port gone, or the ROM's power-on line
+    if a.usb_only and not a.ip:
+        ap.error("--usb-only needs --ip")
     r = power = None
     inside, bad = 0, []
     try:
