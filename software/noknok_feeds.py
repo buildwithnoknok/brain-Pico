@@ -42,7 +42,8 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.3.1"   # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
+__version__ = "0.3.2"   # 0.3.2 = DEV-387: an answer from the internet tells the link watch that the WiFi works.
+                        # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
                         # a 57-year price list), a body read is cut after 3 x TIMEOUT_S in total, a half-read socket is closed.
                         # 0.3.0 = DEV-296 redo: time zone / summer time / clock_ok come from noknok_clock (own module, loaded
                         # on first use); fetches hold its NTP re-sync off. 0.2.1 = DEV-337: back to the 0.1.1 code (0.2.0 used c.clock, reverted with DEV-296). 0.1.1: heap guard (a fetch with too little free heap hung for 153 s on a real Pico, bench 20 Nov 2026)
@@ -100,6 +101,9 @@ def _real_get(url, timeout, max_bytes):
         raise FeedError("net %s" % (e,))
     except RuntimeError as e:
         raise FeedError("tls %s" % (e,))
+    rpc = sys.modules.get("noknok_rpc")
+    if rpc is not None:
+        rpc.link_alive()                # DEV-387
     done = False
     try:
         if r.status_code != 200:

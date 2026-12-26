@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.113 (Sue): DEV-387 review (Bob) - an NTP answer counts as a working link (rpc.link_alive), so do the product's fetches
+#   (noknok_feeds 0.3.2); a router that does not answer pings costs no lost work after a join and no endless rejoins.
 # v0.112 (Sue): DEV-387 / DEV-238 - a WiFi link that says "connected" but passes no traffic is noticed by the router pings,
 #   left and joined again (noknok_rpc 0.10.0 _check_deaf); a [WIFI] event says so, `link.dead` counts it.
 # v0.111 (Sam): DEV-448 - Pico 2 W image: CircuitPython's own fix for joins that fail after a wrong password (patches
@@ -739,7 +741,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.112"
+CODE_VERSION = "0.113"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -921,6 +923,7 @@ def sync_time_ntp(pool, timeout=None, force=False):
         ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
         rtc.RTC().datetime = ntp.datetime
         _rtc_synced_at = time.monotonic()
+        rpc.link_alive()                 # DEV-387
         nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
         if not _rtc_synced:
             log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")

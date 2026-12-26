@@ -113,7 +113,7 @@ class Brain:
         self.carriers += 1
         self.rpc._carrier = types.SimpleNamespace(server=1, poll=lambda: None, stop=lambda: None)
     def request(self):
-        self.rpc._poll_stats["req"] += 1
+        self.rpc.link_alive()           # what the carrier does for every request it answers
     def reachable(self):
         return self.radio.link and not self.radio.deaf and self.rpc._carrier is not None
     def run(self, seconds, app_every=None, until=None):
@@ -131,6 +131,10 @@ class Brain:
             clock.t += 0.05
         return False
     dead = property(lambda self: self.rpc.link_stats()["dead"])
+    def lose_wifi(self, seconds):
+        self.radio.link = self.radio.net = False
+        self.run(seconds)
+        self.radio.net = True
 def logged(text):
     return sum(text in str(l) for l in logs)
 
@@ -169,8 +173,8 @@ b.radio.deaf, b.radio.cure = True, None
 b.run(60 * MIN)
 gaps = [y - x for x, y in zip(b.radio.stops, b.radio.stops[1:])]
 check("router dead for an hour: pauses grow %s, never under %d s" % ([round(g) for g in gaps], b.rpc.DEAF_WAIT_S),
-      len(gaps) >= 5 and all(y >= 1.8 * x for x, y in zip(gaps, gaps[1:5]))
-      and b.rpc.DEAF_WAIT_S <= gaps[0] and max(gaps) <= b.rpc.DEAF_WAIT_MAX_S + b.rpc.LINK_CHECK_S)
+      len(gaps) == 4 and all(y >= 1.8 * x for x, y in zip(gaps, gaps[1:]))
+      and b.rpc.DEAF_WAIT_S <= gaps[0])
 check("... one event, not one per rejoin", len(b.events) == 1)
 check("... work after the join waits for the router (its NTP would stall)", not b.ups)
 b.radio.deaf = False
@@ -202,6 +206,45 @@ b.run(10 * MIN)
 b.radio.pings = False
 b.run(60 * MIN, app_every=20)
 check("router stops answering pings, app in use: never a rejoin", not b.radio.stops)
+
+DAY = 24 * 60 * MIN
+b = Brain(pings=False)
+b.run(30 * MIN)
+b.lose_wifi(5 * MIN)
+b.run(30 * MIN)
+check("silent router restarts: online again, and the work after the join runs (%d)" % len(b.ups),
+      b.reachable() and len(b.ups) == 1)
+b = Brain()
+b.run(10 * MIN)
+b.radio.pings = False
+b.run(DAY)
+check("router answered once, then never again, link fine, no app, 24 h: %d rejoins (<= 9)" % len(b.radio.stops),
+      len(b.radio.stops) <= 9)
+n = len(b.radio.stops)
+b.run(DAY)
+check("... the next day: %d (<= 4)" % (len(b.radio.stops) - n), len(b.radio.stops) - n <= 4)
+check("... one event in the two days", len(b.events) == 1)
+b = Brain(pings=False)
+b.run(DAY, app_every=60)
+check("silent router, the product fetches data every minute, 24 h: %s (at most one, in the first minute)"
+      % [round(t) for t in b.radio.stops], len(b.radio.stops) <= 1 and all(t < MIN for t in b.radio.stops))
+b = Brain(pings=False)
+b.run(DAY, app_every=3 * 60 * MIN)
+check("silent router, traffic every 3 h: %d rejoins in 24 h (<= 6)" % len(b.radio.stops), len(b.radio.stops) <= 6)
+b.radio.deaf, b.radio.cure = True, 1
+t0 = clock.t
+back = b.run(DAY, until=b.reachable)
+check("... and a link that really dies later is rescued (%.1f h, <= 6.2 h)" % ((clock.t - t0) / 3600),
+      back and clock.t - t0 <= 6.2 * 3600)
+b = Brain(pings=False)
+b.run(3 * MIN)                                      # both rejoins done, the work after them still waits
+n = len(b.ups)
+b.request()
+b.run(1)
+check("silent router: proof of traffic runs the work that waited, once", n == 0 and len(b.ups) == 1)
+b.request()
+b.run(MIN)
+check("... and not again", len(b.ups) == 1)
 
 # 5. healthy link, and weak ones
 b = Brain()

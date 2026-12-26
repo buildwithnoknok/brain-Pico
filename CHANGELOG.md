@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.113, noknok_rpc 0.10.1, noknok_feeds 0.3.2 - 2026-12-26
+
+- DEV-387, DEV-238 - two faults of 0.112 with routers that do not answer pings, found in the review before it was merged.
+  **The work after a join is no longer lost:** after a router restart the brain was online, but never fetched the time and never marked
+  the daily update check. **No endless rejoins on a good link:** when a router stopped answering pings, the brain left the WiFi
+  for about 4 s every 15 minutes, 98 times a day; now 5 times in the first half hour, then once every 6 hours. Answers to a
+  product's fetches and from the time server now also count as a working link, not only requests from the app.
+  Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain. Breaking: no.
+
 ## code.py 0.112, noknok_rpc 0.10.0 - 2026-12-26
 
 - DEV-387, DEV-238 - **a brain whose WiFi says "connected" but passes no traffic recovers by itself.** Until now it looked dead in

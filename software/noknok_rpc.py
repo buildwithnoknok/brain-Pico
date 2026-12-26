@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.10.0"   # 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.10.1"   # 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -141,8 +141,10 @@ DEAF_PING_S      = 5        # after a missed ping: the next one this soon, not L
                             # Never under 3 s: a ping on the ESP32 needs 2 s to clean up
 DEAF_WAIT_S      = 60       # shortest pause between two rejoins of a dead link, doubled each time
 DEAF_WAIT_MAX_S  = 900      # ... up to this
-DEAF_BLIND_MAX   = 2        # a router that never answered a ping may simply not answer pings:
-                            # this many rejoins, then no more until it answers one
+DEAF_ROW_MAX     = 5        # this many rejoins without a ping answer, then only one per DEAF_LATE_S:
+DEAF_LATE_S      = 21600    # the router may have stopped answering pings while the link is fine
+DEAF_BLIND_MAX   = 2        # the same limit for a router that never answered a ping. After it, one per
+                            # DEAF_LATE_S only if something got through since the last rejoin
 
 
 class BodyTooLarge(Exception):
@@ -425,6 +427,7 @@ def _safe_server_class():
                 handler = self._find_handler(request.method, request.path)
                 response = self._handle_request(request, handler)
                 _poll_stats["req"] += 1
+                link_alive()
                 if served:
                     _poll_stats["reused"] += 1
                 if response is None:
@@ -691,11 +694,11 @@ _link     = {"ssid": None, "password": None, "next": 0.0, "was_up": True,
              "drops": 0, "rejoins": 0, "port": 80, "backoff": LINK_CHECK_S,
              "retry_at": 0.0, "on_up": None, "gw_miss": 0, "gw_ok": 0,
              "kicked": -60.0, "last_err": None,     # DEV-418: time and error of the last attempt
-             # DEV-387: network these are about / its router ever answered / pings missed in a row /
-             # requests at the first miss / a request came in meanwhile / rejoins of a dead link:
-             # since boot, in a row, not before / on_up and event still to do
-             "net": None, "seen": False, "miss": 0, "reqs": 0, "heard": False,
-             "dead": 0, "dead_row": 0, "dead_next": 0.0, "owed": False, "told": False}
+             # DEV-387: network these are about / its router answers pings / pings missed in a row /
+             # link_alive() calls: all, at the first miss, at the last rejoin / traffic without ping answers /
+             # rejoins of a dead link: since boot, in a row, time of the last, pause / on_up still to do, event written
+             "net": None, "seen": False, "miss": 0, "alive": 0, "alive0": 0, "alive1": 0, "heard": False,
+             "dead": 0, "dead_row": 0, "dead_at": 0.0, "dead_wait": 0, "owed": False, "told": False}
 on_event = None             # DEV-238: fn(text), writes a line of the event history (code.py: event)
 link_hook = None            # DEV-418: fn() -> bool, called before every link check; False = remove it
 
@@ -743,6 +746,14 @@ def _ping_gateway():
     _link["gw_ok" if t is not None else "gw_miss"] += 1
     return t
 
+def link_alive():
+    """Something came back over the home WiFi (a request, a fetch, the time): the link works, whatever
+    the router pings say. Runs the work after a join that waited for a sign of life."""
+    _link["alive"] += 1
+    if _link["owed"] and _link["was_up"]:
+        _link["owed"] = False
+        defer(_link["on_up"])
+
 def _tell(text):
     """One line for the event history, written after this service pass."""
     _link["told"] = True
@@ -756,41 +767,42 @@ def _check_deaf(now, t):
     of _watch_link() does the rest. Leaving comes first because connect() does nothing while the radio
     still says "connected". It costs the product at most 0.5 s, once per rejoin; the kick is a later pass.
 
-    Not every router answers pings. So: a request that came in meanwhile proves that the link
-    works, and a router that never answered gets DEAF_BLIND_MAX rejoins, not more."""
+    Not every router answers pings, and each needless rejoin is about 4 s offline. So any other traffic
+    counts as proof (link_alive()), and rejoins that change nothing get rare (DEAF_ROW_MAX, DEAF_BLIND_MAX)."""
     k = _link
     if k["net"] != k["ssid"]:                       # first look, or another network since (DEV-418)
-        k.update(net=k["ssid"], seen=False, heard=False, dead_row=0, dead_next=0.0,
-                 told=False, miss=0 if t is not None else min(k["miss"], 1))
+        k.update(net=k["ssid"], seen=False, heard=False, dead_row=0, told=False,
+                 miss=0 if t is not None else min(k["miss"], 1))
     if t is not None:
         if k["dead_row"]:
             text = "[WIFI] the router answers again after %d rejoin(s) of a dead link" % k["dead_row"]
             _logfn(text) if k["told"] else _tell(text)
-        k.update(seen=True, heard=False, dead_row=0, dead_next=0.0, told=False)
-        if k["owed"]:
-            k["owed"] = False
-            defer(k["on_up"])
+        k.update(seen=True, heard=False, dead_row=0, told=False)
+        link_alive()
         return
     if not k["miss"]:
         return                                      # no router address: nothing to judge by
     if k["miss"] == 1:
-        k["reqs"] = _poll_stats["req"]
+        k["alive0"] = k["alive"]
     if k["miss"] < DEAF_PINGS:
         if not k["heard"]:
             k["next"] = now + DEAF_PING_S
         return
-    if _poll_stats["req"] != k["reqs"]:             # the app got through: the router is just silent
+    if k["alive"] != k["alive0"]:                   # something got through: the router is just silent
         k.update(seen=False, heard=True, miss=0)    # and from here on the pings stay LINK_CHECK_S apart
         return
-    if now < k["dead_next"] or (not k["seen"] and k["dead_row"] >= DEAF_BLIND_MAX):
-        return
+    if k["dead_row"]:
+        late = k["dead_row"] >= (DEAF_ROW_MAX if k["seen"] else DEAF_BLIND_MAX)
+        if late and not k["seen"] and k["alive"] == k["alive1"]:
+            return
+        if now < k["dead_at"] + (DEAF_LATE_S if late else k["dead_wait"]):
+            return
     k["dead"] += 1
     k["drops"] += 1
     wait = min(DEAF_WAIT_MAX_S, DEAF_WAIT_S * 2 ** min(k["dead_row"], 8))
     k["dead_row"] += 1
-    k["dead_next"] = now + wait
-    _logfn("[wifi] link DEAD - no router reply to %d pings - rejoin (%d in a row, next in %d s at the "
-           "earliest)" % (k["miss"], k["dead_row"], wait))
+    k.update(dead_at=now, dead_wait=wait, alive1=k["alive"])
+    _logfn("[wifi] link DEAD - no router reply to %d pings - rejoin (%d in a row)" % (k["miss"], k["dead_row"]))
     if k["seen"] and not k["told"]:     # a router that may just be silent: that would be a write per start
         _tell("[WIFI] connected, but no answer from the router - joining again")
     k["miss"] = 0
@@ -821,9 +833,10 @@ def _link_up(how):
     if _carrier is None or _carrier.server is None:
         _restart_http()                     # first time online, or after a drop
     if back and _link["on_up"] is not None:
-        if _link["dead_row"] and t is None:
-            _link["owed"] = True            # still dead: its NTP would only hold the product up
+        if t is None and _link["dead_row"] and time.monotonic() < _link["dead_at"] + DEAF_WAIT_S:
+            _link["owed"] = True            # our own rejoin, no answer: its NTP could hold the product up
         else:
+            _link["owed"] = False
             defer(_link["on_up"])
     if back:
         _check_deaf(time.monotonic(), t)
