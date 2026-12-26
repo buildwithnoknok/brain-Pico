@@ -16,7 +16,10 @@
 #   switch      while switch() checks the slot, before the restart
 #   first start 0 to 2 s after that restart: boot ROM and start of the new image
 #   trial       the new image tests itself, not confirmed yet
-#   confirm     aimed at confirm() itself; goes on until 3 cuts are proven inside
+#   confirm     aimed at confirm() itself. The console goes silent before the brain dies, so the aim follows the result:
+#               the new version came back = confirm() was done, cut earlier; the old one = cut later. Ends when both came
+#               and --each more cuts were made around that edge.
+# --only confirm   (or other phases) makes just the missing ones.
 #
 # A cut: the plug goes off first and must say so (the brain lives on from the USB), then uhubctl switches ALL USB ports
 # of the Pi off: that is the moment. 8 s off, plug on, 1 s later USB on. It counts only when the brain does not answer a
@@ -39,6 +42,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 import bench_brain_update as b          # noqa: E402
 
 OFF_S = 8
+PHASES = ("download", "retry", "write", "switch", "start", "trial", "confirm")
 SWITCH, INSTALLED, CHECKED = b"[upd] switch", b"restarting to test it", b"[upd] downloaded and checked"
 SLOT_FILE = "/data/qa_slot.txt"
 PUT = "import noknok as nk\nprint('PUT', nk.write_atomic(%r, %r))\n"
@@ -61,7 +65,7 @@ print('<W>')
 while True:
     for i, x in enumerate(k): dualbank.flash(x, offset=i * 4096)
 """
-CONFIRM = "import time, dualbank\nprint('<A>')\ntime.sleep(%f)\nprint('<B>')\ntime.sleep(0.01)\ndualbank.confirm()\nprint('<E>')\nwhile True: time.sleep(1)\n"
+CONFIRM = "import time, dualbank\nprint('<A>')\ntime.sleep(%f)\nprint('<B>')\ntime.sleep(0.01)\nt = time.monotonic_ns()\ndualbank.confirm()\nprint('<E>', (time.monotonic_ns() - t) // 1000000, 'ms')\nwhile True: time.sleep(1)\n"
 
 
 def say(text):
@@ -290,19 +294,36 @@ class Test:
         seen.sort()
         return seen[1], max(0.05, seen[2] - seen[0])
 
-    def confirm(self, wait):
+    def confirming(self, wait):
+        """The new version runs, not confirmed, and calls confirm() `wait` seconds after <A>. (console, position of <A>)"""
         self.quiet_base()
         self.r.load("good.bin")
         self.con = con = self.r.console("confirm")
         self.need(b.TRIAL, 60, con.restart())
         b.stop_program(con)                 # it runs, not confirmed; 45 s from its start on
-        self.p.arm()
+        if wait:
+            self.p.arm()
         at = con.mark()
         con.ser.write((CONFIRM % max(0.02, wait)).encode() + b"\x04")
-        at = self.need(b"<A>", 10, at)
+        return con, self.need(b"<A>", 10, at)
+
+    def confirm_time(self):
+        """How long confirm() takes, without a cut (ms)."""
+        con, at = self.confirming(0)
+        self.need(b" ms", 10, self.need(b"<E>", 10, at))
+        ms = int(re.search(rb"<E> (\d+) ms", con.buf[at:]).group(1))
+        con.close()
+        return ms
+
+    def confirm(self, wait):
+        con, at = self.confirming(wait)
         c = self.p.cut(con)
-        where = "after" if self.seen(b"<E>", at, c[2]) else "inside" if self.seen(b"<B>", at, c[2]) else "before"
-        return c, where, {"after": [self.r.good], "before": [self.r.base], "inside": self.both}[where]
+        begun, done = self.seen(b"<B>", at, c[2]), self.seen(b"<E>", at, c[2])
+        self.judge("confirm", c, "%.3f s, console: %s" % (wait, "done" if done else "begun" if begun else "not yet"),
+                   [self.r.good] if done else self.both)
+        new = self.came == "noknok-" + self.r.good
+        # begun, and the old version is back: the power went while confirm() ran
+        return new, begun and not new
 
     # -- after the cut -----------------------------------------------------------------------------------------------
     @property
@@ -350,7 +371,7 @@ class Test:
     def offline(self, since):
         """Does the brain itself say that it cannot join the WiFi (rejoin lines, none of them a success)?"""
         text = self.con.buf[since:]
-        return text.rfind(b"[wifi] rejoin attempt") > max(text.rfind(b"[wifi] joined"), text.rfind(b"[wifi] Connected"))
+        return text.rfind(b"[wifi] rejoin attempt") > max(text.rfind(b"[wifi] joined"), text.rfind(b"[wifi] rejoined"), text.rfind(b"[wifi] Connected"))
 
     def product_runs(self):
         """Stop the program: does the message come from product.py?"""
@@ -380,6 +401,7 @@ class Test:
             why.append("the product does not run")
         self.con.close()
         s, old = self.r.look(), self.before
+        self.came = s["me"][1]
         if s["me"][1] not in ["noknok-" + v for v in want] or s["me"][2] != "confirmed":
             why.append("%s runs, allowed %s" % (s["me"], want))
         for k in sorted(set(old["keep"]) | set(s["keep"])):
@@ -431,7 +453,9 @@ class Test:
 
     def run(self):
         n = self.a.each
-        for name in ("download", "retry", "write", "switch", "start", "trial"):
+        for name in PHASES[:-1]:
+            if name not in self.a.only:
+                continue
             if name == "retry" and not hasattr(b.Web, "drops"):
                 continue                    # a tools/bench without DEV-458
             for i in range(n):
@@ -439,23 +463,23 @@ class Test:
                     c, note, want = getattr(self, name)(i, n)
                     self.judge(name, c, note, want)
                 self.again(do)
-        wait, step = self.again(self.latency)
-        tally = {"before": 0, "inside": 0, "after": 0}
-        for i in range(3 * n):
-            if i >= n and tally["inside"] >= 3:
-                break
-
-            def aim():
-                c, where, want = self.confirm(wait + random.uniform(-step, step) / 2)
-                self.judge("confirm", c, where, want)
-                return where
-            where = self.again(aim)
-            tally[where] += 1
-            wait += {"before": -0.5, "after": 0.5, "inside": 0}[where] * step
-            step = max(0.02, step * 0.85)
-        say("confirm: %s; new tries that lost their WiFi: %d %s" % (tally, len(self.lost), sorted(set(self.lost))))
-        if tally["inside"] < 3:
-            raise b.Setup("only %d cuts inside confirm(), no verdict on that phase; the others are good" % tally["inside"])
+        if "confirm" not in self.a.only:
+            return
+        wait, _ = self.again(self.latency)
+        say("confirm() takes %d ms" % self.again(self.confirm_time))
+        step, got, inside, near = 0.1, [], 0, 0
+        while near < n:
+            if len(got) >= 4 * n:
+                raise b.Setup("the edge of confirm() was not found (%s), no verdict on that phase; the others are good" % got)
+            new, proven = self.again(lambda: self.confirm(wait))
+            near += len(set(got)) == 2                  # both results known before this cut: it is one around the edge
+            got.append("new" if new else "old")
+            inside += proven
+            if len(set(got)) == 2:
+                step = max(0.01, step / 2)
+            wait = max(0.02, wait + (step if new else -step))
+        say("confirm: %s, last aim %.3f s, step %.3f s, %d proven inside; new tries that lost their WiFi: %d %s" % (
+            " ".join(got), wait, step, inside, len(self.lost), sorted(set(self.lost))))
 
     word = "written-before-the-first-cut"
 
@@ -466,6 +490,7 @@ def main(argv=None):
     for k in ("--images", "--url", "--brain-ip", "--plug", "--plug-id"):
         ap.add_argument(k, required=True)
     ap.add_argument("--each", type=int, default=5)
+    ap.add_argument("--only", nargs="+", choices=PHASES, default=PHASES)
     ap.add_argument("--shared-log")
     ap.add_argument("--logs", default="update_cuts")
     a = ap.parse_args(argv)

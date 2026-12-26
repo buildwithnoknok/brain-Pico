@@ -22,7 +22,7 @@ class World:
     def __init__(self, **fault):
         self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
         self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
-        self.last = None
+        self.last, self.mute = None, False
         self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
 
     def tick(self, s):
@@ -37,7 +37,7 @@ class World:
         self.plan.sort(key=lambda x: x[0])
 
     def text(self, s):
-        return lambda: setattr(self, "buf", self.buf + s)
+        return lambda: None if self.mute else setattr(self, "buf", self.buf + s)
 
     def boot(self):
         self.born, self.gone, self.plan = self.now, True, []
@@ -165,7 +165,7 @@ class Con:
             def ok():
                 w.run, w.new = w.new[0], None
             w.at(s + 0.04, ok)
-            w.at(s + 0.08, w.text(b"<E>"))
+            w.at(s + 0.08, w.text(b"<E> 40 ms"))
         elif b"monotonic() - t" in d:
             w.plan = []
             w.buf += b"<A>"
@@ -231,7 +231,11 @@ class Power(u.Power):
         W.tick(0.1)
         was, W.usb = W.usb, on
         if not on:
+            if W.f.get("tail"):                         # the console goes first, the brain lives on for a moment
+                W.mute = True
+                W.tick(W.f["tail"])
             W.power()
+            W.mute = False
         elif not was:
             W.back()
 
@@ -268,12 +272,13 @@ b.stop_program = lambda con: W.plan.clear()
 fails = 0
 
 
-def case(name, what, want, cuts=None, **fault):
+def case(name, what, want, cuts=None, only=(), **fault):
     global W, fails
     W = World(**fault)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        u.main([what, "--images", ".", "--url", "http://x:1", "--brain-ip", "i", "--plug", "p", "--plug-id", "p"])
+        u.main([what, "--images", ".", "--url", "http://x:1", "--brain-ip", "i", "--plug", "p", "--plug-id", "p"]
+               + (["--only", *only] if only else []))
     t = out.getvalue()
     ok = want in t and W.plug and W.usb and (cuts is None or W.cuts == cuts)
     fails += not ok
@@ -287,7 +292,7 @@ for word in ("download", "retry", "write", "switch", "start", "trial"):
     if sum(" %s " % word in x and " ok " in x for x in t.splitlines()) != 5:
         fails += 1
         print("FAIL: not 5 good cuts in", word, "\n", t)
-for word in ("inside switch()", "not confirmed", "confirm     inside"):
+for word in ("inside switch()", "not confirmed", "confirm: ", "confirm() takes 40 ms"):
     if word not in t:
         fails += 1
         print("FAIL: never", word, "\n", t)
@@ -299,6 +304,15 @@ case("the product does not run", "run", "the product does not run", 12, bad_at=1
 case("a new image stays without its confirm", "run", "RESULT FAIL run after 20 good cuts", 21, keeps_trial=True)
 case("the plug does not answer: round repeated", "run", "RESULT PASS run", plug_gap=8)
 case("the new try loses its WiFi: safe, counted", "run", "new tries that lost their WiFi: 1", wifi_lost_at=2)
+t = case("the console dies 0.3 s before the brain", "run", "RESULT PASS run", only=["confirm"], tail=0.3)
+if "console: not yet" not in t or " old" not in t or " new" not in t or " download " in t:
+    fails += 1
+    print("FAIL: --only confirm\n", t)
+o = u.Test(None, None, None)
+o.con = type("C", (), {"buf": b"[wifi] rejoin attempt 1 (kick)\n[wifi] rejoined (attempt 2)"})
+if o.offline(0):
+    fails += 1
+    print("FAIL: rejoined counts as offline")
 u.random = type("R", (), {"random": staticmethod(lambda: 0.9), "uniform": staticmethod(u.random.uniform)})
 case("cut at the end hits the switch: old version, fine", "run", "RESULT PASS run", fell_at=5)
 case("fell back after an early cut: not fine", "run", "RESULT FAIL run after 1 good cuts", 2, fell_at=2)
