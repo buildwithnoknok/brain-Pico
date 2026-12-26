@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.6.1"   # 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.6.2"   # 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -402,6 +402,49 @@ def drive_broken():
     except UnicodeError as err:
         return "a file name is damaged: %r" % (err,)
     return None
+
+
+def _walk():
+    """(path, size) of every file, folders as (path, None). ValueError: too many to look at."""
+    todo, left = [("", 0)], 2000
+    while todo:
+        folder, depth = todo.pop()
+        if depth > 40:               # a damaged folder that contains itself
+            raise OSError(5, "folders without end")
+        for x in os.listdir(folder or "/"):
+            left -= 1
+            if left < 0:
+                raise ValueError
+            st = os.stat(folder + "/" + x)
+            if st[0] & 0x4000:
+                todo.append((folder + "/" + x, depth + 1))
+            else:
+                yield folder + "/" + x, st[6]
+
+
+def _look():
+    path = "/"
+    try:
+        st, need = os.statvfs("/"), 0
+        for path, size in _walk():
+            need += -(-size // st[0])
+        if need > st[2] - st[3]:
+            return "files lie on top of each other"
+        for path, size in _walk():
+            file_crc(path)
+    except OSError as err:           # 5, 19: FAT or flash; 2, 22: listed, but not there
+        return "%s: %r" % (path, err) if err.args and err.args[0] in (2, 5, 19, 22) else None
+    except UnicodeError as err:
+        return "a file name is damaged: %r" % (err,)
+    except (ValueError, MemoryError):   # cannot tell: no damage
+        return None
+    return None
+
+
+def drive_damaged():
+    """DEV-443: the reason when the drive's own tables are damaged, else None. Only reads: every folder and
+    every file, twice before it says so. Wrong content is not the drive's fault, nor is lost space."""
+    return _look() and _look()
 
 
 def _crc(data, crc=0):

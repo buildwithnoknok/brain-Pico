@@ -42,6 +42,17 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.107, noknok 1.58.2, noknok_install 1.6.2 - 2026-12-25
+
+- DEV-443 - **a damaged drive is repaired, not only the product on it.** After a power cut damaged the file table, the brain
+  downloaded its product again but the drive stayed damaged for good. Now, when the installed product is missing or damaged
+  and the brain is online, it reads the whole drive first. A file or folder that cannot be read, or files that lie on top
+  of each other, seen again after a restart: the drive is made new and the product downloaded. Wrong content or lost space
+  alone never does that. WiFi, pairing and app settings stay (they are not on the drive). Your own lines in `settings.toml` are
+  kept too (without comments); if they are longer than 1 KB the drive is not made new. Other files of your own on the
+  drive are lost. A power cut while the drive is made new is noticed and repaired. Only with the noknok program inside the
+  image. Checked in a simulation with a power cut at every step, not yet on a brain. Breaking: no.
+
 ## code.py 0.106, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
 
 - DEV-415 - **a loose plug no longer leaves the brain dark.** A second reset or a short power dip in the first second of a

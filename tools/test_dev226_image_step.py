@@ -74,6 +74,8 @@ bank = None
 MODE = {"crash": False, "wifi": True, "gone": None, "blind": False}
 im = types.ModuleType("noknok_image")
 im.FROZEN, im.MODULES, im.SETTINGS = True, (), ""
+import noknok_install              # noqa: E402
+noknok_install.drive_damaged = lambda: None     # DEV-443: not the drive of this computer
 sys.modules["noknok_image"] = im
 db = types.ModuleType("dualbank")
 for f in ("flash", "switch", "confirm", "info"):

@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.107 (Sam): DEV-443 - images: a drive with damaged tables is found by reading all of it (only while the product is
+#   missing) and made new; own lines in settings.toml survive that.
 # v0.106 (Sam): DEV-415 - images: a second reset or a power dip in the first second no longer opens safe mode (CircuitPython
 #   patch, no change here)
 # v0.105 (Sam): DEV-428 - Pico image: the protected setup hotspot announces WPA2 only (WiFi driver patch, no change here)
@@ -727,7 +729,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.106"
+CODE_VERSION = "0.107"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1425,6 +1427,16 @@ def product_script_path(creds=None):
             pass
     return None
 
+def _ask_install(name, *args):
+    """Call one function of noknok_install without keeping the module in memory."""
+    loaded = "noknok_install" in sys.modules
+    import noknok_install as ni
+    try:
+        return getattr(ni, name)(*args)
+    finally:
+        if not loaded:
+            sys.modules.pop("noknok_install", None)
+
 _slot_seen = None                    # DEV-437: (slot, checksum, damaged) of this start's check
 
 def _slot_damaged(rec):
@@ -1437,11 +1449,7 @@ def _slot_damaged(rec):
     if _slot_seen is None or _slot_seen[:2] != key:
         why = None
         if key[1] and nk.own_image() and not nk.usb_drive_visible() and str(nk.env("NOKNOK_SLOT_CHECK", "1")).strip() != "0":
-            loaded = "noknok_install" in sys.modules
-            import noknok_install as ni
-            why = ni.damaged(rec)
-            if not loaded:
-                sys.modules.pop("noknok_install", None)
+            why = _ask_install("damaged", rec)
         _slot_seen = key + (why is not None,)
         if why:
             log("[boot] product: %s - it is downloaded again" % why)
@@ -3935,25 +3943,96 @@ def _drive_mark(value=None):
 
 def _drive_boot():
     """At every start: did a started format happen? A new drive has no /data. A power cut before it
-    does not use up the one try, but two formats without effect are the end (no loop on worn-out flash)."""
+    does not use up the one try, but two formats without effect are the end (no loop on worn-out flash).
+    DEV-443: a cut DURING it can also leave no /data, but then the new drive is not clean."""
     if _drive_mark() == DRIVE_FORMAT_2:
         _drive_mark(DRIVE_RENEWED)
     elif _drive_mark() == DRIVE_FORMAT:
         try:
             os.stat(nk.DATA_DIR)
-            _drive_mark(DRIVE_SEEN_2)
+            new = False
         except OSError:
-            _drive_mark(DRIVE_RENEWED)
+            new = not _ask_install("drive_damaged")
+        _drive_mark(DRIVE_RENEWED if new else DRIVE_SEEN_2)
 
 def _drive_ok():
     """An install succeeded: forget the fault and the waiting time."""
     _drive_mark(0)
     _setup_rounds(0)
 
+OWN_SETTINGS_MAX = 1024
+
+def _own_settings():
+    """The lines of settings.toml without comments, "" when they are the image's default (or unreadable)."""
+    import noknok_image as im
+    def lines(text):
+        return "\n".join(x.strip() for x in text.split("\n") if x.strip() and x.strip()[0] != "#")
+    try:
+        with open("settings.toml", "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return ""
+    text = lines(str(data, "utf-8"))              # UnicodeError (a ValueError): the caller decides
+    return "" if text == lines(im.SETTINGS) else text
+
+def _keep_settings():
+    """Before the drive is made new: a maker's own settings go to the Store. False = they cannot be kept."""
+    try:
+        text = _own_settings()
+    except ValueError:
+        return False
+    if not text:                                  # a copy of an earlier try stays
+        return True
+    if len(text) <= OWN_SETTINGS_MAX and nk.store().set(nk.OWN_SETTINGS_KEY, text):
+        return True
+    nk.store().delete(nk.OWN_SETTINGS_KEY)
+    return False
+
+def _settings_back():
+    """After that: write them back and restart (boot.py reads them). The copy may hold a password, so it
+    is deleted as soon as the file is right. On a drive that is still damaged nothing is written."""
+    text = nk.store().get(nk.OWN_SETTINGS_KEY)
+    if not text or not nk.own_image() or nk.usb_drive_visible():
+        return
+    try:
+        fresh = bool(text.strip()) and not _own_settings()
+        if fresh:
+            if _ask_install("drive_damaged"):
+                return
+            nk.write_atomic("settings.toml", text + "\n")
+            if _own_settings() != text:
+                return
+        # Blank it in place first: a shorter record would leave its end readable behind it until scrub().
+        nk.store().set(nk.OWN_SETTINGS_KEY, " " * len(json.dumps(text).encode()))
+        if not nk.store().delete(nk.OWN_SETTINGS_KEY):
+            return
+        nk.store().scrub()
+    except (OSError, ValueError) as e:
+        log(f"[fs] own settings not written back: {e!r}")
+        return
+    if fresh:
+        event("[FS] own settings written back - restarting")
+        _release_conductor()
+        nk.hard_reset()
+
+def _check_damage():
+    """DEV-443: online, and there is no product to run: is it the drive? The download could succeed on a
+    damaged drive and leave it like that for good. Restarts when it is (first look), or makes it new."""
+    if not nk.own_image() or nk.usb_drive_visible() or product_script_exists() or _drive_mark() == DRIVE_RENEWED:
+        return
+    why = _ask_install("drive_damaged")
+    if why:
+        log("[fs] the drive is damaged: %s" % why)
+        _renew_drive("drive damaged, " + why)
+        if _drive_seen_now:
+            _release_conductor()
+            time.sleep(0.5)
+            nk.hard_reset()
+
 def _renew_drive(why, before=None):
     """The drive is broken. Format it and restart (before() runs right before it), or return False when
-    that is not allowed: see above, or brain software on the drive, drive open to a PC, or no copy of
-    the WiFi data in the Store."""
+    that is not allowed: see above, or brain software on the drive, drive open to a PC, no copy of
+    the WiFi data in the Store, or a maker's own settings that do not fit there."""
     global _drive_seen_now
     if not nk.own_image() or nk.usb_drive_visible() or product_script_exists():
         return False
@@ -3967,6 +4046,9 @@ def _renew_drive(why, before=None):
             event("[FS] %s - looking again after a restart" % why)
         return False
     if _drive_seen_now:                  # still the start that saw it first
+        return False
+    if not _keep_settings():
+        log("[fs] drive not made new: the own lines in settings.toml cannot be kept")
         return False
     if before is not None:
         before()
@@ -5317,6 +5399,8 @@ def _main():
     if not _heal_writes(probe=True):     # DEV-408: the line above is the setting, this is the test
         log("[fs] but saving is REFUSED: %s" % _fs_fault)
     nk.clean_tmp()
+    if not _tls_run:
+        _settings_back()                 # DEV-443: the drive was made new
     _report_pin_config()                 # DEV-74: pins come only from settings.toml
 
     creds = load_wifi_credentials()
@@ -5389,6 +5473,9 @@ def _main():
             sync_time_ntp(socketpool.SocketPool(wifi.radio))
         except Exception as e:
             log(f"[ntp] setup error (ignored): {e}")
+
+        if not _tls_run:
+            _check_damage()              # DEV-443: before anything is downloaded
 
         if _release_got() and _image_wanted():   # DEV-226: the last part of a release, no Conductor yet
             _need_tls_run("brain software")
