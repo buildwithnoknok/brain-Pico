@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.121 (Sue): DEV-210 - lost settings stay lost until a restore or a reset; a restore leaves keys touched since alone (`kept`).
 # v0.120 (Sue): review DEV-210 - a restore before the product declared its settings is "rejected" (try again), not "not_lost".
 # v0.119 (Sue): DEV-210 / DEV-217 - settings.get / set / reset also reply origin, epoch, gen; settings.set `restore: true`
 #   is applied only while the settings are lost.
@@ -752,7 +753,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.120"
+CODE_VERSION = "0.121"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2088,15 +2089,19 @@ def _h_settings_set(args, msg):
     values = args.get("values")
     if not isinstance(values, dict):
         raise rpc.RpcError("values must be an object")
-    if args.get("restore") and (scope != "product" or (s.all() and _settings_state()["origin"] != "lost")):
-        # DEV-217: somebody changed a value since, or another phone was first: nothing is overwritten
+    restore = bool(args.get("restore"))
+    if restore and (scope != "product" or (s.all() and _settings_state()["origin"] != "lost")):
+        # DEV-217: another phone was first, or nothing was lost: nothing is overwritten
         return _with_origin(scope, {"ok": False, "error": "not_lost", "scope": scope, "changed": {},
                                     "rejected": {}, "values": s.all(), "seq": s.seq})
-    changed, rejected = s.apply_remote(values)
+    kept = [k for k in s.touched() if k in values] if restore else []
+    changed, rejected = s.apply_remote(values, restore)
     log("[rpc] settings.set %s: changed=%s rejected=%s" % (scope, changed, rejected))
     out = {"scope": scope, "changed": changed, "rejected": rejected,
            "values": s.all(), "seq": s.seq}
-    if rejected and not changed:
+    if restore:
+        out["kept"] = kept                  # touched since the loss, not put back
+    if rejected and not changed and not (restore and s.state()["origin"] == "stored"):
         out["ok"] = False
         out["error"] = "rejected"
     return _with_origin(scope, out)

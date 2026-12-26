@@ -7,7 +7,8 @@
 #   installed - after an install, also when the product only declares its defaults
 #   stored    - after a change by the knob, the app or a reset; same epoch, gen goes up with every write
 #   lost      - the Store was wiped (power cut during a save): said at once, no write only for that, still said
-#               after more restarts, until somebody changes a value or the app puts them back
+#               after more restarts, until a restore or a reset. Keys touched since (device or app, also with the
+#               default value) are remembered and saved with the values; a restore leaves them alone.
 #   none      - not set up, no product, or a product without settings
 # Run from the repo root:   python -I tools/test_dev210_settings_state.py
 import os
@@ -105,16 +106,36 @@ check("  ...one write, not two", Nvm.writes == 1, Nvm.writes)
 check("still lost after two more restarts", boot().state()["origin"] == boot().state()["origin"] == "lost")
 s = nk.settings(); s.apply_remote({"nonsense": 1})
 check("a request that puts nothing back leaves it", s.state()["origin"] == "lost")
-s.apply_remote({"brightness": 200, "on": True}); wait(s)
+s.apply_remote({"brightness": 200, "on": True}, restore=True); wait(s)
 check("the app puts the values back: stored, also after a restart",
       s.state()["origin"] == "stored" and boot().state()["origin"] == "stored" and nk.settings().get("brightness") == 200)
 wipe(); s = boot(); wait(s); Nvm.writes = 0
-s.apply_remote(dict(DEFS)); wait(s)
+s.apply_remote(dict(DEFS), restore=True); wait(s)
 check("values put back equal the defaults: stored, no write for it", s.state()["origin"] == "stored" and Nvm.writes == 0)
-wipe(); s = boot(); wait(s); s.set("brightness", 7); wait(s)
-check("a knob change after the loss: stored, the app must not overwrite it", boot().state()["origin"] == "stored")
-wipe(); s = boot(); wait(s); s.reset(); wait(s)
-check("settings.reset after the loss: not lost", boot().state()["origin"] == "stored")
+wipe(); s = boot(); wait(s); Nvm.writes = 0; s.set("brightness", 7); wait(s)
+check("a knob change after the loss: still lost, one normal save", s.state()["origin"] == "lost" and Nvm.writes == 1, Nvm.writes)
+s = boot()
+check("  ...value and touched key are both there after a restart", (s.state()["origin"], s.get("brightness"), s.touched())
+      == ("lost", 7, ["brightness"]), (s.state(), s.touched()))
+s.apply_remote({"brightness": 200, "on": False}, restore=True); wait(s); s = boot()
+check("  ...a restore puts back only the others and ends lost, also after a restart",
+      (s.state()["origin"], s.all(), s.touched()) == ("stored", {"brightness": 7, "on": False}, []), (s.state(), s.all()))
+wipe(); s = boot(); wait(s); Nvm.writes = 0
+r = s.set("brightness", DEFS["brightness"]); wait(s); n = Nvm.writes; s.set("brightness", DEFS["brightness"]); wait(s)
+check("the default chosen on purpose counts as touched; one save, not one per press", r is False and n == Nvm.writes == 1, (n, Nvm.writes))
+check("  ...also after a restart", boot().touched() == ["brightness"], nk.settings().touched())
+wipe(); s = boot(); wait(s); Nvm.writes = 0; s.set("brightness", 7); s.set("on", False); s.set("brightness", 8); wait(s)
+check("several touches close together: still one save", Nvm.writes == 1 and boot().touched() == ["brightness", "on"], Nvm.writes)
+wipe(); s = boot(); wait(s); s.set("brightness", 7); s = boot()
+check("cut before the save: value and touched key are gone together", s.get("brightness") == 120 and s.touched() == [], s.touched())
+wipe(); s = boot(); wait(s); s.set("nonsense" * 9, 1); s.set("brightness", "x"); s.apply_remote({"on": 3, "nope": 1})
+check("refused values do not count as touched", s.touched() == [], s.touched())
+s = boot(); wait(s); s.set("brightness", 7); wait(s); nk.install_defaults("clock", DEFS)
+check("installed again after the loss: not lost, nothing touched", boot().state()["origin"] != "lost" and nk.settings().touched() == [])
+s = nk.settings(); s.set("brightness", 50); s.set("brightness", 50)
+check("not lost: nothing is remembered", s.touched() == [])
+wipe(); s = boot(); wait(s); s.set("brightness", 7); wait(s); s.reset(); wait(s)
+check("settings.reset after the loss: not lost, nothing touched", boot().state()["origin"] == "stored" and nk.settings().touched() == [])
 wipe(); s = boot(); wait(s); s.set("brightness", 9); nk.store().set("events", ["x"])
 check("cut between a change and its save: still lost, defaults", boot().state()["origin"] == "lost" and nk.settings().get("brightness") == 120)
 
@@ -170,9 +191,27 @@ r = put({"restore": True, "values": {"brightness": 200}}, {})
 check("restore before the product declared its settings: rejected, the app tries again", r["error"] == "rejected", r)
 check("  ...and lost once it has", s.defaults(DEFS).state()["origin"] == "lost")
 wipe(); s = boot(); s.set("brightness", 7)
-r = put({"restore": True, "values": {"brightness": 200}}, {})
-check("knob turned after the loss, not saved yet: not_lost, the knob's value stays",
-      r["error"] == "not_lost" and s.get("brightness") == 7 and r["values"]["brightness"] == 7, r)
+r = put({"restore": True, "values": {"brightness": 200, "on": False}}, {})
+check("knob turned after the loss, not saved yet: its value stays, the rest comes back, not lost",
+      "error" not in r and r["values"] == {"brightness": 7, "on": False} and r["kept"] == ["brightness"] and r["origin"] == "stored", r)
+wipe(); s = boot()
+r = put({"values": {"brightness": 7}}, {})
+check("a normal settings.set after the loss: applied, still lost", r["changed"] == {"brightness": 7} and r["origin"] == "lost", r)
+r = put({"values": {"on": True}}, {})
+check("  ...the default sent by the app counts as touched too", r["origin"] == "lost" and s.touched() == ["brightness", "on"], s.touched())
+r = put({"restore": True, "values": {"brightness": 200, "on": False}}, {})
+check("a restore with nothing left to put back ends lost", r.get("ok") is not False and r["origin"] == "stored" and r["changed"] == {}
+      and r["values"] == {"brightness": 7, "on": True} and r["kept"] == ["brightness", "on"], r)
+r = put({"restore": True, "values": {"on": False}}, {})
+check("  ...the next restore: not_lost", r["error"] == "not_lost" and s.get("on") is True, r)
+wipe(); s = boot()
+r = put({"restore": True, "values": {"on": True, "gone": 1}}, {})
+check("a restore with a default and a refused value: not an error, lost ends", r.get("ok") is not False and r["origin"] == "stored"
+      and list(r["rejected"]) == ["gone"], r)
+wipe(); s = boot(); put({"values": {"on": True}}, {})
+r = put({"restore": True, "values": {"gone": 1}}, {})
+check("a restore with only refused values: rejected, still lost, touched kept", (r["error"], r["origin"], s.touched())
+      == ("rejected", "lost", ["on"]), r)
 wipe(); s = boot(); r = put({"restore": True, "values": dict(DEFS)}, {})
 check("restore of values equal to the defaults ends lost", r["origin"] == "stored" and r["changed"] == {}, r)
 r = put({"values": {"brightness": 9}}, {})

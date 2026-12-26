@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.121, noknok 1.61.0 - 2026-12-26
+
+- DEV-210 - **one press on the device no longer costs the customer the rest of the lost settings.** After a power cut wiped the
+  settings, `origin` now stays `lost` until a restore or a reset. The brain remembers which settings were touched since, on the device or in
+  the app, also when the chosen value equals the default, and a restore (`settings.set` with `restore: true`) puts back only the
+  others; the reply names the ones it left alone in `kept`. The list is part of the settings record and saved with the values.
+  A restore ends `lost` also when nothing was left to put back. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (`lost` is not on any released brain yet).
+
 ## code.py 0.120, noknok 1.60.1 - 2026-12-26
 
 - DEV-359 - a USB module that comes back as its app instead of in its bootloader is asked for its read protection again before the visit
