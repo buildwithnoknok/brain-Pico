@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.110, ESP32-S3 image - 2026-12-26
+
+- DEV-447 - **ESP32-S3: our WiFi patch no longer ignores a corrected password.** `wifi.radio.connect(timeout=...)` still
+  returns at its time limit and lets the join finish in the background. New: the next `connect()` stops a join that is still
+  running and uses its own network and password; before, the radio kept the old ones. The same goes for a router that never
+  gives an address. A `connect()` with the same data now also starts the join again instead of leaving the running one alone.
+  `connect()` without a time limit is unchanged. Test with the real code and a simulated radio: `tools/wifi_connect`.
+  Not yet on a brain. Breaking: no.
+
 ## code.py 0.109, noknok 1.58.4, images with two slots (Pico 2 W, ESP32-S3) - 2026-12-25
 
 - DEV-415 - **an official CircuitPython option replaces our own patch for the loose-plug fault (0.106).**
