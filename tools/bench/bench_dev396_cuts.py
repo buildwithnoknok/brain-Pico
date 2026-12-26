@@ -12,7 +12,15 @@
 #        --plug-id <shellyplugmg3-...> [--rounds 5]
 # --repair (DEV-437, two-slot image only): after every cut the product must also START again without a
 # person (console line "product.py present"), whatever the cut damaged. Prints which repairs were needed.
-# Needs NOKNOK_APP_CONTROLS = 1 (controls_flag.py). `where` cycles: during the manifest download, during the
+# --plug-only: the console cable is data-only (5 V contact covered), so the plug alone switches the brain off.
+# uhubctl is never called. Two Picos on one Pi: the port name (by-id) picks the brain, the other one keeps running.
+# --idle N: N cuts while the product runs, before the installs (--rounds 0 = only these). Each one must be a real
+# power loss: the console port goes away, the brain's clock starts again and the slot is still confirmed.
+# The first cut that is not a real power loss stops the test.
+# --console: order the product switch over the USB console (the same Store entry the /rpc op makes) instead of /rpc:
+# for a brain that is paired with a phone, which refuses unsigned requests. The pairing is not touched.
+# The WiFi of the Pi or the plug may drop: a round waits up to 20 minutes for the network before it counts.
+# Without --console it needs NOKNOK_APP_CONTROLS = 1 (controls_flag.py). `where` cycles: during the manifest download, during the
 # file downloads, right after a file was written. Console log of every round in ./cuts/.
 import argparse, json, os, random, subprocess, sys, threading, time, urllib.request
 import serial
@@ -22,7 +30,12 @@ for k in ("--brain", "--port", "--plug", "--plug-id"):
     ap.add_argument(k, required=True)
 ap.add_argument("--rounds", type=int, default=5, help="cuts per place")
 ap.add_argument("--repair", action="store_true", help="the product must start again by itself")
+ap.add_argument("--plug-only", action="store_true", help="data-only console cable: no uhubctl")
+ap.add_argument("--console", action="store_true", help="order over the console, not over /rpc")
+ap.add_argument("--idle", type=int, default=0, help="cuts while the product runs, before the installs")
 a = ap.parse_args()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+USB = ["true"] if a.plug_only else ["/usr/sbin/uhubctl", "-l", "2", "-a"]
 RUNS = b"product.py present"
 REPAIRS = (b"it is downloaded again", b"drive made new", b"nobody is setting up", b"default settings written")
 POC = "https://raw.githubusercontent.com/buildwithnoknok/poc/main/"
@@ -51,7 +64,7 @@ def plug(p, tries=1):
 
 def power(on):
     plug("/rpc/Switch.Set?id=0&on=" + ("true" if on else "false"), 60 if on else 3)   # carrier first, then USB
-    subprocess.run(["/usr/sbin/uhubctl", "-l", "2", "-a", "on" if on else "off"], check=True, capture_output=True)
+    subprocess.run(USB + ["on" if on else "off"], check=True, capture_output=True)
 
 
 def cut(log):
@@ -60,8 +73,8 @@ def cut(log):
         s = serial.Serial(a.port, 115200, timeout=0.02)
     except Exception:
         s = None
-    u = subprocess.Popen(["/usr/sbin/uhubctl", "-l", "2", "-a", "off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    t = threading.Thread(target=plug, args=("/rpc/Switch.Set?id=0&on=false", 3))
+    u = subprocess.Popen(USB + ["off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    t = threading.Thread(target=plug_off)
     t.start()
     seen, end = b"", time.time() + 4
     while s and time.time() < end:
@@ -72,9 +85,122 @@ def cut(log):
     log.write(seen + b"\n=== CUT ===\n")
     t.join()
     u.wait()
-    if json.load(urllib.request.urlopen("http://%s/rpc/Switch.GetStatus?id=0" % a.plug, timeout=5))["output"]:
-        raise SystemExit("SETUP FAIL: the plug did not switch off")
     return seen
+
+
+def plug_off():
+    try:
+        plug("/rpc/Switch.Set?id=0&on=false", 3)
+    except OSError:
+        pass                            # plug_is_off() tells
+
+
+def plug_is_off():
+    """False = the plug was not reached: no cut, the round does not count."""
+    try:
+        return not plug("/rpc/Switch.GetStatus?id=0", 3)["output"]
+    except OSError:
+        return False
+
+
+def network(limit=1200):
+    """Wait until the plug and GitHub answer. False = still not after `limit`."""
+    end = time.time() + limit
+    while time.time() < end:
+        try:
+            plug("/rpc/Switch.GetStatus?id=0")
+            urllib.request.urlopen(POC + PRODUCTS["button-light-v1"][0], timeout=8).read(10)
+            return True
+        except OSError:
+            time.sleep(10)
+    return False
+
+
+def hello_after_cut():
+    """(hello, seconds). The Pi's own network gaps do not count against the brain."""
+    t0 = time.time()
+    h = wait_hello(180)
+    if not h and network():
+        h = wait_hello(420)
+    return h, time.time() - t0
+
+
+def look():
+    """Read clock, last reset and slots over the console. Stops the program: a soft restart follows."""
+    import pico
+    p = pico.Pico(port=a.port)
+    try:
+        p.enter_raw()
+        out, _ = p.exec_raw("import time, microcontroller, dualbank\nprint('LOOK', time.monotonic(), "
+                         "microcontroller.cpu.reset_reason, dualbank.info())", echo=False)
+        p.exit_raw()
+        p.reset()
+    finally:
+        p.ser.close()
+    line = next(x for x in out.decode("utf-8", "replace").splitlines() if "LOOK" in x)
+    line = line[line.index("LOOK") + 5:]
+    return float(line.split()[0]), line
+
+
+def console(code):
+    """Run code that ends in a restart of the brain."""
+    import pico
+    p = pico.Pico(port=a.port)
+    try:
+        p.enter_raw()
+        p.exec_raw(code, echo=False, timeout=15)
+    except (OSError, TimeoutError):     # the port goes away with the restart
+        pass
+    finally:
+        p.ser.close()
+
+
+def order(manifest, script, pid):
+    if not a.console:
+        return rpc("provision", {"manifest_url": manifest, "script_url": script, "product_id": pid})
+    console("import noknok as nk\nif nk.store().set('switch', %r): nk.hard_reset()" % {
+        "script_url": script, "module_firmware": None, "product_id": pid, "config_defaults": None, "manifest_url": manifest})
+    return {"accepted": True}           # the console line of the install proves it
+
+
+def reboot():
+    if a.console:
+        console("import noknok as nk\nnk.hard_reset()")
+    else:
+        rpc("reboot")
+
+
+def idle_cuts(n):
+    """Cuts while the product runs. Returns the number of bad ones; stops at the first that is no real power loss."""
+    bad = i = 0
+    while i < n:
+        if not network():
+            sys.exit("SETUP FAIL: no network for 20 minutes")
+        before, _ = look()
+        t0 = time.time()
+        wait_hello(120)
+        time.sleep(random.uniform(2, 10))
+        with open("cuts/idle%02d.log" % (i + 1), "wb") as log:
+            cut(log)
+        if not plug_is_off():
+            power(True)
+            print("the plug did not answer: cut repeated, not counted", flush=True)
+            continue
+        time.sleep(6)
+        gone = not os.path.exists(a.port)
+        power(True)
+        h, took = hello_after_cut()
+        at = time.time()
+        up, line = look()
+        real = gone and up < before + (at - t0) - 5
+        ok = bool(h) and real and h["state"] == "provisioned" and "'confirmed'" in line.split("), (")[0]
+        i, bad = i + 1, bad + (not ok)
+        print("%s idle cut %d: %s, hello after %.0f s, console port %s, clock %.0f s before, %.0f s after | %s" % (
+            time.strftime("%T"), i, "OK" if ok else "FAIL", took, "went away" if gone else "STAYED", before, up, line), flush=True)
+        if not real:
+            sys.exit("RESULT FAIL: this was no real power loss, test stopped")
+        wait_hello(120)
+    return bad
 
 
 def wait_hello(limit):
@@ -110,7 +236,7 @@ def started(log):
     if wait_line(RUNS, 60, log):
         return True
     try:
-        rpc("reboot")
+        reboot()
     except Exception:
         pass
     return wait_line(RUNS, 540, log)
@@ -122,32 +248,46 @@ os.makedirs("cuts", exist_ok=True)
 bad = done = 0
 try:
     h = wait_hello(60) or sys.exit("SETUP FAIL: the brain does not answer")
-    for n in range(a.rounds * len(WHERE)):
+    if a.idle:
+        bad += idle_cuts(a.idle)
+        done += a.idle
+        h = wait_hello(120) or sys.exit("RESULT FAIL: the brain went away")
+    n = -1
+    while n + 1 < a.rounds * len(WHERE):
+        n += 1
+        if not network():
+            sys.exit("SETUP FAIL: no network for 20 minutes")
         where, marker, spread = WHERE[n % len(WHERE)]
         old = h["product"]["id"]
         new = next(p for p in PRODUCTS if p != old)
         m, s = PRODUCTS[new]
         with open("cuts/r%02d_%s.log" % (n + 1, where), "wb") as log:
-            r = rpc("provision", {"manifest_url": POC + m, "script_url": POC + s, "product_id": new})
+            r = order(POC + m, POC + s, new)
             if not r.get("accepted") or not wait_line(marker, 60, log):
                 sys.exit("SETUP FAIL in round %d: %s" % (n + 1, r))
             wait = random.uniform(0, spread)
             time.sleep(wait)
             last = [x for x in cut(log).decode("utf-8", "replace").splitlines() if x.strip()][-1:]
+        if not plug_is_off():
+            power(True)
+            print("%s round %d: the plug did not answer: repeated, not counted" % (time.strftime("%T"), n + 1), flush=True)
+            time.sleep(120)             # the install may finish
+            h = hello_after_cut()[0] or sys.exit("RESULT FAIL: the brain went away without a cut")
+            n -= 1
+            continue
         time.sleep(3)
         gone = not os.path.exists(a.port)
         time.sleep(3)
         power(True)
-        t0 = time.time()
-        h = wait_hello(180)
+        h, took = hello_after_cut()
         pid = h and h["product"]["id"]
         ok = bool(h) and gone and h["state"] == "provisioned" and pid in (old, new)
         done, bad = done + 1, bad + (not ok)
         print("%s cut %2d %-8s +%.1f s: %s after %3.0f s, %s, %s, alerts %s" % (
-            time.strftime("%T"), n + 1, where, wait, "OK  " if ok else "FAIL", time.time() - t0,
+            time.strftime("%T"), n + 1, where, wait, "OK  " if ok else "FAIL", took,
             "no answer" if not h else "NEW" if pid == new else "OLD", "power was off" if gone else
             "POWER WAS NOT OFF", h and h["alerts"]), "| last line:", (last or ["(nothing new)"])[0][:90], flush=True)
-        if not h:
+        if not h or not gone:
             break
         if a.repair:
             with open("cuts/r%02d_%s.after.log" % (n + 1, where), "w+b") as log:
@@ -158,7 +298,7 @@ try:
                 x.decode() for x in REPAIRS if x in text) or "none seen"), flush=True)
             bad += ok and not runs
         time.sleep(45)                  # an interrupted switch goes on after the restart: let it end
-        h = wait_hello(180) or sys.exit("RESULT FAIL: the brain went away after cut %d" % (n + 1))
+        h = hello_after_cut()[0] or sys.exit("RESULT FAIL: the brain went away after cut %d" % (n + 1))
 finally:
     power(True)
 print("RESULT %s: %d cuts, %d bad" % ("PASS" if done and not bad else "FAIL", done, bad))
