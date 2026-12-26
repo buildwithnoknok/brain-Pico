@@ -144,6 +144,7 @@ class Power:
 class Test:
     def __init__(self, a, power, rig):
         self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
+        self.near_end = False
         self.lost = []                      # cuts after which the WiFi, not the cut, ended the new try
 
     def hello(self):
@@ -205,7 +206,7 @@ class Test:
         self.p.arm()
         self.until(hit)
         c = self.p.cut(self.con)
-        late = self.seen(CHECKED, since, c[2])
+        late, self.near_end = self.seen(CHECKED, since, c[2]), part > 0.88
         return c, "at %.0f %%%s" % (part * 100, ", download was complete" if late else ""), self.both if late else [self.r.good]
 
     def write(self, i, n):
@@ -317,6 +318,12 @@ class Test:
                         and last.get("result") == "failed" and str(last.get("why")).startswith("download: "):
                     self.lost.append(last["why"])
                     return h, time.time() - t0
+                # The USB console dies a little before the brain does (capacitors). A cut close to the end can so hit the
+                # switch without a console line. Then the old version comes back, and no start of the new one may be seen.
+                if self.near_end and m.get("confirmed") and m.get("version") == "noknok-" + self.r.base and h["uptime"] > 45 \
+                        and last.get("result") == "fell back" and b"[upd] trial" not in self.con.buf[c[2]:]:
+                    self.fell = True
+                    return h, time.time() - t0
             except (OSError, ValueError, KeyError):
                 pass
             if time.time() > end:
@@ -338,10 +345,13 @@ class Test:
         return False
 
     def judge(self, name, c, note, want):
-        lost = len(self.lost)
+        self.near_end = self.near_end and name == "download"
+        lost, self.fell = len(self.lost), False
         h, took = self.settle(c, want)
         if len(self.lost) > lost:
             want, note = want + [self.r.base], note + ", new try lost its WiFi"
+        if self.fell:
+            want, note = want + [self.r.base], note + ", hit the switch"
         if h is None:
             m = (took or {}).get("image")
             raise Bad("%s (%s): 15 minutes after the cut no confirmed %s, last answer: %s" % (name, note, "/".join(want), m))

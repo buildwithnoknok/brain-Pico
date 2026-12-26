@@ -56,7 +56,10 @@ class World:
         if self.new and self.new[1] == "trial":         # not confirmed: the old one is back, the order is over
             self.new, self.order = None, False
         self.last = None
-        if self.order and self.f.get("wifi_lost_at") == self.cuts:
+        if self.order and self.f.get("fell_at") == self.cuts:
+            self.order, self.last, self.f["fell_at"] = False, {"result": "fell back", "why": "x"}, None
+            self.at(3, self.text((b"[upd] trial" if self.f.get("seen") else b"") + b.PRODUCT))
+        elif self.order and self.f.get("wifi_lost_at") == self.cuts:
             self.order, self.last = False, {"result": "failed", "why": "download: x"}
             self.f["wifi_lost_at"] = None
             self.at(33, self.text(b.PRODUCT))
@@ -292,5 +295,9 @@ case("the product does not run", "run", "the product does not run", 12, bad_at=1
 case("a new image stays without its confirm", "run", "RESULT FAIL run after 15 good cuts", 16, keeps_trial=True)
 case("the plug does not answer: round repeated", "run", "RESULT PASS run", plug_gap=8)
 case("the new try loses its WiFi: safe, counted", "run", "new tries that lost their WiFi: 1", wifi_lost_at=2)
+u.random = type("R", (), {"random": staticmethod(lambda: 0.9), "uniform": staticmethod(u.random.uniform)})
+case("cut at the end hits the switch: old version, fine", "run", "RESULT PASS run", fell_at=5)
+case("fell back after an early cut: not fine", "run", "RESULT FAIL run after 1 good cuts", 2, fell_at=2)
+case("the new version started and fell back: not fine", "run", "RESULT FAIL run after 4 good cuts", 5, fell_at=5, seen=1)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
 sys.exit(1 if fails else 0)
