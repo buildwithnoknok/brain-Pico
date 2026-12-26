@@ -25,11 +25,13 @@ cd "$CP"
 P=ports/raspberrypi; B=$P/boards/$BOARD
 rm -rf "$B" $P/common-hal/dualbank
 git checkout -q -- main.c py $P shared-bindings
+git -C $P/lib/cyw43-driver checkout -q -- .   # a submodule: the line above does not reset it (patch 0002)
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 # The two shared parts come from the S3's series: dualbank.confirm() / info(), and frozen code first.
 git apply --include='shared-bindings/*' "$HERE"/patches/espressif/0002-*.patch
 git apply "$HERE"/patches/espressif/0003-*.patch
 for p in "$HERE"/patches/raspberrypi/*.patch; do git apply "$p"; done
+grep -q "auth == CYW43_AUTH_WPA2_AES_PSK) {" $P/lib/cyw43-driver/src/cyw43_ll.c || { echo "FAIL: patch 0002 is not in the submodule"; exit 1; }
 cp -r "$HERE/boards/$BOARD" "$B"
 cp $P/boards/raspberry_pi_pico2_w/{pins.c,pico-sdk-configboard.h} "$B/"
 VER=$(python3 -I "$REPO/tools/image/freeze_set.py" --board pico2w --out "$CP/$B/frozen" "$@")

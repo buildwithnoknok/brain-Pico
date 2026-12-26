@@ -42,6 +42,12 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `keygen` wants at least 16 visible characters with single spaces. New: `check` tries a key file and its passphrase
   without signing. Breaking: only for scripts that sign with a test key, they need `--test-key` now.
 
+## code.py 0.105, Pico 2 W image with two slots - 2026-12-25
+
+- DEV-428 - **the Pico's protected setup hotspot announces WPA2 only.** The WiFi driver also switched on WPA1 (with AES).
+  Patch `tools/cpbuild/patches/raspberrypi/0002-cyw43-ap-wpa2-only.patch`; the brain program itself is unchanged.
+  Only in the new Pico image, not in the older one that runs the program from the drive. Breaking: no.
+
 ## code.py 0.104, noknok 1.58.1, noknok_install 1.6.1, noknok_update 1.2.0, boot.py - 2026-12-25
 
 - DEV-437 - **a power cut during an install repairs itself.** A Pico's drive rewrites 4 KB at a time, so a cut can damage
