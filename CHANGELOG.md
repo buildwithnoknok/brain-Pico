@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.112, ESP32-S3 image - 2026-12-26
+
+- DEV-447 - **ESP32-S3: a wrong WiFi password is named again.** On the bench 0.111 only said "Unknown failure 1" after the full
+  15 s, because the time limit ended in the middle of a retry and the reason of the failed try was forgotten. Now the call
+  reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
+  rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
+  also without a DHCP answer. This last fix is tested on a PC only so far. Breaking: no.
+
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 
 - DEV-448 - **Pico 2 W: the right WiFi password works after a wrong one.** CircuitPython fixed this on 25 December, too late for
