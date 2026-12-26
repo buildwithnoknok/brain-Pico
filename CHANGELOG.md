@@ -10,7 +10,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   15 s, because the time limit ended in the middle of a retry and the reason of the failed try was forgotten. Now the call
   reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
   rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
-  also without a DHCP answer. This last fix is tested on a PC only so far. Breaking: no.
+  also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
 
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 
