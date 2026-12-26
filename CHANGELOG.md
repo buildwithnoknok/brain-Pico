@@ -10,7 +10,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   stopped, in the same start: up to 3 tries, inside the same time limit of 7 minutes. When the router does not answer, the
   brain joins the WiFi again first. Before, one dropout meant waiting an hour. A refused file (wrong size, version or
   sha256) is not tried again. `hello.image.last.why` says what happened ("the server did not answer") instead of
-  "ENOMEM". A file whose size is wrong is now refused before anything is written. Breaking: no.
+  "ENOMEM". A file whose size is wrong is now refused before anything is written. Pico: the memory kept for HTTPS is free
+  when this download starts (it was not; a handshake without it can take 19 s). Breaking: no.
 - Bench: `bench_brain_update.py` p11 breaks the line once, twice and three times and leaves one request without an answer.
 
 ## Image check (no brain change) - 2026-12-26

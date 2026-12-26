@@ -114,7 +114,7 @@ _get = Web.get
 # DEV-458, for the image only. "faults": what happens to its next downloads, one entry each:
 #   ("silent",) no answer / ("break", n) / ("quiet", n) / ("end", n) = error, silence, clean end after n bytes /
 #   ("http", code) / ("bytes", data) another file / None = good. The rest is good.
-LINE = {"faults": [], "range": True, "length": True, "router": True, "joins": 0, "left": [], "pings": 0, "ranges": [], "open": False}
+LINE = {"faults": [], "range": True, "length": True, "router": True, "joins": 0, "left": [], "pings": 0, "ranges": [], "open": False, "held": 0, "runs": 0}
 IMAGE = "https://example.org/brain.bin"
 
 
@@ -172,6 +172,7 @@ def _web_get(self, url, timeout=30, headers=None):
         return _get(self, url, timeout)
     ASKED.append(url)
     LINE["ranges"].append((headers or {}).get("Range"))
+    LINE["held"] += TLS["held"]
     assert not LINE["open"], "the last connection was not closed: its rest is read as this answer"
     fault = LINE["faults"].pop(0) if LINE["faults"] else None
     data, code, head = WEB[url], 200, {}
@@ -199,6 +200,7 @@ def boot(net=True):                                                # noqa: F811
     im.VERSION = bank.slots[bank.run][0]
     trial = bank.slots[bank.run][1] == "pending"
     LINE["open"] = False
+    LINE["runs"] += mc.nvm[25] != 0                                # a start that takes the block for HTTPS
     t, SEARCH["now"] = CLK.t, False
     if trial and MODE["crash"]:
         end = "cut"
@@ -278,6 +280,7 @@ check("hello.image says updated", i and i["last"] == {"result": "updated", "to":
 check("WiFi, settings, roles unchanged", kept() == was)
 check("the new image was downloaded once", ASKED.count("https://example.org/brain.bin") == 1, ASKED)
 check("the image never went onto the drive", not any(f.endswith("brain.bin") for _, _, fs in os.walk(root) for f in fs))
+check("the block for HTTPS was held in this update and is free at the image download", LINE["runs"] and not LINE["held"], LINE)
 check("no download after a module search in the same start", SEARCH["bad"] == 0, SEARCH)
 
 print("refused")
@@ -473,6 +476,11 @@ Bank.flash = _bad_flash
 end, asked, t = broken()
 check("the flash refuses a block: one download, the reason says writing", asked == 1 and told()["last"]["why"] == "writing: Update failed", (asked, told()))
 Bank.flash = _flash
+good_get, Web.get = Web.get, lambda self, url, timeout=30, headers=None: None if url == IMAGE else good_get(self, url, timeout)
+end, asked, t = broken()
+check("an error in our own program: not called a network problem, the old version runs", end == "product" and bank.run == 0
+      and "server" not in told()["last"]["why"] and "attribute" in told()["last"]["why"], told())
+Web.get = good_get
 
 print("cuts")
 for title, faults in (("", ()), (" with two broken tries before", (("break", 30000), ("quiet", 9000)))):

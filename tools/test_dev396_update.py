@@ -223,6 +223,7 @@ class Conductor:
 
 
 FLASH = []
+TLS = {"held": False}             # the 64 KB that a Pico keeps for HTTPS
 
 
 def boot(net=True):
@@ -237,7 +238,9 @@ def boot(net=True):
     ns["log"] = lambda *a, **k: None
     ns["log_new_boot"] = ns["set_signal"] = ns["_report_pin_config"] = ns["_heal_writes"] = lambda *a, **k: True
     ns["_board_line"] = lambda: "host"
-    ns["_hold_tls_room"] = ns["_free_tls_room"] = ns["_release_conductor"] = ns["alert_customer"] = lambda *a: None
+    TLS["held"] = False
+    ns["_hold_tls_room"], ns["_free_tls_room"] = lambda: TLS.update(held=True), lambda: TLS.update(held=False)
+    ns["_release_conductor"] = ns["alert_customer"] = lambda *a: None
     ns["time"] = FAKE
     ns["sync_time_ntp"] = lambda *a: ns.__setitem__("_rtc_synced", True)
     ns["socketpool"] = _Any()

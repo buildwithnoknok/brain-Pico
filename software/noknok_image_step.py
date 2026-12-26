@@ -247,8 +247,8 @@ def fetch(bank, env, e):
             resp = env["_session"]()[0].get(e["url"], timeout=20, headers={"Range": "bytes=%d-" % n} if n else None)
             _pull(bank, resp, e, got, end, log)
             break
-        except (Stop, MemoryError):
-            raise
+        except (Stop, MemoryError, TypeError, AttributeError, NameError):
+            raise                           # the last three: a bug of ours, not the network
         except Exception as x:              # OSError, and what the library makes of one
             if got["n"] == e["size"]:       # only the end of the connection went wrong
                 break
@@ -288,6 +288,7 @@ def run(env):
     log, bank, r = env["log"], _bank(), _load()
     to, why = r.get("to"), None
     n, now = no.step("release")
+    env["_free_tls_room"]()                 # HTTPS gets the block (Pico); held, a handshake took 19 s (DEV-429)
     try:
         if n > nu.MAX_STEPS:
             raise OSError("download: interrupted %d times" % nu.MAX_STEPS)
