@@ -235,7 +235,9 @@ handled, because it is the first point at which the Pico has internet:
 5. **Stage-1 pass:** every I²C module below the published stage-1 version gets
    it, and its current app back, in one transaction from the cache — same
    layout only; legacy bootloaders skipped. A module's stage-1 version is read
-   once and remembered in the Store's module state (`"bl"`).
+   once and remembered in the Store's module state (`"bl"`). Only a module whose app
+   answers `0xB5` with "not read-protected" gets it (DEV-359, code.py 0.117), I²C and USB;
+   protected or no clear answer = not sent, no alert, app updates as usual.
    **USB modules (DEV-298):** a CH32V203 on bootloader 2.0.0 (layout 4) cannot be
    updated in-session; the pass only schedules a *bootloader visit* (Store record
    `usb`, then `0xB0` and a hard reset before the product): one version read per

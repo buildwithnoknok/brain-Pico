@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.117 (Sue): DEV-359 - a bootloader (stage-1) update goes only to a module whose app says that its flash is
+#   not read-protected (0xB5, noknok 1.60). Protected or unknown = not sent; app updates as before.
 # v0.116 (Sue): DEV-452 - the crash record names missing third-party boards too, and a type once per missing piece.
 # v0.115 (Sue): DEV-210 - `settings` {origin, epoch, gen, seq} in hello and status: the app sees when a power cut during a
 #   save wiped the settings (noknok 1.59).
@@ -746,7 +748,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.116"
+CODE_VERSION = "0.117"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -3206,6 +3208,26 @@ def _s1_slot(layout):
     return "stage1_%d" % layout
 
 
+def _stage1_allowed(c, entry, have, version):
+    """DEV-359: True only when the module says that its flash is NOT read-protected.
+
+    On a protected chip a new stage-1 leaves the module dead until it gets a clamp.
+    Unknown (module firmware too old to say) counts as protected. No customer alert:
+    the module works and nobody at home can change it. A protected module goes into
+    the event history once per published version, for support; unknown only into the log."""
+    state = c.flash_protection(entry)
+    if state == "off":
+        return True
+    line = (f"[BL]    {entry['type']:<11} uid={entry['uid']}  stage-1 {'.'.join(map(str, have))} -> "
+            f"{version}  NOT SENT ("
+            f"{'flash is read-protected' if state == 'on' else 'read protection unknown'})")
+    if state == "on" and not any(line in l for l in events()):
+        event(line)
+    else:
+        log(line)
+    return False
+
+
 def _stage1_pass(c, s1_by_layout):
     """Bring every I2C module's stage-1 bootloader up to the published version.
 
@@ -3223,7 +3245,8 @@ def _stage1_pass(c, s1_by_layout):
         module's CURRENT app image must be in the cache, for the SAME layout;
       - a cross-layout stage-1 is refused by the module itself (error 8), so
         it is never offered here;
-      - a legacy monolithic bootloader (no 0xB1) cannot self-update — SWD only.
+      - a legacy monolithic bootloader (no 0xB1) cannot self-update — SWD only;
+      - only a module that says its flash is not read-protected (DEV-359).
     Reading a module's stage-1 version costs a bootloader round-trip and a
     re-enumeration, so it is done once per module and remembered as "bl" in
     the Conductor's saved state (the Store, not a file); after that a newer
@@ -3305,6 +3328,8 @@ def _stage1_pass(c, s1_by_layout):
         m = c.by_uid(uid)
         entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key,
                  "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
+        if not _stage1_allowed(c, entry, have, s1["version"]):
+            continue
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:
@@ -3340,7 +3365,8 @@ def _usb_stage1_plan(c, s1_by_layout, report):
         free) -> one "read" visit, once per module lifetime;
       - 1.x bootloader (no 0xB1) -> never offered a stage-1;
       - stage-1 older than the published one for ITS layout, the image and the
-        module's app in the cache -> a stage-1 visit (it pushes the app back).
+        module's app in the cache, and the module says that its flash is not
+        read-protected (DEV-359) -> a stage-1 visit (it pushes the app back).
     Only while the registry publishes a USB stage-1 at all; an I2C-only brain
     or an older registry costs nothing."""
     usb_s1 = {lay: s1 for lay, s1 in (s1_by_layout or {}).items()
@@ -3384,6 +3410,9 @@ def _usb_stage1_plan(c, s1_by_layout, report):
                     _field_alerts.append("stage-1 no app %s" % serial)
                     continue
                 purpose = s1["version"]
+                if not _stage1_allowed(c, {"bus": "usb", "uid": serial, "type": mf_key},
+                                       bl[1:4], purpose):
+                    continue
                 log(f"[bl] {mf_key} {serial}: stage-1 {bl[1]}.{bl[2]}.{bl[3]} -> "
                     f"{purpose} - asking it into its bootloader")
             try:

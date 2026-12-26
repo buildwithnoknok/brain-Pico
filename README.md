@@ -157,8 +157,9 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    one record at a fixed offset. It never touches the FAT, so a power cut can never damage
    the filesystem, but **a cut during a Store write loses the record**: the brain comes back
    with module state re-enumerated, the event history empty and **product settings back to
-   their defaults**. Every key is deliberately self-healing for that reason; credentials
-   also live in `/data/wifi.json`. Bench-measured write: ~79 ms.
+   their defaults** (the app can see it: `settings.origin` = `lost`, DEV-210). Phones have to be
+   paired again. Every key is deliberately self-healing for that reason; credentials
+   also live in `/data/wifi.json`. The ESP32-S3 image keeps the old record at such a cut (code.py 0.108). Bench-measured write: ~79 ms.
    **Memory (DEV-302, noknok.py 1.33):** the Store takes ONE 4 KB record buffer at its first
    use (early in boot) and every write encodes into it piece by piece, so a write never needs
    a new record-sized block. (Before, each write built the ~4 KB record 4-6 times and failed
@@ -345,6 +346,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   monolithic bootloader is logged once and left for SWD. Each module's stage-1 version is
   read **once** (a bootloader round-trip) and remembered with the module state in the Store
   (`"bl"`), so later checks and the layout gate are a free comparison.
+  **Only to a module that says its flash is not read-protected (DEV-359, code.py 0.117):** a new stage-1 on a read-protected
+  chip leaves the module dead until it gets a clamp, so the brain asks the app first (`0xB5` -> `[0xB5, state, state ^ 0xFF]`,
+  `0x01` = not protected, `0x02` = protected). Protected or no clear answer = not sent, app updates go on. No released module
+  firmware answers `0xB5` yet, so today no module gets a stage-1 update. The same rule holds for USB modules below.
   The `0xB0` goes out on the module's own I²C bus (A or B, `i2c_bus`) and is asked twice if 0x7E does not answer (DEV-316, code.py 0.56).
 - **USB bootloader updates (DEV-298, code.py 0.54).** A CH32V203 USB module on bootloader
   2.0.0 (flash layout 4: frozen stage-0 + self-updating stage-1; registry

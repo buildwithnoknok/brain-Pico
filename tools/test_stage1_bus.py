@@ -120,6 +120,7 @@ class FakeBus:
 class FakeV003:
     """A V003 module on stage-1 `s1`, app running at `addr`."""
     def __init__(self, addr, s1=(1, 1, 2, 0, 2), miss_b0=0):
+        self.protection = b"\xB5\x01\xFE"        # DEV-359: 0xB5 answer, not read-protected
         self.addr, self.s1, self.miss_b0 = addr, s1, miss_b0
         self.mode = "app"                 # app | bl | installing
         self.armed = self.app_valid = False
@@ -142,6 +143,8 @@ class FakeV003:
                 self.b0_seen += 1
                 if self.b0_seen > self.miss_b0:
                     self.mode, self.status = "bl", [mf.ST_IDLE, 0]
+            elif c == 0xB5:
+                self.reply = self.protection
             return
         if c == mf.CMD_GET_VERSION:
             self.reply = bytes(self.s1)
@@ -310,6 +313,59 @@ except mf.FlashError as e:
     msg = str(e)
 check("right bus, ACKed but never enters: 'ACKed' (not NOT) in the error",
       "ACKed" in msg and "NOT" not in msg, msg)
+
+# -- 8. DEV-359: only a module that says "not read-protected" gets a stage-1 ------
+print("\nDEV-359: read-protected or unknown -> no stage-1, module not touched")
+ns["events"] = lambda: list(events)                # the event history
+CASES = (("read-protected", b"\xB5\x02\xFD", "on"),
+         ("old app, answers its normal read", b"\x00\x00\x00", None),
+         ("old app, zeros after its status", None, None),
+         ("complement wrong", b"\xB5\x01\x01", None),
+         ("unknown state byte", b"\xB5\x03\xFC", None),
+         ("all ones", b"\xFF\xFF\xFF", None))
+for bus_name, addr in (("A", 0x08), ("B", 0x0C)):
+    for name, reply, want in CASES:
+        d = FakeV003(addr)
+        d.protection = reply
+        rig = run_pass([("uidP", addr, bus_name, d)])
+        ent = {"bus": "i2c", "address": addr, "uid": "uidP", "type": "buzzer", "i2c_bus": bus_name}
+        check("bus %s, %s: no 0xB0, old stage-1, app running, no alert" % (bus_name, name),
+              d.b0_seen == 0 and d.s1[:4] == (1, 1, 2, 0) and d.mode == "app"
+              and not ns["_field_alerts"], (d.b0_seen, d.s1, d.mode, ns["_field_alerts"]))
+        check("  ...flash_protection() = %r, the reason is logged" % want,
+              rig.flash_protection(ent) == want
+              and any("NOT SENT" in l and ("is read-protected" in l) == (want == "on")
+                      for l in events + logs), (events, logs))
+        check("  ...only 'protected' goes into the event history", len(events) == (want == "on"), events)
+        try:
+            rig.stage1_update(dict(ent), b"\x11" * 3504, app_image=b"\x22" * 3048)
+            raised = False
+        except ValueError:
+            raised = True
+        check("  ...stage1_update() called directly refuses too", raised and d.b0_seen == 0)
+
+d = FakeV003(0x08)
+d.protection = b"\xB5\x02\xFD"
+rig = run_pass([("uidP", 0x08, "A", d)])
+ns["_stage1_pass"](rig, S1_PUB)
+check("next day, same version: no second event line", len(events) == 1, events)
+S1_PUB[2]["version"] = IMG["stage1_2"][1]["version"] = "1.4.0"
+ns["_stage1_pass"](rig, S1_PUB)
+check("a newer stage-1 is published: one more line", len(events) == 2 and "1.4.0" in events[-1], events)
+S1_PUB[2]["version"] = IMG["stage1_2"][1]["version"] = "1.3.0"
+
+rig.update_module({"bus": "i2c", "address": 0x08, "uid": "uidP", "type": "buzzer"}, b"\x22" * 3048)
+check("app update of the read-protected module still runs", d.b0_seen == 1 and d.mode == "app"
+      and d.app_valid and d.s1[:4] == (1, 1, 2, 0), (d.b0_seen, d.mode, d.app_valid))
+d.protection = b"\xB5\x01\xFE"                    # opened with a clamp meanwhile
+ns["_stage1_pass"](rig, S1_PUB)
+check("protection gone: asked live, so the stage-1 goes out now", d.s1[:4] == (1, 1, 3, 0), d.s1)
+
+rig = Rig([("uidP", 0x08, "A", FakeV003(0x08))])
+check("module without an address (in its bootloader): unknown",
+      rig.flash_protection({"bus": "i2c", "address": None, "uid": "uidP"}) is None)
+check("nobody at the address: unknown",
+      rig.flash_protection({"bus": "i2c", "address": 0x44, "uid": "gone"}) is None)
 
 print("\n%s - %d failure(s)" % ("ALL PASS" if not fails else "FAILED", fails))
 sys.exit(1 if fails else 0)

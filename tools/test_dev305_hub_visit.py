@@ -74,6 +74,9 @@ class Conductor:
         self.bootloader_version(entry)
         return 3
 
+    def flash_protection(self, entry):          # DEV-359: tested in test_stage1_bus.py
+        return "off"
+
     def layout_of(self, bl):
         return bl[4]
 

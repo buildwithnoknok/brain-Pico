@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.117, noknok 1.60.0 - 2026-12-26
+
+- DEV-359 - **a bootloader update goes only to a module that says its flash is not read-protected.** On a read-protected module a
+  new stage-1 leaves it dead until it gets a programming clamp. The brain now asks the module's app right before the update
+  (`0xB5`, 3 bytes `[0xB5, state, state ^ 0xFF]`, `0x01` = not protected, `0x02` = protected). Protected, no answer or an unclear
+  answer = no bootloader update, I2C and USB alike; the module keeps running and still gets app updates. A protected module is
+  noted once per published version in the event history (`[BL] ... NOT SENT`), without a customer alert.
+  **No released module firmware answers `0xB5` yet, so until it does no module gets a bootloader update.** The bench scripts
+  `bench_conductor_stage1.py` and `bench_stage1_rollout.py` need such a module too. New: `Conductor.flash_protection()`.
+  Tests: `tools/test_stage1_bus.py`, `tools/test_usb_stage1.py`. Not yet on a brain. Breaking: no.
+
 ## code.py 0.116 - 2026-12-26
 
 - DEV-452 - **the crash record names every missing part.** `report.crash.missing` (saved when a product stops) now lists

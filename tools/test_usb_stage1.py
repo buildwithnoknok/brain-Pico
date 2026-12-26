@@ -216,6 +216,7 @@ class Module:
     def __init__(self, serial, bl=(1, 2, 0, 0, 4), app="2.2.2", mtype=0x06):
         self.serial, self.bl, self.app, self.mtype = serial, bl, app, mtype
         self.mode = "app"
+        self.protection = b"\xB5\x01\xFE"   # DEV-359: 0xB5 answer (not read-protected); None = old app
         self.armed = None               # staged stage-1 version (VERIFY_STAGE1 ok)
 
 
@@ -340,6 +341,9 @@ class Leds16:
 
     def __init__(self, serial, version):
         self._uid_hex, self.firmware_version = serial, version
+
+    def _query(self, cmd, n, timeout=300):
+        return MODS[self._uid_hex].protection if cmd == 0xB5 else None
 
 
 class Leds8(Leds16):
@@ -643,6 +647,43 @@ MODS[S].mode = "app"
 a2, rst = boot()
 check("  ...third time -> gave_up, visit cleared, no reset loop",
       a2 == ["gave_up"] and not rst and "s1" not in rec() and "pending" not in rec(), (a2, rec()))
+
+print("\nDEV-359: only a module that says 'not read-protected' gets a stage-1")
+ns["events"] = lambda: list(EVENTS)
+KNOWN = {"type": "usb_leds_16x", "bl": [1, 2, 0, 0, 4], "bl_app": "2.2.2"}
+for name, reply in (("read-protected", b"\xB5\x02\xFD"), ("old app, no answer", None),
+                    ("short answer", b"\xB5\x01"), ("junk", b"\x01\x02\x02")):
+    fresh(Module(S))
+    MODS[S].protection = reply
+    noknok.store().set("usb", {S: dict(KNOWN)})
+    SimFlasher.log = []
+    check("%s: no visit, no 0xB0, no reset, no alert" % name,
+          not day_pass() and SimFlasher.log == [] and rec() == KNOWN and not ns["_field_alerts"],
+          (SimFlasher.log, rec()))
+    ok, why = conductor().usb_schedule_visit(S, "2.0.1", "usb_leds_16x", "2.2.2")
+    check("  ...usb_schedule_visit() called directly refuses too", not ok and "protect" in why
+          and SimFlasher.log == [], why)
+    c = conductor()
+    c.update_module({"type": "usb_leds_16x", "bus": "usb", "uid": S}, b"x")
+    a, rst = boot()
+    check("  ...the app update still runs", a == ["flashed"] and ("S1", S) not in SimFlasher.log, a)
+
+fresh(Module(S))
+MODS[S].protection = None
+check("a version-read visit writes nothing, so it needs no answer",
+      day_pass() and rec().get("s1") == "read")
+
+fresh(Module(S))
+MODS[S].mode = "bl"                   # planned by a brain software before noknok 1.60
+noknok.store().set("usb", {S: dict(KNOWN, s1="2.0.1", pending=True, asks=1)})
+SimFlasher.log = []
+a, rst = boot()
+check("visit planned by an older brain software: stage-1 not sent, app pushed",
+      a == ["flashed"] and ("S1", S) not in SimFlasher.log and MODS[S].bl == (1, 2, 0, 0, 4),
+      (a, SimFlasher.log))
+boot()
+check("  ...the next day asks and installs it", day_pass() and rec().get("open") == 1
+      and boot()[0] == ["stage1"] and MODS[S].bl == (1, 2, 0, 1, 4), rec())
 
 print("\nnoknok_main helpers")
 CACHE.clear()

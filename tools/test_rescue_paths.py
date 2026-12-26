@@ -172,6 +172,9 @@ class S1Conductor:
     def bootloader_version(self, entry):
         self.bl_reads.append(entry)
 
+    def flash_protection(self, entry):          # DEV-359: tested in test_stage1_bus.py
+        return "off"
+
     def stage1_update(self, entry, s1_image, app_image):
         self.updates.append((entry["type"], s1_image, app_image))
         return {"after": (1, 1, 0, 1), "app_restored": True}
