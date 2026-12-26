@@ -85,13 +85,14 @@ def run(brain, code, *words, **k):
     B = brain
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        got = t.main(["--plug", "x", "--plug-id", "y", "--logs", tempfile.mkdtemp()])
+        got = t.main(k.get("args", ["--plug", "x", "--plug-id", "y"]) + ["--logs", tempfile.mkdtemp()])
     ok = got == code and all(w in out.getvalue() for w in words)
     fails += not ok
     print("%s  %s" % ("PASS" if ok else "FAIL", k["what"]), "" if ok else (got, out.getvalue()[-600:]))
 
 
 t.Rig, t.b.Shelly, t.b.stop_program, t.time.sleep = Rig, lambda a: Plug(), lambda c: None, lambda s: None
+t.UsbOnly = lambda hub, log: Plug()
 run(Brain(), 0, "RESULT PASS", "20 inside", what="good brain: 20 cuts inside a save")
 full = B.sizes
 ok = full[0] and not full[1]
@@ -100,12 +101,15 @@ print("%s  full and normal Store in turn" % ("PASS" if ok else "FAIL"))
 for lose, word in (("all", "GONE"), ("old", "holds save"), ("damaged", "damaged"), ("wifi", "'wifi' changed"), ("dead", "did not start"),
                    ("safe", "through safe mode")):
     run(Brain(lose), 1, "RESULT FAIL", word, what="caught: %s" % lose)
+for why, code, word in (("microcontroller.ResetReason.POWER_ON", 0, "RESULT PASS"), ("microcontroller.ResetReason.SOFTWARE", 2, "no real power loss")):
+    Rig.why = why
+    run(Brain(), code, word, what="fed by the Pi's USB, reset reason %s" % why.split(".")[-1], args=["--usb-only", "2"])
 run(Brain(never=True), 2, "RESULT SETUP", "no verdict", what="cuts that never hit a save give no verdict")
 
 # the code for the brain, with the real Store
 nvm = bytearray(8192)
 mc = types.ModuleType("microcontroller")
-mc.nvm, mc.cpu = nvm, types.SimpleNamespace(uid=bytes(8))
+mc.nvm, mc.cpu = nvm, types.SimpleNamespace(uid=bytes(8), reset_reason="POWER_ON")
 sys.modules["microcontroller"] = mc
 nk.env = lambda k, d=None: d
 nk.nvm_ready()

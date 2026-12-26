@@ -7,6 +7,11 @@
 #
 #   PICO_PORT=<console> python3 bench_dev445_save_cuts.py --plug IP --plug-id shellyplugmg3-... [--usb-hub 2] [--cuts 20]
 #
+# A brain that gets ALL its power and its console from the Pi's USB: PICO_PORT=<by-id name> ... --usb-only 2 (uhubctl -l 2: every
+# USB port of the Pi goes dark, tell the others first). Proof of a cut is then: the console went away and the reset reason is
+# POWER_ON. The console dies a few ms before the brain does, so up to two more saves than it reported are accepted.
+# --cut-log FILE writes every switch with its time, for others who watch.
+#
 # The brain's program is stopped and saves one test entry again and again, in turn with a full and with a normal Store.
 # It says <B n> before and <E n> after save n: a cut with <B n> as the last word hit the save. Counts only such cuts.
 # After every power-on the brain must hold test entry n-1 or n, undamaged, and WiFi, roles, settings and pairing unchanged
@@ -17,6 +22,7 @@ import json
 import os
 import random
 import re
+import subprocess
 import sys
 import time
 
@@ -43,8 +49,34 @@ READ = """
 import noknok as nk, sys
 v = nk.store().get(%r)
 good = isinstance(v, list) and len(v) == 2 and v[1] == chr(65 + v[0] %% 26) * len(v[1])
+import microcontroller
+print('WHY', microcontroller.cpu.reset_reason)
 print('ENTRY', v[0] if good else -1 if v is None else -2, sys.version.split()[2] if ' CircuitPython ' in sys.version else sys.version.split()[0])
 """
+
+
+class UsbOnly:
+    """The Pi's USB hub is the brain's only supply. It is switched on again whatever happens in between."""
+    def __init__(self, hub, log):
+        self.hub, self.log, self.n = hub, log, 0
+
+    def usb(self, on):
+        subprocess.run(["sudo", "-n", "/usr/sbin/uhubctl", "-l", self.hub, "-a", "on" if on else "off"],
+                       check=True, stdout=subprocess.DEVNULL, timeout=30)
+        if self.log:
+            with open(self.log, "a") as f:
+                f.write("%.3f %s USB %s cut=195-%d\n" % (time.time(), time.strftime("%F %T"), "ON" if on else "OFF", self.n))
+
+    def off(self):
+        self.n += 1
+        self.usb(False)
+
+    def on(self):
+        self.usb(True)
+
+    def wait_on(self, _con):
+        time.sleep(9)
+        self.on()
 
 
 class Rig(b.Rig):
@@ -55,6 +87,7 @@ class Rig(b.Rig):
 
     def entry(self):
         out = self.must(READ % KEY, "ENTRY", "no answer from the brain")
+        self.why = re.search(r"WHY (\S+)", out).group(1)
         m = re.search(r"ENTRY (-?\d+) (\S+)", out)
         return int(m.group(1)), m.group(2)
 
@@ -77,11 +110,13 @@ def one(r, n, full, keep):
     safe = b"safe mode (" in con.buf[since:]        # said by safemode.py; every round is a cold start
     con.close()
     got, _ = r.entry()
+    if r.a.usb_only and "POWER_ON" not in r.why:
+        raise b.Setup("no real power loss: reset reason %s" % r.why)
     now = r.look()["keep"]
     inside = word == b"B"
     why = ([] if ran else ["the product did not start"]) + (["the start went through safe mode"] if safe else [])
     # the last words may still have been on their way to the console: one more save is allowed
-    low, high = (last - 1 if inside else last), last + 1
+    low, high = (last - 1 if inside else last), last + (2 if r.a.usb_only else 1)
     if got == -1:
         why.append("the test entry is GONE")
     elif got == -2:
@@ -97,17 +132,19 @@ def one(r, n, full, keep):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="DEV-445: power cuts while the Store is saved")
-    ap.add_argument("--plug", required=True)
-    ap.add_argument("--plug-id", required=True)
+    ap.add_argument("--plug")
+    ap.add_argument("--plug-id")
+    ap.add_argument("--usb-only", metavar="HUB", help="the Pi's USB hub is the brain's only supply")
+    ap.add_argument("--cut-log")
     ap.add_argument("--usb-hub")
     ap.add_argument("--cuts", type=int, default=20, help="cuts that must hit a save (default 20)")
     ap.add_argument("--logs", default="save_cuts")
     a = ap.parse_args(argv)
-    a.brain = "esp32s3"
+    a.brain = "pico2w" if a.usb_only else "esp32s3"     # how a cut is proven: port gone, or the ROM's power-on line
     r = power = None
     inside, bad = 0, []
     try:
-        power = b.Shelly(a)
+        power = UsbOnly(a.usb_only, a.cut_log) if a.usb_only else b.Shelly(a)
         r = Rig(a, power)
         keep = r.look()["keep"]
         print("start: CircuitPython %s, Store entries %s" % (r.entry()[1], json.dumps(sorted(keep))), flush=True)
