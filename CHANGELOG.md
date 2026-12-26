@@ -4,6 +4,16 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.115, noknok 1.59.0 - 2026-12-26
+
+- DEV-210 - **the app can see that a power cut wiped the settings.** On a Pico 2 W a cut during a save loses everything saved in nvm,
+  and the product silently went back to its defaults. `hello` and the default `status` now carry `settings` `{origin, epoch, gen, seq}`:
+  `origin` is `installed`, `stored`, `lost` or `none`. `lost` stays until somebody changes a value or an app puts them back, and
+  costs no extra write. The ESP32-S3 image keeps the old settings at such a cut since 0.108. Rules:
+  [docs/provisioning-http-api.md](docs/provisioning-http-api.md#settings-state-hellosettings).
+- Also fixed: after a failed save the next try reported success without writing.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no (new fields only).
+
 ## code.py 0.114 - 2026-12-26
 
 - DEV-453 - **ESP32-S3: after a failed setup try the phone gets back on the setup hotspot.** The hotspot came back, but gave no

@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.58.4"   # 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.59.0"   # 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -1269,9 +1269,12 @@ def store():
 #   s.set("brightness", 200)            # device-side change (persisted later)
 #   s.on_change(lambda changed: apply(changed))   # app-side changes arrive here
 #
-# Records: {"product": "<tag>", "values": {...}, "defaults": {...}, "seq": n}.
+# Records: {"product": "<tag>", "values": {...}, "defaults": {...}, "seq": n, "epoch": "8 hex", "gen": n, "o": origin}.
 # A record tagged for another product is ignored, so a product switch starts
 # from defaults while a reinstall of the same product keeps its values.
+# Origin (ADR-008 D4, DEV-210), for the app: every install writes a record, so a set-up brain without one lost it
+# (a power cut during a save wipes the nvm of a Pico). "lost" is saved with the next write that happens anyway and
+# stays until somebody changes a value, so an app that comes days later still knows.
 
 SETTINGS_KEY        = "settings"
 DEVICE_SETTINGS_KEY = "device_settings"
@@ -1357,6 +1360,8 @@ class Settings:
         self._vals  = {}
         self._defs  = {}
         self._seq   = 0
+        self._epoch, self._gen = None, 0        # this record's birth mark, writes since then (DEV-210)
+        self._origin = "installed"
         self._dirty = False
         self._first_change = 0.0    # when the current dirty period began
         self._last_change  = 0.0
@@ -1371,6 +1376,10 @@ class Settings:
             self._vals = dict(rec.get("values") or {})
             self._defs = dict(rec.get("defaults") or {})
             self._seq  = int(rec.get("seq") or 0)
+            self._epoch, self._gen = rec.get("epoch"), int(rec.get("gen") or 0)
+            self._origin = rec.get("o") or "stored"
+        elif rec is None:
+            self._origin = "lost"
         elif isinstance(rec, dict):
             _print("[settings] stored values belong to %r, not %r - starting from defaults"
                   % (rec.get("product"), tag))
@@ -1413,6 +1422,7 @@ class Settings:
             _print("[settings] set %r rejected: too many keys" % (key,))
             return False
         self._vals[key] = value
+        self._origin = "stored"
         self._mark()
         return True
 
@@ -1482,6 +1492,7 @@ class Settings:
                    if k not in old or old[k] != v}
         if changed:
             self._pending.update(changed)
+        self._origin = "stored"
         self._mark()
         return dict(self._vals)
 
@@ -1493,8 +1504,10 @@ class Settings:
         now = time.monotonic()
         if not force and now - self._last_flush < SETTINGS_MIN_GAP_S:
             return False
-        rec = {"product": self._tag, "values": self._vals,
-               "defaults": self._defs, "seq": self._seq}
+        self._epoch = self._epoch or _new_epoch()
+        self._gen += 1              # also for a failed try: the retry must differ, or Store.set() skips it
+        rec = {"product": self._tag, "values": dict(self._vals), "defaults": dict(self._defs), "seq": self._seq,
+               "epoch": self._epoch, "gen": self._gen, "o": self._origin}
         if len(json.dumps(self._vals)) > SETTINGS_MAX_BYTES:
             self._error = "values too large"
             self._last_flush = now                  # back off, don't spin
@@ -1534,7 +1547,14 @@ class Settings:
         if changed:
             self._mark()
             self._pending.update(changed)
+        if len(rejected) < len(values):
+            self._origin = "stored"     # the app has put them back; equal values cost no write
         return changed, rejected
+
+    def state(self):
+        """{origin, epoch, gen, seq} for hello / status (DEV-210). No module is asked."""
+        return {"origin": self._origin if self._vals or self._origin == "lost" else "none",
+                "epoch": self._epoch, "gen": self._gen, "seq": self._seq}
 
     def snapshot(self):
         out = {"product": self._tag, "values": dict(self._vals),
@@ -1577,6 +1597,9 @@ class Settings:
                 self.flush()
 _settings_by_key = {}
 
+def _new_epoch():
+    return "".join("%02x" % b for b in os.urandom(4))
+
 def settings(scope="product"):
     """The brain's Settings for a scope — one instance per scope, shared by
     every Conductor and the RPC handlers. "product" values are tagged with
@@ -1606,11 +1629,14 @@ def install_defaults(tag, defaults):
             values.setdefault(k, v)
         values = {k: v for k, v in values.items() if k in defaults} if defaults else values
         seq = int(rec.get("seq") or 0) + 1
+        epoch, gen = rec.get("epoch"), int(rec.get("gen") or 0) + 1
     else:
-        values, seq = dict(defaults), 1
+        values, seq, epoch, gen = dict(defaults), 1, None, 1
     _settings_by_key.pop(SETTINGS_KEY, None)          # a live instance is now stale
     return store().set(SETTINGS_KEY, {"product": tag, "values": values,
-                                      "defaults": defaults, "seq": seq})
+                                      "defaults": defaults, "seq": seq,
+                                      "epoch": epoch or _new_epoch(), "gen": gen,
+                                      "o": "installed" if values == defaults else "stored"})
 
 def _settings_tick():
     for s in _settings_by_key.values():

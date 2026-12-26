@@ -193,7 +193,9 @@ The brain never needs the schema.
 - **Storage:** the runtime Store (`microcontroller.nvm`), never a file. A scope is written
   after 5 s without changes, at the latest 60 s after the first change, never twice within
   30 s, and forced before a reboot or switch. A power cut during the write loses the whole
-  record and the settings fall back to the product's defaults.
+  record on a Pico 2 W and the settings fall back to the product's defaults (the ESP32-S3 image keeps the old record since
+  code.py 0.108). `hello.settings.origin` then says `lost` (code.py 0.115): see *Settings state* in
+  [provisioning-http-api.md](provisioning-http-api.md#settings-state-hellosettings).
 - **Lifetimes:**
 
 | Event | Result |

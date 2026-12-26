@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.115 (Sue): DEV-210 - `settings` {origin, epoch, gen, seq} in hello and status: the app sees when a power cut during a
+#   save wiped the settings (noknok 1.59).
 # v0.114 (Sue): DEV-453 - ESP32-S3: after a failed setup try the hotspot gives the phone an address again (_stop_ap() stops
 #   the address service by hand only on the Pico).
 # v0.113 (Sue): DEV-387 review (Bob) - an NTP answer counts as a working link (rpc.link_alive), so do the product's fetches
@@ -743,7 +745,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.114"
+CODE_VERSION = "0.115"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1705,6 +1707,12 @@ def _device_state():
         return "halted"                  # DEV-389: a needed module cannot run the product
     return "provisioned"
 
+def _settings_state():
+    """DEV-210 (ADR-008 D4): where the product's settings come from, so the app can put lost ones back."""
+    if not load_wifi_credentials() or not product_script_exists():
+        return {"origin": "none", "epoch": None, "gen": 0, "seq": 0}
+    return nk.settings().state()
+
 def _release():
     """DEV-395: the noknok release this brain was brought to, "unknown" before the first one.
     Key and writer: noknok_release (not imported here, ADR-016)."""
@@ -1733,6 +1741,7 @@ def _h_hello(args, msg):
         "device": "".join("%02x" % b for b in microcontroller.cpu.uid),
         "name": rpc.device_name(),
         "state": _device_state(),
+        "settings": _settings_state(),    # DEV-210: origin, epoch, gen, seq
         "product": {"id": creds.get("product_id"),
                     "script": url.rsplit("/", 1)[-1] if url else None,
                     "script_url": url or None,
@@ -1869,6 +1878,8 @@ def _h_status(args, msg):
     if live:
         out["live"] = True               # DEV-412: the app knows `modules` is the live list
     if args.get("since") is None:
+        if not full:                     # the full reply needs its room for the diagnostics; hello has it too
+            out["settings"] = _settings_state()      # DEV-210
         # DEV-389: only when there is something to say, so a healthy reply stays as it was
         if _fit.get("missing"):
             out["modules_missing"] = [{"type": t, "count": n}
