@@ -269,10 +269,8 @@ class Serial:
         if "forever" in code:
             b.update(raw=False, runs=True); b["out"] += b"first line\r\nhalf a li"
             return
-        if "dualbank.switch" in code: b["version"] = "old"
-        else:
-            try: exec(code, {"print": lambda *a: print(*a, file=out)})
-            except Exception as e: err = "Traceback: %r" % e
+        try: exec(code, {"print": lambda *a: print(*a, file=out)})
+        except Exception as e: err = "Traceback: %r" % e
         b["out"] += out.getvalue().encode() + b"\x04" + err.encode() + b"\x04>"
 crowd = []                                        # several Ctrl-C at once: they crash a real ESP32-S3 (DEV-462)
 sys.modules["serial"] = types.SimpleNamespace(Serial=Serial)
@@ -290,15 +288,20 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.re
     b.repl()
     check4 = b.ex("print('again')").strip() == "again"
     state = lambda: {"version": Serial.boards["/dev/fake"]["version"], "state": "confirmed", "slot": Serial.boards["/dev/fake"]["version"]}
-    def load(name): Serial.boards["/dev/fake"]["version"] = "new"; return True, b""
+    # like a Pico: the only way to another version is to write its image, also for a version that was there before
+    def load(name): Serial.boards["/dev/fake"]["version"] = name[:3]; return True, b""
+    new_app, old_app = os.path.join(d, "new.bin"), os.path.join(d, "old.bin")
+    for f, v in ((new_app, b"..new\0.."), (old_app, b"..old\0..")):
+        with open(f, "wb") as o: o.write(v)
     bench.slots = lambda b, image=None: types.SimpleNamespace(state=state, load=load)
     r = bench.Run(None, [], d); r.wait = lambda s: None
     tries = []
     r.probe = lambda b, own, n: (tries.append(own), (len(tries) > 2, ""))[1]
-    was = bench.install(r, b, "/x/app.bin")
-    now = state()["version"]
-    bench.go_back(r, b, was)
-    check5 = (was, now, state()["version"], r.bad) == ("old", "new", "old", []) and "199500" in r.rows[0][1] and tries == [True] * 3
+    now = bench.install(r, b, new_app), state()["version"]
+    then = bench.install(r, b, old_app, compare=False), state()["version"]
+    check5 = (now, then, r.bad) == (("new",) * 2, ("old",) * 2, []) and "199500" in r.rows[0][1] and len(r.rows) == 1 and (
+        tries == [True] * 4)
+    n = len(tries); check5 = check5 and bench.install(r, b, old_app) == "old" and len(tries) == n   # there already: nothing to do
     b.close()
 
     # the run in two parts: install only, later the cases and the way back
@@ -307,13 +310,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.re
         try: bench.main()
         except SystemExit as e: return e.code, state()["version"], open(os.path.join(d, "verdict.txt")).read()
     bench.os.path.exists, exists = (lambda p: p.startswith("/dev/") or exists(p)), os.path.exists
-    app = os.path.join(d, "app.bin"); open(app, "w").close()
     kept = {k: getattr(bench.Run, k) for k in ("wait", "probe", "go")}
     bench.Run.wait, bench.Run.probe = lambda s, *a: None, lambda s, b, own=False, n=5: (n, "")
     bench.Run.go = lambda s, cases: s.r.ex("print(1)") if s.r.repl() is None else 0
-    one = main("--image", "x=" + app, "--install-only")
-    two = main("--router", "/dev/router", "--back", "x=old")
-    check6 = one[:2] == (0, "new") and "RESULT PASS" in one[2] and two[:2] == (0, "old") and "back on old" in two[2]
+    one = main("--image", "x=" + new_app, "--install-only")
+    two = main("--router", "/dev/router", "--back", "x=" + old_app)
+    sys.argv = ["x", "--brain", "x=/dev/fake", "--out", d, "--router", "/dev/router", "--image", "x=" + new_app]
+    try: bench.main(); no_back = ""
+    except SystemExit as e: no_back = str(e)
+    check6 = one[:2] == (0, "new") and "RESULT PASS" in one[2] and two[:2] == (0, "old") and "back on old (confirmed)" in two[2] and "--back" in no_back
     os.path.exists = exists
     for k, f in kept.items(): setattr(bench.Run, k, f)
     bench.time.sleep = real_sleep

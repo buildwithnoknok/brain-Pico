@@ -6,10 +6,11 @@
 # more brains join it, and the script takes the network away in different ways. Runs unattended on the bench host.
 #
 #   setsid nohup python3 bench_dev387_router.py --router PORT --brain pico=PORT --brain s3=PORT --out DIR > /dev/null 2>&1 &
-#       [--image pico=APP.bin --image s3=APP.bin]  install this brain software first, compare the free memory with the old
-#                                                  one, go back to the old one at the end (both slots must be healthy)
+#       [--image pico=APP.bin --image s3=APP.bin]  install this brain software first, compare the free memory with the old one
+#       [--back pico=OLDAPP.bin]                   the old software, written again at the end. Needed with --image: a Pico does
+#                                                  not switch back to a slot that was confirmed once ("Firmware is invalid")
 #       In two parts, when the router board is not free yet: first --image ... --install-only (needs no --router; the new
-#       software stays), later the cases with --back pico=OLDVERSION (goes back to it at the end)
+#       software stays), later the cases with --back
 #       [--cases silent,healthy,...]  default: all, in the order of CASES       [--scale 0.2]  shorter waits, a trial run only
 #
 # PORT = /dev/serial/by-id/...; every board needs its console on the host. Result: DIR/verdict.txt (last line RESULT),
@@ -567,10 +568,14 @@ def product_memory(b, times=3):
         time.sleep(5)
     return got
 
-def install(run, b, image):
-    """Old software -> image, confirmed by the brain's own self-test. Returns the old version."""
+def install(run, b, image, compare=True):
+    """Old software -> image, confirmed by the brain's own self-test. Returns the new version."""
     s = slots(b, image)
     old = off_console(b, s.state)
+    with open(image, "rb") as f:
+        data = f.read()
+    if old["state"] == "confirmed" and old["version"].encode() + b"\0" in data:
+        return old["version"]                   # it is there already
     if old["state"] != "confirmed":
         raise Setup("%s: %s is not confirmed" % (b.name, old["version"]))
     for n in range(60):                         # its self-test needs its own WiFi, and that refuses it at times (error 205)
@@ -579,7 +584,7 @@ def install(run, b, image):
         run.wait(60)
     else:
         raise Setup("%s: does not join its own WiFi for an hour, nothing installed" % b.name)
-    before = product_memory(b)
+    before = product_memory(b) if compare else 0
     ok, _ = off_console(b, lambda: s.load(os.path.basename(image)))
     if not ok:
         raise Setup("%s: the image was not written" % b.name)
@@ -588,22 +593,15 @@ def install(run, b, image):
     new = off_console(b, s.state)
     if new["state"] != "confirmed" or new["slot"] == old["slot"]:
         raise Setup("%s: %s did not confirm the new software" % (b.name, new["version"]))
+    if new["version"].encode() + b"\0" not in data:
+        raise Setup("%s: runs %s, not the new software" % (b.name, new["version"]))
+    if not compare:
+        return new["version"]
     after = product_memory(b)
     lost = min(before) - min(after)
     run.check(lost <= 1024, "%s: free memory at the product's start %s with %s, %s with %s (at most 1024 less)" % (
         b.name, before, old["version"], after, new["version"]))
-    return old["version"]
-
-def go_back(run, b, version):
-    s = slots(b)
-    b.repl()
-    b.ex("import dualbank; dualbank.switch()")
-    b.reset()
-    run.wait(100)
-    now = off_console(b, s.state)
-    run.note("%s: back on %s (%s)" % (b.name, now["version"], now["state"]))
-    if now["version"] != version or now["state"] != "confirmed":
-        run.check(False, "%s: is NOT back on %s" % (b.name, version))
+    return new["version"]
 
 
 def main():
@@ -618,6 +616,7 @@ def main():
     a.add_argument("--cases", default=",".join(CASES))
     a.add_argument("--scale", type=float, default=1.0)
     a = a.parse_args()
+    back = dict(a.back)
     cases = [c for c in CASES if c in a.cases.split(",")]
     if set(a.cases.split(",")) - set(CASES):
         sys.exit("cases: " + ",".join(CASES))
@@ -626,19 +625,21 @@ def main():
         sys.exit("--router is missing")
     if a.install_only:
         a.router = None
+    elif set(dict(a.image)) - set(back):
+        sys.exit("--image needs --back with the old software's file")
     missing = [p for p in ([a.router] if a.router else []) + [p for _, p in a.brain] if not os.path.exists(p)] + [
-        f for _, f in a.image if not os.path.isfile(f)]
+        f for _, f in a.image + a.back if not os.path.isfile(f)]
     if missing:
         sys.exit("RESULT SETUP not there: " + ", ".join(missing))
     boards = [Board(n, p, a.out) for n, p in a.brain]
     router = Board("router", a.router, a.out) if a.router else None
     run = Run(router, boards, a.out, a.scale)
     signal.signal(signal.SIGTERM, lambda *x: setattr(run, "stop", True))
-    old, trouble = dict(a.back), None
+    trouble = None
     try:
         for b in boards:
             if b.name in dict(a.image):
-                old[b.name] = install(run, b, dict(a.image)[b.name])
+                install(run, b, dict(a.image)[b.name])
         if router:
             run.go(cases)
     except Setup as e:
@@ -653,11 +654,11 @@ def main():
         except Exception as e:
             run.note("%s: NOT restarted (%s) - power it off and on" % (b.name, e))
     for b in boards:
-        if b.name in old and (router or trouble):    # --install-only: the new software stays for the cases
+        if b.name in back and (router or trouble):    # --install-only: the new software stays for the cases
             try:
-                go_back(run, b, old[b.name])
+                run.note("%s: back on %s (confirmed)" % (b.name, install(run, b, back[b.name], compare=False)))
             except Exception as e:
-                run.check(False, "%s: NOT back on %s (%s)" % (b.name, old[b.name], e))
+                run.check(False, "%s: NOT back on %s (%s)" % (b.name, back[b.name], e))
     res = run.verdict(trouble)
     for b in ends:
         b.close()
