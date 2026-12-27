@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ["diag","diag-no-wifi-patch"]      # DEV-462 diagnostic branch, never a release
+        run: ["fix","official"]      # DEV-462 diagnostic branch, never a release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -34,11 +34,12 @@ jobs:
             good) X="--test-version 9.0.1" ;;
             hang) X="--test-version 9.0.2 --test-hang" ;;
             crash) X="--test-version 9.0.3 --test-crash" ;;
-            diag) X="--test-version 9.0.5" ;;
-            diag-no-wifi-patch) X="--test-version 9.0.6"; export SKIP_PATCH=0001 ;;
+            fix) X="--test-version 9.0.7" ;;
+            official) X="--test-version 9.0.8"; export OFFICIAL=1 ;;
           esac
           bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
       - name: no safe mode by a second reset (DEV-415)
+        if: matrix.run != 'official'
         run: python3 -I tools/test_safe_mode_mark.py "$RUNNER_TEMP/w/cp" "$RUNNER_TEMP/w/out/circuitpython-firmware.bin"
       - name: a power cut during a save keeps the Store (DEV-445)
         if: matrix.run == 'a'
@@ -55,3 +56,23 @@ jobs:
         with:
           name: brain-s3-${{ matrix.run }}
           path: ${{ runner.temp }}/w/out/
+  suite:                 # CircuitPython's own tests, official and with patch 0008
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        patched: ["no","yes"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: |
+          git clone -q --depth 1 --branch 11.0.1 https://github.com/adafruit/circuitpython "$RUNNER_TEMP/cp"
+          cd "$RUNNER_TEMP/cp"
+          pip install -q -r requirements-dev.txt
+          python tools/ci_fetch_deps.py tests || make -C ports/unix fetch-port-submodules
+          [ "${{ matrix.patched }}" = no ] || git apply --verbose "$GITHUB_WORKSPACE"/tools/cpbuild/patches/espressif/0008-*.patch
+          make -C mpy-cross -j4 > /dev/null
+          make -C ports/unix VARIANT=coverage -j4 > /dev/null
+          cd tests; MICROPY_MICROPYTHON=../ports/unix/build-coverage/micropython ./run-tests.py -j4 | tail -15; test "${PIPESTATUS[0]}" = 0

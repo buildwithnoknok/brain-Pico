@@ -7,6 +7,7 @@
 # WORKDIR/cp = CircuitPython checkout (made when missing), WORKDIR/out = firmware.bin (merged),
 # circuitpython-firmware.bin (= one slot, what an update installs), firmware.elf, SHA256SUMS.
 set -euo pipefail
+OFFICIAL=${OFFICIAL:-}
 TAG=11.0.1; COMMIT=228e03512682270807d8d6384144f4b55b30454d   # DEV-445; the Pico has its own pin (build_pico.sh)
 BOARD=noknok_s3_zero; SLOT=$((1856 * 1024)); FREE=$((100 * 1024))
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
@@ -21,12 +22,14 @@ git checkout -q -- main.c py ports/espressif shared-bindings supervisor
 git -C ports/espressif/esp-idf checkout -q -- components   # a submodule: the line above does not reset it (patches 0006, 0007)
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 # DEV-462 DIAGNOSTIC BRANCH, never for a product: SKIP_PATCH=0001 leaves that patch out (control image).
+# OFFICIAL=1: no patch at all and no program inside, only our board settings (reproduces the crash on official source).
 for p in "$HERE"/patches/espressif/*.patch; do
+  [ -z "${OFFICIAL:-}" ] || continue
   case "$(basename "$p")" in "${SKIP_PATCH:-none}"-*) echo "SKIPPED $(basename "$p")"; continue ;; esac
   git apply "$p"
 done
-grep -q "item.datatype != nvs::ItemType::BLOB_DATA) {" ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp || { echo "FAIL: patch 0006 is not in the submodule"; exit 1; }
-grep -q "threadptr -= (8 + align" ports/espressif/esp-idf/components/esp_system/port/cpu_start.c || { echo "FAIL: patch 0007 is not in the submodule"; exit 1; }
+[ -n "${OFFICIAL:-}" ] || grep -q "item.datatype != nvs::ItemType::BLOB_DATA) {" ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp || { echo "FAIL: patch 0006 is not in the submodule"; exit 1; }
+[ -n "${OFFICIAL:-}" ] || grep -q "threadptr -= (8 + align" ports/espressif/esp-idf/components/esp_system/port/cpu_start.c || { echo "FAIL: patch 0007 is not in the submodule"; exit 1; }
 B=ports/espressif/boards/$BOARD
 rm -rf "$B"; cp -r "$HERE/boards/$BOARD" "$B"
 cp ports/espressif/boards/waveshare_esp32_s3_zero/{pins.c,board.c} "$B/"
@@ -35,6 +38,11 @@ echo "CONFIG_APP_PROJECT_VER=\"noknok-$VER\"" >> "$B/sdkconfig"
 # DEV-462: a crash prints its address and backtrace on UART0 (the console) before the restart.
 printf '%s\n' '# CONFIG_ESP_CONSOLE_NONE is not set' CONFIG_ESP_CONSOLE_UART_DEFAULT=y CONFIG_ESP_CONSOLE_UART_NUM=0 \
   '# CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT is not set' CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y >> "$B/sdkconfig"
+if [ -n "${OFFICIAL:-}" ]; then
+  git diff --quiet HEAD -- main.c py shared-bindings supervisor ports/espressif || { echo "FAIL: the source is not official"; exit 1; }
+  sed -i '/^FROZEN_MANIFEST/d' "$B/mpconfigboard.mk"; rm -rf "$B/frozen"
+  sed -i 's/^CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE=y/# CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE is not set/' "$B/sdkconfig"   # nobody feeds it there
+fi
 pip install -q -r requirements-dev.txt
 make -C mpy-cross -j"$(nproc)" >/dev/null
 cd ports/espressif
@@ -45,6 +53,7 @@ rm -rf build-$BOARD
 make BOARD=$BOARD TRANSLATION=en_US -j"$(nproc)"
 O=build-$BOARD
 for c in BOOTLOADER_APP_ROLLBACK_ENABLE BOOTLOADER_WDT_DISABLE_IN_USER_CODE ESP_SYSTEM_PANIC_PRINT_REBOOT ESP_CONSOLE_UART_DEFAULT; do
+  [ "$c$OFFICIAL" != BOOTLOADER_WDT_DISABLE_IN_USER_CODE1 ] || continue
   grep -q "CONFIG_$c 1" $O/esp-idf/config/sdkconfig.h || { echo "FAIL: $c is not on"; exit 1; }; done
 grep -aq usb_host $O/firmware.bin || { echo "FAIL: no usb_host in the image"; exit 1; }
 mkdir -p "$W/out"; cp $O/firmware.bin $O/circuitpython-firmware.bin $O/firmware.elf "$W/out/"
