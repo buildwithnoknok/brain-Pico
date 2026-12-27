@@ -137,9 +137,7 @@ class _Radio:
 fm = stub("noknok_main", service_tasks=[], _rtc_synced_at=T[0] - 60,
           log=logs.append, wifi=types.SimpleNamespace(radio=_Radio()),
           socketpool=types.SimpleNamespace(SocketPool=lambda r: "pool"))
-def _sync(pool, timeout=None, force=False):
-    ntp_calls.append((pool, timeout, force)); return True
-fm.sync_time_ntp = _sync
+fm.ntp_start = lambda done, force=False: ntp_calls.append((done, force))     # DEV-465: ends later
 stub("noknok_rpc", defer=deferred.append)
 class _C:
     pass
@@ -158,8 +156,11 @@ check("tick after RESYNC_S: one job queued", len(deferred) == 1)
 fm.service_tasks[0]()
 check("slot claimed: no second job", len(deferred) == 1)
 deferred.pop()()
-check("job: forced NTP via sync_time_ntp, 2 s, logged",
-      ntp_calls == [("pool", 2, True)] and shared.syncs == 1 and logs and "re-sync done" in logs[-1])
+check("job: forced lookup in the background, nothing counted yet",
+      len(ntp_calls) == 1 and ntp_calls[0][1] is True and shared.syncs == shared.fails == 0 and not logs)
+ntp_calls[0][0](True)
+check("its end: counted and logged",
+       shared.syncs == 1 and logs and "re-sync done" in logs[-1])
 _Radio.connected = False
 T[0] += shared.RESYNC_S + 1
 fm.service_tasks[0]()

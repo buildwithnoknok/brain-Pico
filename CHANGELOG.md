@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.126, noknok_ntp 1.0.0 (new), noknok_clock 1.3.0 - 2026-12-27
+
+- DEV-465 - **the product no longer stands still when the WiFi has no internet.** After joining, the brain asked for the time and the product
+  waited about 27 s: `adafruit_ntp` looks up four server names one after the other, and CircuitPython's name lookup blocks for about 7 s per
+  name without a time limit. Products with a clock had the same pause every 15 min. Now `noknok_ntp` asks in small steps that never wait
+  (Pico 2 W and ESP32-S3 the same). New: without an answer the brain asks again every 5 min; before, it asked only at the next join.
+  The boot, before the product, waits for the time 6 s at most (was about 27 s). Answers that do not fit the question are refused.
+  Breaking: no.
+
 ## code.py 0.125 - 2026-12-27
 
 - Test candidate: 0.113 to 0.124 together in one version (DEV-387, DEV-238, DEV-453, DEV-210, DEV-217, DEV-452, DEV-359, DEV-454, DEV-457,

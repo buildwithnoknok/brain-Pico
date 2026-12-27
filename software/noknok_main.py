@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.126 (Sue): DEV-465 - the product no longer stands still (27 s) while the brain looks for internet time: noknok_ntp asks
+#   in small steps (ntp_start / _ntp_tick), again every 5 min until it has the time. The boot waits 6 s at most.
 # v0.125 (Sue): test candidate - 0.113 to 0.124 together on main; no other change.
 # v0.124 (Sam): DEV-458 - brain update: a download that breaks off goes on in the same start, up to 3 tries, with a new WiFi
 #   join when the router is silent; the reason in words (noknok_image_step 1.2.0).
@@ -761,7 +763,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.125"
+CODE_VERSION = "0.126"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -924,34 +926,77 @@ def events():
     """The audit history, oldest first (what DEV-36 shows the customer)."""
     return list(nk.store().get(EVENTS_KEY) or [])
 
-def sync_time_ntp(pool, timeout=None, force=False):
-    """One-time NTP sync to set the RTC so logs get wall-clock timestamps.
-    Best-effort: any failure (no adafruit_ntp.mpy, no internet, DNS) is swallowed
-    and we simply keep uptime-only logging. Call this AFTER a WiFi connect.
-    `pool` is a socketpool from the radio (reuse the existing one). `timeout`
-    (s) bounds the wait for the reply when a product is already running.
-    `force` re-syncs a clock that is already set (DEV-296: noknok_clock's periodic
-    re-sync). Returns True when the RTC is set."""
+def _ntp_lookup():
+    import noknok_ntp
+    return noknok_ntp.Lookup(socketpool.SocketPool(wifi.radio), wifi.radio.ipv4_dns)
+
+def _ntp_result(utc, look):
+    """Set the RTC from a finished lookup (`utc` False = no time). Returns True when it is set."""
     global _rtc_synced, _rtc_synced_at
-    if _rtc_synced and not force:
-        return True
-    try:
-        import rtc
-        import adafruit_ntp
-        # tz_offset stays 0 -> UTC. Keeps it simple; uptime gives relative timing.
-        kw = {"socket_timeout": timeout} if timeout else {}
-        ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
-        rtc.RTC().datetime = ntp.datetime
-        _rtc_synced_at = time.monotonic()
-        rpc.link_alive()                 # DEV-387
-        nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
-        if not _rtc_synced:
-            log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
-        _rtc_synced = True
-        return True
-    except Exception as e:
-        log(f"[ntp] sync skipped ({e}) — keeping the clock as it is")
+    sys.modules.pop("noknok_ntp", None)      # ADR-016: loaded only while it is used
+    if not utc:
+        log("[ntp] sync skipped (%s) — keeping the clock as it is" % (look.why if look else "no lookup"))
         return False
+    import rtc
+    rtc.RTC().datetime = time.localtime(utc)     # UTC; uptime gives relative timing
+    _rtc_synced_at = time.monotonic()
+    rpc.link_alive()                 # DEV-387
+    nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
+    if not _rtc_synced:
+        log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
+    _rtc_synced = True
+    return True
+
+def sync_time_ntp(timeout=6):
+    """Internet time, waiting for it: only for the boot, while no product runs. Best-effort: at most
+    `timeout` seconds, any failure keeps uptime-only logging. Returns True when the RTC is set."""
+    if _rtc_synced:
+        return True
+    look, utc = None, None
+    try:
+        look = _ntp_lookup()
+        end = time.monotonic() + timeout
+        while utc is None and time.monotonic() < end:
+            utc = look.step()
+            time.sleep(0.02)
+        look.close()
+        return _ntp_result(utc, look)
+    except Exception as e:
+        log(f"[ntp] sync skipped ({e!r}) — keeping the clock as it is")
+        return False
+
+NTP_RETRY_S = 300       # a running product without the time: ask again this often while the WiFi is up
+_ntp_job = None         # [lookup, [done, ...]] while one runs
+_ntp_retry_at = None
+
+def ntp_start(done, force=False):
+    """DEV-465: internet time while a product runs. Returns at once; _service() does the steps and
+    calls done(True / False) at the end. `force` asks again although the clock is set (noknok_clock)."""
+    global _ntp_job
+    if _rtc_synced and not force:
+        done(True)
+    elif _ntp_job is not None:
+        _ntp_job[1].append(done)
+    else:
+        _ntp_job = [_ntp_lookup(), [done]]
+
+def _ntp_tick():
+    """One step of a running lookup, or the next one when its time has come. Never waits."""
+    global _ntp_job, _ntp_retry_at
+    if _ntp_job is None:
+        if _ntp_retry_at is not None and time.monotonic() >= _ntp_retry_at:
+            _ntp_retry_at = None
+            if wifi.radio.connected:         # else _after_join() asks at the next join
+                ntp_start(_after_ntp)
+        return
+    look, dones = _ntp_job
+    utc = look.step()
+    if utc is None:
+        return
+    _ntp_job = None
+    ok = _ntp_result(utc, look)
+    for done in dones:
+        done(ok)
 
 LOG_MAX_BYTES = 32000  # cap so the log can't fill the Pico flash (~32 KB)
 
@@ -4692,6 +4737,10 @@ def _service():
             _set_crash_count(0)
             event("[CRASH] product ran %d s - strike count %d back to 0" % (CRASH_STABLE_S, n))
     _orders_tick()                       # DEV-409
+    try:
+        _ntp_tick()                      # DEV-465
+    except Exception as e:
+        log(f"[ntp] step failed ({e!r})")
     if not _h6_done and time.monotonic() >= H6_AFTER_S:
         _h6_newcomers()                  # DEV-399
     for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
@@ -5042,10 +5091,10 @@ def _boot_hold_reset_check(given=None):
 
 # DEV-344: libraries the boot path imports but the running product never needs from the brain.
 # Only modules WITHOUT module-level state are listed (a re-import must give the same behaviour):
-# adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
+# noknok_ntp (internet time), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "noknok_image_step", "traceback")
+BOOT_ONLY_MODULES = ("noknok_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "noknok_image_step", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -5156,23 +5205,30 @@ def _h_bench_wifi_drop(args, msg):
 def _after_join():
     """DEV-79: post-join work when the brain gets online while a product runs
     (it booted offline, or the router came back). Runs from rpc.defer(), outside
-    any module transaction. Bounded: NTP waits at most 2 s, and only once."""
+    any module transaction. The time comes in the background (DEV-465)."""
     log("[wifi] online while the product runs — post-join work")
     try:
-        sync_time_ntp(socketpool.SocketPool(wifi.radio), timeout=2)
+        ntp_start(_after_ntp)
     except Exception as e:
         log(f"[ntp] after join skipped ({e!r})")
+    if _mdns_wanted() and getattr(rpc, "_mdns", None) is None:
+        rpc.start_mdns(80, log)
+
+def _after_ntp(ok):
+    """The lookup after a join has ended: ask again later, or see if the daily update check is due."""
+    global _ntp_retry_at
+    if not _rtc_synced:
+        _ntp_retry_at = time.monotonic() + NTP_RETRY_S
+        return
     try:                                 # DEV-388: the daily check runs on the next boot
         # DEV-399: only with the clock from NTP. Without it _ota_check_due() is always True, so one
         # NTP timeout sent the next boot down the full path (S3 bench: 2 of 30 starts 11.5 s, not 3.4 s)
         # although the check was not due; that full path then found "not due" itself.
-        if _rtc_synced and _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
+        if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
             nk.store().set(OTA_DUE_KEY, 1)
             log("[fw] update check due - the next boot takes the full path (DEV-388)")
     except Exception as e:
         log(f"[fw] ota_due not set ({e!r})")
-    if _mdns_wanted() and getattr(rpc, "_mdns", None) is None:
-        rpc.start_mdns(80, log)
 
 def _mdns_wanted():
     """DEV-70: mDNS is on unless settings.toml says NOKNOK_MDNS = 0."""
@@ -5677,7 +5733,7 @@ def _main():
 
     if connected:
         try:
-            sync_time_ntp(socketpool.SocketPool(wifi.radio))
+            sync_time_ntp()
         except Exception as e:
             log(f"[ntp] setup error (ignored): {e}")
 

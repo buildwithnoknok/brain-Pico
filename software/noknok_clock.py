@@ -47,7 +47,7 @@ running a clock product offer them (the app shows its clock card only then).
 import sys
 import time
 
-__version__ = "1.2.0"   # 1.2.0: DEV-370 a hand-set time is kept as an offset to internet time (saved in the Store); 1.1.0: DEV-370 manual time fallback (unreleased); 1.0.0: DEV-296 redo (DEV-337)
+__version__ = "1.3.0"   # 1.3.0: DEV-465 the re-sync runs in the background (code.py ntp_start); 1.2.0: DEV-370 a hand-set time is kept as an offset to internet time (saved in the Store); 1.1.0: DEV-370 manual time fallback (unreleased); 1.0.0: DEV-296 redo (DEV-337)
 
 
 def _days(y, m, d):
@@ -270,7 +270,8 @@ class Clock:
         return True
 
     def resync(self, timeout=2):
-        """Run the syncer once (bounded by `timeout`). Never raises."""
+        """Run the syncer once. True / False, or None = it runs in the background and calls
+        finish() at its end (DEV-465). Never raises."""
         fn = self._syncer
         if fn is None:
             return False
@@ -278,9 +279,14 @@ class Clock:
             self._tried_at = None       # a fetch is starting: give the slot back, try later
             return False
         try:
-            good = bool(fn(timeout))
+            good = fn(timeout)
         except Exception:
             good = False
+        return None if good is None else self.finish(good)
+
+    def finish(self, good):
+        """A sync has ended: count it, and take over the new time."""
+        good = bool(good)
         if good:
             self.adopt_ntp()            # DEV-370: keeps a time set by hand as the offset
             self.syncs += 1
@@ -334,23 +340,28 @@ def _brain():
 
 
 def _ntp(timeout):
-    """The syncer: one bounded NTP call through code.py's own sync_time_ntp, only when online."""
+    """The syncer: code.py's own background lookup, only when online. The product never waits."""
     nm = _brain()
     if nm is None or not nm.wifi.radio.connected:
         return False
-    return bool(nm.sync_time_ntp(nm.socketpool.SocketPool(nm.wifi.radio), timeout=timeout, force=True))
-
-
-def _job():
-    """Deferred job: runs from rpc.service()'s deferred slot, alone and outside any module
-    transaction (one blocking network call at a time)."""
-    ck = _clock
     t0 = time.monotonic()
-    good = ck.resync(timeout=2)
+    nm.ntp_start(lambda good: _report(_clock.finish(good), t0), force=True)
+    return None
+
+
+def _report(good, t0):
     nm = _brain()
     if nm is not None:
         nm.log("[ntp] re-sync %s in %.1f s (ok %d, failed %d)"
-               % ("done" if good else "failed", time.monotonic() - t0, ck.syncs, ck.fails))
+               % ("done" if good else "failed", time.monotonic() - t0, _clock.syncs, _clock.fails))
+
+
+def _job():
+    """Deferred job: runs from rpc.service()'s deferred slot, alone and outside any module transaction."""
+    t0 = time.monotonic()
+    good = _clock.resync(timeout=2)
+    if good is not None:
+        _report(good, t0)
 
 
 def _op_get(args, msg):

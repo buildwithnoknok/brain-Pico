@@ -24,6 +24,7 @@ over I2C.
 | `module_flasher.py` | I2C OTA flasher — streams a module application `.bin` to the CH32V003 bootloader (`ModuleFlasher`). Shared by the bench tool and (later) the provisioning flow. |
 | `noknok_thirdparty.py` + `noknok_tp_*.py` | Third-party Qwiic / Stemma QT boards (DEV-248): core + one small driver per chip, imported only by products that use them. See [Third-party boards](#third-party-qwiic--stemma-qt-boards-dev-248). Ships as `.mpy`. |
 | `noknok_clock.py` | **Wall clock for products** (DEV-296): time zones, EU / US summer time and the periodic NTP re-sync. Imported only by products (and `noknok_feeds`) that use it, never by `noknok.py` or code.py; ships as `.mpy` (2.5 KB). See [Wall clock](#wall-clock-noknok_clock-codepy-072-dev-296). |
+| `noknok_ntp.py` | Loaded only while the brain asks for internet time (DEV-465): one name question and one time question over a UDP socket that never waits, so the product goes on. Ships as `.mpy`. |
 | `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers (wrappers around `noknok_clock`). Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (6.6 KB). See [Data feeds](#data-feeds-noknok_feeds). |
 | `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Since 1.1.0 also `same_as_file()`: a parked brain compares the published `product.py` with the one on disk, read-only (DEV-199). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
 | `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size and sha256 required in the manifest since 1.2.0 / DEV-365, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
@@ -397,7 +398,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   network and the product short of memory (DEV-335 / DEV-334). ESP32-S3 brains take no block
   (their TLS memory is outside the Python heap).
 - **Boot-only libraries out before the product (DEV-344, code.py 0.76):** right before the product
-  starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `adafruit_ntp`,
+  starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `noknok_ntp`,
   `module_flasher`, `noknok_install`, `noknok_fetch`, `traceback`) from `sys.modules`, collects, and
   logs `[mem] product start: free A -> B (+D), in use U, dropped ...` plus `[mem] loaded: ...` lines
   (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
@@ -472,7 +473,7 @@ Earlier features:
 - **URL-decodes** the form fields (the app sends `application/x-www-form-urlencoded`).
 - **Retries the WiFi join 3×** on both the provisioning and direct-boot paths — the Pico W
   radio often fails the first join after AP mode with "Unknown failure 205", then succeeds.
-- **Timestamped logging** (uptime, plus UTC wall-clock once `adafruit_ntp` syncs) to the serial
+- **Timestamped logging** (uptime, plus UTC wall-clock once internet time is there) to the serial
   console and a RAM ring; to `log.txt` only with the `/debug_log` marker (see above).
 - **Role assignment over the AP** (PoC v1 Step 3): `POST /roles/assign` (form `role_id`,
   `module_type`, `exclude`) detects which module the customer touches **and** saves the
@@ -824,9 +825,14 @@ clk.offset(epoch, "cet")                # seconds to add to UTC (zone + summer t
 
 Zones (`Clock.ZONES`, same ids as the products' `timezone` setting): `utc`, `uk`, `cet`, `eet` (EU summer time), `us_e`,
 `us_c`, `us_m`, `us_p` (US summer time), `jp`. **Periodic re-sync:** while a product that uses the clock runs, the brain re-syncs NTP
-every 6 h after the boot sync (a failed or missing sync is retried every 15 min, the first try 15 min after the product started), bounded
-to 2 s, from the app channel's deferred slot (outside any module transaction). It never runs within 30 s of a `noknok_feeds` fetch.
-Log line: `[ntp] re-sync done in x.x s (ok n, failed m)`. Needs `adafruit_ntp.mpy`; without it the clock stays as it is.
+every 6 h after the boot sync (a failed or missing sync is retried every 15 min, the first try 15 min after the product started), in the
+background (see below). It never starts within 30 s of a `noknok_feeds` fetch.
+Log line: `[ntp] re-sync done in x.x s (ok n, failed m)`. 
+**Without internet the product goes on (DEV-465, code.py 0.126).** After joining a WiFi the brain asks for the time in small steps that never
+wait (`noknok_ntp`: four servers, 2 s for each answer). Without an answer it asks again every 5 min until it has the time. Before, the product
+stood still for about 27 s: CircuitPython's name lookup blocks for about 7 s per name and `adafruit_ntp` looks up four. Only the boot, before the
+product, waits for the time: 6 s at most.
+
 **Rules learned on a real Pico 2 W (bench 20 + 23 Nov 2026; design record in the private architecture repo `flows/data-feeds.md`, decision ADR-013; probe scripts: `tools/bench/feeds_probes/`):** the first connect to an HTTPS server
 takes 4-13 s and keeps the app channel dead meanwhile; every server costs 33-70 KB of heap: use ONE server per product, TWO at most; a reconnect
 stalls the app ~4 s every minute or two (worst seen 24 s); keep `every` >= 20 s; never close and reopen connections. Host test: `python tools/test_feeds.py`
@@ -837,7 +843,7 @@ also swept with random network failures in poc `tools/sim/test_fuzz_products.py`
 - `adafruit_httpserver/`
 - `adafruit_requests.mpy`
 - `adafruit_connection_manager.mpy`
-- `adafruit_ntp.mpy` (optional — enables wall-clock timestamps)
+- `adafruit_ntp.mpy` (not used by the brain since code.py 0.126; kept for products that import it)
 
 ### Precompiled libraries (.mpy)
 
