@@ -15,7 +15,8 @@ an image that is not confirmed yet, `flash()` refused until it is. `0003-frozen-
 flashed again (board setting `CIRCUITPY_DUALBANK_RETRY_INVALID`, default off); the brain counts the attempts.
 `0005` was dropped (DEV-415): the official build option `CIRCUITPY_SKIP_SAFE_MODE_WAIT = 1` in both board files does the job. `0006-nvs-keep-old-value-after-cut.patch` and `0007-early-errno-xtensa.patch` = DEV-445: two
 official fixes in the submodule `esp-idf` that are not in CircuitPython 11.0.1 (Espressif: a power cut during a save keeps the
-old Store; Adafruit: no crash at power-on). **Drop both when the next CircuitPython release has them.** The S3 build is `../build_s3.sh`, the board `../boards/noknok_s3_zero/`.
+old Store; Adafruit: no crash at power-on). **Drop both when the next CircuitPython release has them.** `0008-second-ctrl-c-during-traceback.patch` = DEV-462: two
+Ctrl-C in a row on the console no longer crash the brain. Goes with the first official version that fixes it. The S3 build is `../build_s3.sh`, the board `../boards/noknok_s3_zero/`.
 
 `raspberrypi/`: the Pico 2 W build with two slots (`../build_pico.sh`, board `../boards/noknok_pico2w/`; not applied by
 `../build.sh`). `0001-rp2350-dualbank.patch` = DEV-223: `dualbank` for the RP2350 with the boot ROM's A/B partitions, nvm
