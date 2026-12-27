@@ -181,7 +181,7 @@ class Router:
 
 def run(cases=bench.CASES, ghost=False, change=None, scale=1.0):
     air, clock = Air(), Clock()
-    a, b = [Brain(n, air, clock, ip, ghost, change) for n, ip in (("pico", "192.168.4.2"), ("s3", "192.168.4.3"))]
+    a, b = [Brain(n, air, clock, ip, ghost, change) for n, ip in (("pico", "192.168.47.2"), ("s3", "192.168.47.3"))]
     router = Router(air, clock)
     router.brains = [a, b]
     trouble = None

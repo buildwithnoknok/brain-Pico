@@ -33,7 +33,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 
-GW, OTHER, AWAY = "192.168.4.1", "192.168.4.77", "10.99.0.1"
+# not 192.168.4.x: a brain takes that for the setup hotspot of another brain and joins again (DEV-113)
+GW, OTHER, AWAY = "192.168.47.1", "192.168.47.77", "10.99.0.1"
 CASES = ("silent", "healthy", "dead", "deadlong", "restart", "proof", "stopped")
 CHECK_S = 85                # a dead link must be noticed in this time (30 s to the next check, 8 pings, margin)
 BACK_S = 100                # and the brain be back this long after the network works again (pause between tries: 60 s)
@@ -73,6 +74,7 @@ import noknok_main as m, noknok_rpc as rpc
 _saved = m.load_wifi_credentials() or {}
 m.load_wifi_credentials = lambda: dict(_saved, ssid=%(ssid)r, password=%(pw)r)
 m.save_wifi_credentials = lambda *a, **k: False
+m._ota_check_due = lambda: False    # no clock from the internet here, so it is always due, and its restart ends all this
 _b = {"next": 0.0, "last": None, "gap": 0.0}
 def _rep():
     t = time.monotonic()
@@ -272,7 +274,7 @@ class Run:
 
     def ip(self, b):
         for _, l in reversed(b.lines):
-            m = re.search(r"(192\.168\.4\.\d+) \(router", l)
+            m = re.search(r"(192\.168\.47\.\d+) \(router", l)
             if m:
                 return m.group(1)
 
