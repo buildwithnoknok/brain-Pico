@@ -21,7 +21,7 @@ clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: None, ti
 def lines(hours=2.0, fetch=lambda t: True, dead=(), restart=None):
     """The console of a brain that runs the script's own code, with its time."""
     out = []
-    radio = types.SimpleNamespace(connected=True, ipv4_address="192.0.2.5", ipv4_gateway="192.0.2.1", ping=lambda *a, **k: 0.004,
+    radio = types.SimpleNamespace(connected=True, ipv4_address="192.0.2.5", ipv4_gateway="192.0.2.1", ping=lambda *a, **k: 0.004, ap_info=types.SimpleNamespace(rssi=-78),
                                   stop_station=lambda: None, start_station=lambda: None)
     old = {k: sys.modules.get(k) for k in ("time", "wifi", "gc", "noknok_rpc", "noknok_feeds", "noknok_main")}
     now[0] = 0.0
@@ -85,6 +85,8 @@ check("a quiet night passes, data age and memory per hour are there", res == "RE
 if "-v" in sys.argv: print("\n".join("     %s  %s" % x for x in rows))
 res, rows = verdict(dead=(4000,))
 check("found: a false 'link DEAD'", res.startswith("RESULT FAIL 1: no false"), res[:110])
+check("the signal is there, for the night and before a dead link", any("signal: -78 to -78 dBm" in t and "100 %" in t for _, t in rows) and
+      any("before the 'link DEAD'" in t and "-78 to -78" in t for _, t in rows))
 res, rows = verdict(dead=(4000,), lost=(3930, 3935))
 check("no failure: the router was away for this host, too", res == "RESULT PASS" and any("lost the router, too" in t for _, t in rows), res)
 res, rows = verdict(restart=3000)

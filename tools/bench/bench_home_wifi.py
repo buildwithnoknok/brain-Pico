@@ -12,7 +12,7 @@
 #
 # The brain's normal program and its saved WiFi, started from the console, so that it can report every 10 s ("B197", "FEED").
 # Only its update check is off: that would restart it. Nobody asks it anything meanwhile, because an answered request counts as
-# a working link. This host pings the router itself: a "link DEAD" while the router was away for the host, too, is no failure.
+# a working link. The WiFi signal is written down, too, so that a lost link can be judged. This host pings the router itself: a "link DEAD" while the router was away for the host, too, is no failure.
 # Result: DIR/verdict.txt (last line RESULT), DIR/run.log, DIR/<name>.console.log. Stop with SIGTERM: it still tidies up.
 import argparse
 import json
@@ -44,12 +44,18 @@ def _feed():
         _b["feed"] = time.monotonic() + 10
         for s in _seen:
             for n in s.feeds: print("\\nFEED %s age=%s error=%s" % (n, s.age(n), s.error(n)))
+        try:
+            import wifi
+            print("\\nSIGNAL %d" % wifi.radio.ap_info.rssi)
+        except Exception: pass                                  # not linked, or this board cannot read it
 '''
 START = '''
 import gc, time
 import noknok_main as m, noknok_rpc as rpc
 ''' + (bench.REPORT % ()).replace("m.service_tasks.append(_rep)\n", FEED + "m.service_tasks.append(_rep)\nm.service_tasks.append(_feed)\n")
 AGE = re.compile(r"FEED (\S+) age=(\S+) error=(.*)")
+SIGNAL = re.compile(r"SIGNAL (-\d+)")
+WEAK = -75                  # below this the brain itself warns (alert E40)
 STALE_S = 150               # the products show older data in grey
 PRODUCT = '''
 import noknok_main as m, json
@@ -131,6 +137,16 @@ def judge(run, b, host, since, hours):
             STALE_S, len(old), len(feed), ", ".join(sorted({f[2] for f in feed if f[2] != "None"})) or "none"))
     else:
         run.check(False, "the product fetched no data")
+    air = [(t, int(m.group(1))) for t, l in lines for m in [SIGNAL.search(l)] if m]
+    if air:
+        v = sorted(x for _, x in air)
+        run.note("signal: %d to %d dBm, middle %d, weaker than %d in %d %% of the reports" % (
+            v[0], v[-1], v[len(v) // 2], WEAK, 100 * sum(x < WEAK for x in v) // len(v)))
+        for t in dead:
+            x = [y for u, y in air if t - 180 <= u <= t]
+            run.note("signal in the 3 min before the 'link DEAD' at %s: %s" % (at([t]), "%d to %d dBm" % (min(x), max(x)) if x else "not readable"))
+    else:
+        run.note("signal: this board cannot read it")
     for h in range(int((k[-1]["up"] - k[0]["up"]) / 3600) + 1):
         x = [r for r in k if h * 3600 <= r["up"] - k[0]["up"] < (h + 1) * 3600]
         if x:
