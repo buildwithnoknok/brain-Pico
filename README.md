@@ -843,7 +843,6 @@ also swept with random network failures in poc `tools/sim/test_fuzz_products.py`
 - `adafruit_httpserver/`
 - `adafruit_requests.mpy`
 - `adafruit_connection_manager.mpy`
-- `adafruit_ntp.mpy` (not used by the brain since code.py 0.126; kept for products that import it)
 
 ### Precompiled libraries (.mpy)
 

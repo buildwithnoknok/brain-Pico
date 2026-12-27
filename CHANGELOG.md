@@ -11,7 +11,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   name without a time limit. Products with a clock had the same pause every 15 min. Now `noknok_ntp` asks in small steps that never wait
   (Pico 2 W and ESP32-S3 the same). New: without an answer the brain asks again every 5 min; before, it asked only at the next join.
   The boot, before the product, waits for the time 6 s at most (was about 27 s). Answers that do not fit the question are refused.
-  Breaking: no.
+  `adafruit_ntp` is no longer part of the brain image (the image's size limit; no noknok product uses it). Breaking: only for an own
+  product that imports `adafruit_ntp`: put the library next to it, or better read the brain's clock (`noknok_clock`).
 
 ## code.py 0.125 - 2026-12-27
 
