@@ -9,11 +9,17 @@
 set -euo pipefail
 OFFICIAL=${OFFICIAL:-}
 TAG=11.0.1; COMMIT=228e03512682270807d8d6384144f4b55b30454d   # DEV-445; the Pico has its own pin (build_pico.sh)
+# CP_MAIN=1: CircuitPython main of 25 Dec 2026 instead of the release (only with OFFICIAL=1). ONLY_FIX=1: patch 0008 and nothing else.
+[ -z "${CP_MAIN:-}" ] || { TAG=main; COMMIT=7d57f00ffae18a5b1322410199de5411ee848f19; }
 BOARD=noknok_s3_zero; SLOT=$((1856 * 1024)); FREE=$((100 * 1024))
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd); CP=$W/cp
 if [ ! -d "$CP/.git" ]; then
-  git clone -q --depth 1 --branch $TAG https://github.com/adafruit/circuitpython "$CP"
+  if [ -n "${CP_MAIN:-}" ]; then
+    git clone -q --filter=blob:none https://github.com/adafruit/circuitpython "$CP"; git -C "$CP" checkout -q $COMMIT
+  else
+    git clone -q --depth 1 --branch $TAG https://github.com/adafruit/circuitpython "$CP"
+  fi
   make -C "$CP/ports/espressif" fetch-port-submodules
 fi
 cd "$CP"
@@ -40,6 +46,8 @@ printf '%s\n' '# CONFIG_ESP_CONSOLE_NONE is not set' CONFIG_ESP_CONSOLE_UART_DEF
   '# CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT is not set' CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y >> "$B/sdkconfig"
 if [ -n "${OFFICIAL:-}" ]; then
   git diff --quiet HEAD -- main.c py shared-bindings supervisor ports/espressif || { echo "FAIL: the source is not official"; exit 1; }
+  [ -z "${ONLY_FIX:-}" ] || git apply "$HERE"/patches/espressif/0008-*.patch
+  echo "SOURCE $(git describe --tags --always), changed files: $(git diff --name-only HEAD | tr '\n' ' ')"
   sed -i '/^FROZEN_MANIFEST/d' "$B/mpconfigboard.mk"; rm -rf "$B/frozen"
   sed -i 's/^CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE=y/# CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE is not set/' "$B/sdkconfig"   # nobody feeds it there
 fi

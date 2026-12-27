@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ["fix","official"]      # DEV-462 diagnostic branch, never a release
+        run: ["main","main-fix"]      # DEV-462 diagnostic branch, never a release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -35,11 +35,12 @@ jobs:
             hang) X="--test-version 9.0.2 --test-hang" ;;
             crash) X="--test-version 9.0.3 --test-crash" ;;
             fix) X="--test-version 9.0.7" ;;
-            official) X="--test-version 9.0.8"; export OFFICIAL=1 ;;
+            main) X="--test-version 9.0.10"; export OFFICIAL=1 CP_MAIN=1 ;;
+            main-fix) X="--test-version 9.0.11"; export OFFICIAL=1 CP_MAIN=1 ONLY_FIX=1 ;;
           esac
           bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
       - name: no safe mode by a second reset (DEV-415)
-        if: matrix.run != 'official'
+        if: false
         run: python3 -I tools/test_safe_mode_mark.py "$RUNNER_TEMP/w/cp" "$RUNNER_TEMP/w/out/circuitpython-firmware.bin"
       - name: a power cut during a save keeps the Store (DEV-445)
         if: matrix.run == 'a'
@@ -68,8 +69,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: |
-          git clone -q --depth 1 --branch 11.0.1 https://github.com/adafruit/circuitpython "$RUNNER_TEMP/cp"
-          cd "$RUNNER_TEMP/cp"
+          git clone -q --filter=blob:none https://github.com/adafruit/circuitpython "$RUNNER_TEMP/cp"
+          cd "$RUNNER_TEMP/cp"; git checkout -q 7d57f00ffae18a5b1322410199de5411ee848f19
           pip install -q -r requirements-dev.txt
           python tools/ci_fetch_deps.py tests || make -C ports/unix fetch-port-submodules
           [ "${{ matrix.patched }}" = no ] || git apply --verbose "$GITHUB_WORKSPACE"/tools/cpbuild/patches/espressif/0008-*.patch
