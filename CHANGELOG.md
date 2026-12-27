@@ -6,6 +6,9 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
 ## Bench tools (no brain change) - 2026-12-27
 
+- DEV-462 - **Two scripts for crashes of the ESP32-S3 brain.** `tools/bench/bench_s3_ctrlc.py` sends bursts of Ctrl-C to an image,
+  also to an official CircuitPython; `tools/bench/bench_s3_hardfault.py` compares two images with the product running. Host test
+  `tools/test_bench_s3_hardfault.py`. Breaking: no.
 - DEV-444 - **`tools/image/bench_flash_image.sh` flashes one named Pico.** It took the first console and the first RP2350
   drive it found. Now `PICO_SERIAL` names the board, with two Picos and no name it stops before touching either, and drive and
   console come from that board's own USB connection. Host test `tools/test_dev444_flash_board.py`. Breaking: only on a host
