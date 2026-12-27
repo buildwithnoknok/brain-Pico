@@ -74,7 +74,12 @@ import noknok_main as m, noknok_rpc as rpc
 _saved = m.load_wifi_credentials() or {}
 m.load_wifi_credentials = lambda: dict(_saved, ssid=%(ssid)r, password=%(pw)r)
 m.save_wifi_credentials = lambda *a, **k: False
-m._ota_check_due = lambda: False    # no clock from the internet here, so it is always due, and its restart ends all this
+# The usual start, straight to the product. With an update check due the brain restarts after it, and that ends all this;
+# without a clock from the internet the check is always due.
+try: print("start flags: ota_due", m.nk.store().get("ota_due"), "last check", m._last_ota_check(), "orders", m._orders_due())
+except Exception as e: print("start flags:", repr(e))
+m._ota_check_due = lambda: False
+m._fast_boot_wanted = lambda: True
 _b = {"next": 0.0, "last": None, "gap": 0.0}
 def _rep():
     t = time.monotonic()
