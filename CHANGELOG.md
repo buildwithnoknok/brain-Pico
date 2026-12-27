@@ -4,6 +4,11 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.125 - 2026-12-27
+
+- Test candidate: 0.113 to 0.124 together in one version (DEV-387, DEV-238, DEV-453, DEV-210, DEV-217, DEV-452, DEV-359, DEV-454, DEV-457,
+  DEV-458). No other change. Breaking: no.
+
 ## code.py 0.124, noknok_image_step 1.2.0 - 2026-12-26
 
 - DEV-458 - **a short WiFi dropout no longer ends the update of the brain software.** The download goes on where it
