@@ -194,7 +194,10 @@ with open(os.path.join(HERE, "..", "software", "settings.toml"), encoding="utf-8
 
 import noknok_signed as ns        # noqa: E402
 import noknok_release as nr       # noqa: E402
-check("no key is built in before the key session (DEV-401)", not (ns.ROOT or ns.PRODUCT or ns.RELEASE))
+BUILT_IN = (ns.ROOT, ns.PRODUCT, ns.RELEASE)      # DEV-422: none before the key session, then all three
+check("the built-in keys: none, or three different ones, small hex letters, each a real key",
+      not any(BUILT_IN) or (len(set(BUILT_IN)) == 3 and all(ns.is_hex(k, 64) and sv._decompress(bytes.fromhex(k)) for k in BUILT_IN)),
+      BUILT_IN)
 
 print("product")
 ENV["NOKNOK_REQUIRE_SIGNED"] = 1
