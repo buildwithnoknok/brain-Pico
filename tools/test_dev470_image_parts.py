@@ -17,10 +17,13 @@ def check(what, ok, info=""):
     print(("  ok   " if ok else "  FAIL ") + what + ("" if ok else "   -> %r" % (info,)))
     fails += not ok
 
-# "Guaranteed on every noknok brain" in the maker guide (Ecosystem, authoring-products.md). Keep both the same.
-PROMISED = """alarm analogio array binascii board builtins busio collections digitalio errno gc hashlib io ipaddress json math
-    mdns microcontroller neopixel_write nvm os pwmio random re rtc select socketpool ssl storage struct supervisor sys time
-    traceback usb usb_cdc usb_host watchdog wifi zlib""".split()
+# "CircuitPython modules on every noknok brain" in the maker guide (Ecosystem, authoring-products.md). Keep both the same.
+PROMISED = """adafruit_bus_device adafruit_pixelbuf analogio array binascii board busio collections digitalio errno gc hashlib io ipaddress
+    json math microcontroller neopixel_write os pwmio random re select socketpool ssl struct supervisor sys time traceback wifi
+    zlib""".split()
+# What the brain's own program needs on top.
+BRAIN = "aesio dualbank mdns nvm rtc storage usb usb_cdc usb_host watchdog".split()
+NEEDED = PROMISED + BRAIN
 
 def mk(board):
     return open(os.path.join(HERE, "cpbuild", "boards", board, "mpconfigboard.mk"), encoding="utf-8").read()
@@ -36,7 +39,8 @@ check("Pico: nothing is switched on again that the list switches off",
 stay = {"ULAB", "AUDIOCORE", "AUDIOBUSIO", "AUDIOPWMIO", "AUDIOMIXER", "AUDIOMP3", "SYNTHIO", "DISPLAYIO", "TERMINALIO", "JPEGIO", "GIFIO", "KEYPAD",
         "TOUCHIO", "ROTARYIO", "COUNTIO", "PULSEIO", "ONEWIREIO", "SDCARDIO", "ANALOGBUFIO", "BITBANGIO", "USB_HID", "USB_MIDI"}
 check("Pico: audio, ulab, displays and pin modules stay in", not p & stay, p & stay)
-check("no promised module is switched off", not {m.upper() for m in PROMISED} & (p | s), {m.upper() for m in PROMISED} & (p | s))
+bad = {m.upper() for m in NEEDED} & (p | s)
+check("no promised module and none the brain needs is switched off", not bad, bad)
 
 print("frozen files")
 tmp = tempfile.mkdtemp()
@@ -63,11 +67,11 @@ def modules(path):
                 names.add(d[a:d.index(b"\0", a)].decode("latin-1"))
     return names
 
-ALIAS = {"microcontroller": ("mcu_module",), "sys": ("mp_module_sys",), "usb": ("usb_module",)}
+ALIAS = {"adafruit_pixelbuf": ("pixelbuf_module",), "microcontroller": ("mcu_module",), "sys": ("mp_module_sys",), "usb": ("usb_module",)}
 for path in sys.argv[1:]:
     print(path)
     have = modules(path)
-    missing = [m for m in PROMISED if not have & {m + "_module", "mp_module_" + m, *ALIAS.get(m, ())}]
-    check("every promised module is in the image", not missing, missing)
+    missing = [m for m in NEEDED if not have & {m + "_module", "mp_module_" + m, *ALIAS.get(m, ())}]
+    check("every promised module and all the brain needs are in the image", not missing, missing)
 print("\n%s" % ("ALL PASS (0 failures)" if not fails else "FAIL (%d failures)" % fails))
 sys.exit(1 if fails else 0)
