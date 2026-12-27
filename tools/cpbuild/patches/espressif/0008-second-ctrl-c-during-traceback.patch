@@ -5,14 +5,16 @@ CTRL-C arrives in another task and sets the KeyboardInterrupt's traceback back t
 mp_obj_exception_add_traceback() is still working on it for the first CTRL-C. The next write goes to flash and the chip
 refuses it. Found on an ESP32-S3-Zero on 27 Dec 2026 (panic address = mp_const_empty_traceback_obj).
 
-What it does: the two functions that use the pointer more than once read it once and work on that copy. A CTRL-C
-in between costs at most that traceback line. Nothing else changes.
+What it does: the two functions that use the pointer more than once read it once and work on that copy. As before,
+a second CTRL-C can cost lines of the printed traceback. Nothing else changes.
 
 Why a patch of our own: our program cannot prevent it, there is no setting, and CircuitPython's main of 27 Dec 2026
 still has the same code.
 It can go with the first official version that has a fix.
 
-Test: tools/bench/bench_s3_ctrlc.py and bench_s3_hardfault.py on a real board.
+Test on an ESP32-S3-Zero, 27 Dec 2026: 1500 bursts of 2 to 40 CTRL-C, no crash. Without the patch 5 of 5 runs crashed at the
+first or second burst, on our image and on the official 11.0.1 source without any of our patches. Our product: 0 crashes in 30
+rounds with the patch, 10 in 30 without. CircuitPython's own tests: 1066 of 1066 pass. Again: tools/bench/bench_s3_ctrlc.py.
 
 diff --git a/py/objexcept.c b/py/objexcept.c
 index 6efb0f5..952eb07 100644
