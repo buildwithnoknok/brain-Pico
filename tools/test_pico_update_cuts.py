@@ -194,6 +194,8 @@ class Rig:
         w.plan = []                                     # the program is stopped
         pair = {"pair": "p"} if w.pair else {}
         me = w.slot if w.run != B else OTHER[w.slot]    # base and good keep their slots
+        if w.f.get("copied") and w.cuts:
+            w.keep = "k%d" % w.cuts                     # the old software copied the phones into the Store too
         return {"me": [me, "noknok-%s" % w.run, "confirmed"], "other": [OTHER[me], None if w.torn else "noknok-x", "new"], "keep": {"wifi": w.keep, **pair},
                 "drive": "d", "ro": True, "orders": None, "release": None, "auto": None}
 
@@ -230,9 +232,10 @@ class Rig:
 
     def must(self, code, *_a):
         if "F = '/data/wifi.json'" in code:
-            if "if True and" in code and not self.w.f.get("stays"):
+            if "if True:" in code and not self.w.f.get("stays"):
                 self.w.phones, self.w.taken = "none", self.w.taken + 1
-            return "WIFI %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones)
+            return "WIFI %s %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones,
+                                         "DIFFERS" if self.w.f.get("store_differs") == self.w.cuts else "ok")
         if "'ota_due'" in code:
             self.w.normal += 1
             return "NORMAL None None 1"
@@ -380,7 +383,9 @@ if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-te
     print("FAIL: normal state or stages", W.normal, "\n", t)
 t = case("first: a long start is named", "run", "RESULT SETUP run after 8 good cuts: 2 long starts", 8, long=1, **TEN)
 case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
+case("first: the old software copies the phones: fine", "run", "RESULT PASS run: 10 real cuts", 10, copied=1, **TEN)
 case("first: hello says not paired", "run", "hello says not paired", 6, unpaired_at=6, **TEN)
+case("first: the Store copy differs in more than the phones", "run", "Store copy of the WiFi data differs", 3, store_differs=3, **TEN)
 case("first: a damaged copy", "run", "copy of the phones in wifi.json is wrong", copy="OTHER", **TEN)
 case("first: the new version makes no copy", "run", "copy of the phones in wifi.json is wrong or missing", copy="none", **TEN)
 case("first: the copy cannot be taken out, no cut", "run", "RESULT SETUP run after 0 good cuts", 0, stays=1, **TEN)

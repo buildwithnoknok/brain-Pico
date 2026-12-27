@@ -70,13 +70,21 @@ import noknok as nk, noknok_secret as sec, hashlib, json
 F = '/data/wifi.json'
 w = nk.read_json(F) or {}
 p = w.pop('phones', None)
-if %r and p is not None: print('TAKEN OUT', nk.write_json_atomic(F, w)); p = None
+st = nk.store()
+s = dict(st.get('wifi') or {})
+q = s.pop('phones', None)
+if %r:
+    if p is not None: print('TAKEN OUT', nk.write_json_atomic(F, w)); p = None
+    if q is not None: print('TAKEN OUT', st.set('wifi', s)); q = None
 c = sec.opened(dict(w)) if w.get('ssid') else None
 h = hashlib.new('sha256')
 h.update(%r + json.dumps([c.get('ssid'), c.get('password')]).encode() if c else b'')
 try: same = p and json.loads(sec.unseal(p)) == nk.store().get('pair')
 except Exception: same = False
-print('WIFI', h.digest().hex()[:12] if c else 'LOST', 'none' if p is None else 'same' if same else 'OTHER', 'END')
+# The old software knows no phones field: back after a cut it copies the whole file into the Store, phones included (seen 27 Dec 2026).
+# Harmless, but nothing else may differ between the two, and the phones only as the same bytes.
+print('WIFI', h.digest().hex()[:12] if c else 'LOST', 'none' if p is None else 'same' if same else 'OTHER',
+      'ok' if sorted(s.items(), key=str) == sorted(w.items(), key=str) and q in (None, p) else 'DIFFERS', 'END')
 """
 SWITCH, INSTALLED, CHECKED = b"[upd] switch", b"restarting to test it", b"[upd] downloaded and checked"
 SLOT_FILE = "/data/qa_slot.txt"
@@ -289,12 +297,12 @@ class Test:
 
     def wifi_file(self, take_out=False):
         out = self.r.must(WIFI_FILE % (take_out, self.r.salt), " END", "wifi.json")
-        return re.search(r"WIFI (\w+) (\w+) END", out).groups()
+        return re.search(r"WIFI (\w+) (\w+) (\w+) END", out).groups()
 
     def first(self, i, n):
         self.r.to_base()
         self.file = self.wifi_file(True)
-        if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1] != "none":
+        if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1:] != ("none", "ok"):
             raise b.Setup("not paired, no WiFi data, or the copy of the phones is still there: this round would test nothing")
         self.normal = True
         try:
@@ -479,7 +487,7 @@ class Test:
         if s["me"][1] not in ["noknok-" + v for v in want] or s["me"][2] != "confirmed":
             why.append("%s runs, allowed %s" % (s["me"], want))
         for k in sorted(set(old["keep"]) | set(s["keep"])):
-            if old["keep"].get(k) != s["keep"].get(k):
+            if old["keep"].get(k) != s["keep"].get(k) and (name, k) != ("first", "wifi"):   # compared field by field below
                 why.append("Store entry '%s' changed" % k)
         if old["drive"] != s["drive"]:
             why.append("the product files changed")
@@ -488,7 +496,9 @@ class Test:
         if "SLOT %s" % self.word not in self.r.run("print('SLOT', open(%r).read())" % SLOT_FILE)[0]:
             why.append("the test file is gone or changed")
         if name == "first":
-            data, phones = self.wifi_file()
+            data, phones, store = self.wifi_file()
+            if store != "ok":
+                why.append("the Store copy of the WiFi data differs from the file")
             note += ", copy: " + phones
             if data != self.file[0]:
                 why.append("the WiFi data in wifi.json is lost or changed")
