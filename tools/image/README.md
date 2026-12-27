@@ -407,9 +407,9 @@ unless it confirms itself the next restart is the old one again.
   outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.
 - The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
 
-Image size at code.py 0.128: **1,605,788 bytes, 294,756 bytes of the slot free** (the build fails below 100 KB). At 0.126 it was 1,797,284 bytes
+Image size at code.py 0.129: **1,248,760 bytes, 651,784 bytes of the slot free** (the build fails below 100 KB). At 0.126 it was 1,797,284 bytes
 with 103,260 free; DEV-470 took out what no noknok brain uses (`NOKNOK_OFF` in `tools/cpbuild/boards/noknok_pico2w/mpconfigboard.mk`, and the
-`adafruit_ble` library in `freeze_set.py`). The brain's own data in RAM went from 85,100 to 72,980 bytes, so Python has about 12 KB more.
+`adafruit_ble` library in `freeze_set.py`). The brain's own data in RAM went from 85,100 to 71,240 bytes, so Python has about 13 KB more.
 Keep the 100 KB: CircuitPython alone grew by about 69,000 bytes within version 10, and the slot size of a sold brain never changes.
 
 ```
