@@ -176,6 +176,12 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   (georgerobotics/cyw43-driver pull request 180, not merged yet). Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain.
   Breaking: no.
 
+## Bench tools (no brain change) - 2026-12-27
+
+- DEV-444 - **`tools/image/bench_flash_image.sh` flashes one named Pico.** It took the first console and the first RP2350
+  drive it found. Now `PICO_SERIAL` names the board, with two Picos and no name it stops before touching either, and drive and
+  console come from that board's own USB connection. Host test `tools/test_dev444_flash_board.py`. Breaking: only on a host
+  with two Picos, and the script needs the repo's `tools/` folder around it.
 
 ## Image check (no brain change) - 2026-12-26
 

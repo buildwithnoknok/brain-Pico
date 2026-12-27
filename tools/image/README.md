@@ -62,9 +62,11 @@ going to another person, or when the Store itself is suspect).
   downloads the release like a customer and checks every file, checksum, the fixed-name copies,
   the UF2 structure and the public-repo rule (no /data, WiFi or secret file; repo settings.toml).
 - Are the published images still ours: see [below](#are-the-published-images-still-ours).
-- Bench Pico 2 W, no button press: `tools/image/bench_flash_image.sh <image.uf2|recovery|wipe>` on a
-  bench Pi puts the Pico into BOOTSEL from the REPL, copies the image, logs the console and checks
+- Bench Pico 2 W, no button press: `PICO_SERIAL=<serial> tools/image/bench_flash_image.sh <image.uf2|recovery|wipe>`
+  on a bench Pi puts the Pico into BOOTSEL from the REPL, copies the image, logs the console and checks
   the Store and the file list. It replaces the brain's filesystem: back up bench files first.
+  `PICO_SERIAL` names the board; with two Picos and no name the script stops. Run it from a full `tools/`
+  folder (it uses `pico.py` and `usbdrive.py`). Host test: `python -I tools/test_dev444_flash_board.py`.
 - Host: `python -I tools/test_brain_uf2.py` (needs the pinned UF2 + mpy-cross, else SKIPPED):
   two builds identical; UF2 blocks valid, numbered 0..N-1, one family; CircuitPython blocks
   unchanged; nvm untouched (or 0xFF with `--wipe-store`); the filesystem read back from the
