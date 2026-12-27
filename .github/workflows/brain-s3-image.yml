@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ${{ fromJSON((github.event_name == 'push' || github.event.inputs.tests == 'yes') && '["a","b","good","hang","crash"]' || '["a","b"]') }}
+        run: ["diag","diag-no-wifi-patch"]      # DEV-462 diagnostic branch, never a release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -34,7 +34,8 @@ jobs:
             good) X="--test-version 9.0.1" ;;
             hang) X="--test-version 9.0.2 --test-hang" ;;
             crash) X="--test-version 9.0.3 --test-crash" ;;
-            *) X="" ;;
+            diag) X="--test-version 9.0.5" ;;
+            diag-no-wifi-patch) X="--test-version 9.0.6"; export SKIP_PATCH=0001 ;;
           esac
           bash tools/cpbuild/build_s3.sh "$RUNNER_TEMP/w" $X
       - name: no safe mode by a second reset (DEV-415)
@@ -54,12 +55,3 @@ jobs:
         with:
           name: brain-s3-${{ matrix.run }}
           path: ${{ runner.temp }}/w/out/
-  same:
-    needs: build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-      - run: |
-          for f in firmware.bin circuitpython-firmware.bin; do cmp brain-s3-a/$f brain-s3-b/$f; done
-          diff -r brain-s3-a/recovery brain-s3-b/recovery
-          echo "two builds are byte-identical"

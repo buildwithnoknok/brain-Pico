@@ -20,7 +20,11 @@ cd "$CP"
 git checkout -q -- main.c py ports/espressif shared-bindings supervisor
 git -C ports/espressif/esp-idf checkout -q -- components   # a submodule: the line above does not reset it (patches 0006, 0007)
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-for p in "$HERE"/patches/espressif/*.patch; do git apply "$p"; done
+# DEV-462 DIAGNOSTIC BRANCH, never for a product: SKIP_PATCH=0001 leaves that patch out (control image).
+for p in "$HERE"/patches/espressif/*.patch; do
+  case "$(basename "$p")" in "${SKIP_PATCH:-none}"-*) echo "SKIPPED $(basename "$p")"; continue ;; esac
+  git apply "$p"
+done
 grep -q "item.datatype != nvs::ItemType::BLOB_DATA) {" ports/espressif/esp-idf/components/nvs_flash/src/nvs_page.cpp || { echo "FAIL: patch 0006 is not in the submodule"; exit 1; }
 grep -q "threadptr -= (8 + align" ports/espressif/esp-idf/components/esp_system/port/cpu_start.c || { echo "FAIL: patch 0007 is not in the submodule"; exit 1; }
 B=ports/espressif/boards/$BOARD
@@ -28,6 +32,9 @@ rm -rf "$B"; cp -r "$HERE/boards/$BOARD" "$B"
 cp ports/espressif/boards/waveshare_esp32_s3_zero/{pins.c,board.c} "$B/"
 VER=$(python3 -I "$REPO/tools/image/freeze_set.py" --board zero --out "$CP/$B/frozen" "$@")
 echo "CONFIG_APP_PROJECT_VER=\"noknok-$VER\"" >> "$B/sdkconfig"
+# DEV-462: a crash prints its address and backtrace on UART0 (the console) before the restart.
+printf '%s\n' '# CONFIG_ESP_CONSOLE_NONE is not set' CONFIG_ESP_CONSOLE_UART_DEFAULT=y CONFIG_ESP_CONSOLE_UART_NUM=0 \
+  '# CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT is not set' CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y >> "$B/sdkconfig"
 pip install -q -r requirements-dev.txt
 make -C mpy-cross -j"$(nproc)" >/dev/null
 cd ports/espressif
@@ -37,7 +44,7 @@ pip install -q -r ../../requirements-dev.txt      # export.sh switched to the ES
 rm -rf build-$BOARD
 make BOARD=$BOARD TRANSLATION=en_US -j"$(nproc)"
 O=build-$BOARD
-for c in BOOTLOADER_APP_ROLLBACK_ENABLE BOOTLOADER_WDT_DISABLE_IN_USER_CODE; do
+for c in BOOTLOADER_APP_ROLLBACK_ENABLE BOOTLOADER_WDT_DISABLE_IN_USER_CODE ESP_SYSTEM_PANIC_PRINT_REBOOT ESP_CONSOLE_UART_DEFAULT; do
   grep -q "CONFIG_$c 1" $O/esp-idf/config/sdkconfig.h || { echo "FAIL: $c is not on"; exit 1; }; done
 grep -aq usb_host $O/firmware.bin || { echo "FAIL: no usb_host in the image"; exit 1; }
 mkdir -p "$W/out"; cp $O/firmware.bin $O/circuitpython-firmware.bin $O/firmware.elf "$W/out/"
