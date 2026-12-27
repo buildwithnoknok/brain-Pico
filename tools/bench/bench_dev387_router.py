@@ -596,6 +596,7 @@ def install(run, b, image, compare=True, limit=1024):
     with open(image, "rb") as f:
         data = f.read()
     if old["state"] == "confirmed" and old["version"].encode() + b"\0" in data:
+        b.reset()                               # reading the slots stopped its program
         return old["version"]                   # it is there already
     if old["state"] != "confirmed":
         raise Setup("%s: %s is not confirmed" % (b.name, old["version"]))
@@ -617,6 +618,7 @@ def install(run, b, image, compare=True, limit=1024):
     if new["version"].encode() + b"\0" not in data:
         raise Setup("%s: runs %s, not the new software" % (b.name, new["version"]))
     if not compare:
+        b.reset()                               # reading the slots stopped its program
         return new["version"]
     after = product_memory(b)
     lost = min(before) - min(after)
