@@ -24,6 +24,7 @@ class World:
         self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
         self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
         self.last, self.mute, self.slot, self.torn, self.writing, self.moves = None, False, "slot_b", False, False, []
+        self.phones, self.pair, self.taken = "same", True, 0    # the copy in wifi.json; paired
         self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
 
     def tick(self, s):
@@ -47,6 +48,7 @@ class World:
         if self.new and self.new[1] == "go":            # the trial start
             self.new = (self.new[0], "trial")
             self.at(3.6, self.text(b"[upd] trial"))
+            self.at(4.5, lambda: setattr(self, "phones", self.f.get("copy", "same")))
 
             def ok():
                 self.run, self.new, self.order = self.new[0], None, False
@@ -180,7 +182,7 @@ class Con:
 
 
 class Rig:
-    base, good = A, B
+    base, good, salt = A, B, b"s"
 
     def __init__(self, _a, _p, web):
         self.w, self.web = W, web
@@ -188,8 +190,9 @@ class Rig:
     def look(self):
         w = self.w
         w.plan = []                                     # the program is stopped
+        pair = {"pair": "p"} if w.pair else {}
         me = w.slot if w.run != B else OTHER[w.slot]    # base and good keep their slots
-        return {"me": [me, "noknok-%s" % w.run, "confirmed"], "other": [OTHER[me], None if w.torn else "noknok-x", "new"], "keep": {"wifi": w.keep},
+        return {"me": [me, "noknok-%s" % w.run, "confirmed"], "other": [OTHER[me], None if w.torn else "noknok-x", "new"], "keep": {"wifi": w.keep, **pair},
                 "drive": "d", "ro": True, "orders": None, "release": None, "auto": None}
 
     def to_base(self):
@@ -222,6 +225,10 @@ class Rig:
         self.w.new, self.w.torn = (B, "go"), False
 
     def must(self, code, *_a):
+        if "F = '/data/wifi.json'" in code:
+            if "if True and" in code and not self.w.f.get("stays"):
+                self.w.phones, self.w.taken = "none", self.w.taken + 1
+            return "WIFI %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones)
         if "'orders'" in code:
             self.w.order = False
         return ""
@@ -264,7 +271,7 @@ def hello(self):
     W.tick(0.2)
     if W.run is None or not W.usb or W.now - W.born < 5 or (W.new and W.new[1] in ("part", "go", "trial")):
         raise OSError("no answer")
-    return {"uptime": W.now - W.born, "_start": W.born, "state": "provisioned",
+    return {"uptime": W.now - W.born, "_start": W.born, "state": "provisioned", "auth": {"paired": W.f.get("unpaired_at") != W.cuts},
             "image": {"confirmed": W.run != "broken", "version": "noknok-%s" % W.run, "last": W.last}}
 
 
@@ -346,6 +353,16 @@ case("the images do not change slots: no cut", "run", "RESULT SETUP run after 0 
 versions["shift.bin"] = B
 case("shift.bin is one of the two versions: no cut", "run", "needs a version of its own", 0, more=("--into", "b"))
 case("a half-written slot starts after a cut in confirm()", "run", "RESULT FAIL run", only=["confirm"], more=AIM, tail=0.3, torn_starts=1)
+TEN = {"only": ["first"], "more": ("--each", "10")}
+t = case("first start of an update, 10 cuts in 20 s", "run", "RESULT PASS run: 10 real cuts", 10, **TEN)
+if W.taken < 10 or "copy: none" not in t or "copy: same" not in t or " 20.0 s after" not in t or "9.0.1 in" not in t or "0.112 in" not in t:
+    fails += 1
+    print("FAIL: first", W.taken, "\n", t)
+case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
+case("first: hello says not paired", "run", "hello says not paired", 6, unpaired_at=6, **TEN)
+case("first: a damaged copy", "run", "copy of the phones in wifi.json is wrong", copy="OTHER", **TEN)
+case("first: the new version makes no copy", "run", "copy of the phones in wifi.json is wrong or missing", copy="none", **TEN)
+case("first: the copy cannot be taken out, no cut", "run", "RESULT SETUP run after 0 good cuts", 0, stays=1, **TEN)
 o = u.Test(None, None, None)
 o.con = type("C", (), {"buf": b"[wifi] rejoin attempt 1 (kick)\n[wifi] rejoined (attempt 2)"})
 if o.offline(0):

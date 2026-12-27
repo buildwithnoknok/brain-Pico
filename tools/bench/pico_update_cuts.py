@@ -21,6 +21,9 @@
 #               and --each more cuts were made around that edge.
 #               Proven inside = the slot being confirmed has no readable version afterwards: the boot ROM erases and rewrites
 #               its first 4 KB. Its next start then takes the old version.
+# --only first     T-BRAIN-199 step 9 (DEV-457), only when named: a PAIRED brain, base.bin = a version without the second copy of
+#                  the phones (0.124 or older), good.bin = one with it (0.125). Cuts 0 to 20 s after the restart of a real
+#                  update; before each round the copy is taken out of wifi.json. Still paired and the WiFi data whole, every time.
 # --only confirm   (or other phases) makes just the missing ones.
 # --aim 1.76       starts the confirm cuts there instead of searching (26 Dec 2026: the edge was at 1.76 s on that rig).
 # --into b         the new version goes into slot B (or a). Images change slots at every update, so base and good keep
@@ -48,6 +51,20 @@ import bench_brain_update as b          # noqa: E402
 
 OFF_S = 8
 PHASES = ("download", "retry", "write", "switch", "start", "trial", "confirm")
+# wifi.json: a salted hash of name + password, and its copy of the phones: none, same as in the Store, or OTHER. No value is printed.
+WIFI_FILE = """
+import noknok as nk, noknok_secret as sec, hashlib, json
+F = '/data/wifi.json'
+w = nk.read_json(F) or {}
+p = w.pop('phones', None)
+if %r and p is not None: print('TAKEN OUT', nk.write_json_atomic(F, w)); p = None
+c = sec.opened(dict(w)) if w.get('ssid') else None
+h = hashlib.new('sha256')
+h.update(%r + json.dumps([c.get('ssid'), c.get('password')]).encode() if c else b'')
+try: same = p and json.loads(sec.unseal(p)) == nk.store().get('pair')
+except Exception: same = False
+print('WIFI', h.digest().hex()[:12] if c else 'LOST', 'none' if p is None else 'same' if same else 'OTHER', 'END')
+"""
 SWITCH, INSTALLED, CHECKED = b"[upd] switch", b"restarting to test it", b"[upd] downloaded and checked"
 SLOT_FILE = "/data/qa_slot.txt"
 PUT = "import noknok as nk\nprint('PUT', nk.write_atomic(%r, %r))\n"
@@ -254,7 +271,19 @@ class Test:
         c = self.p.cut(self.con)
         return c, "after switch()" if self.seen(INSTALLED, since, c[2]) else "inside switch()", self.both
 
-    def start(self, i, n):
+    def wifi_file(self, take_out=False):
+        out = self.r.must(WIFI_FILE % (take_out, self.r.salt), " END", "wifi.json")
+        return re.search(r"WIFI (\w+) (\w+) END", out).groups()
+
+    def first(self, i, n):
+        self.r.to_base()
+        self.file = self.wifi_file(True)
+        if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1] != "none":
+            raise b.Setup("not paired, no WiFi data, or the copy of the phones is still there: this round would test nothing")
+        c, note, _ = self.start(i, n, 20.0)
+        return c, note, self.both
+
+    def start(self, i, n, span=2.0):
         since = self.update("start")
         hit = self.sent(0.8)
         self.until(hit)
@@ -266,7 +295,7 @@ class Test:
             if time.time() > end:
                 raise b.Setup("the brain did not restart")
             time.sleep(0.01)
-        d = 2.0 * i / max(1, n - 1)
+        d = span * i / max(1, n - 1)
         time.sleep(d)
         c = self.p.cut(self.con)
         return c, "%.1f s after the restart" % d, [self.r.base]
@@ -432,10 +461,20 @@ class Test:
             why.append("the drive is writable for the program")
         if "SLOT %s" % self.word not in self.r.run("print('SLOT', open(%r).read())" % SLOT_FILE)[0]:
             why.append("the test file is gone or changed")
+        if name == "first":
+            data, phones = self.wifi_file()
+            note += ", copy: " + phones
+            if data != self.file[0]:
+                why.append("the WiFi data in wifi.json is lost or changed")
+            if phones == "OTHER" or (phones == "none" and s["me"][1] == "noknok-" + self.r.good):
+                why.append("the copy of the phones in wifi.json is wrong or missing")
+            if not (h.get("auth") or {}).get("paired"):
+                why.append("hello says not paired")
         self.count += 1
         say("%2d %-11s %-34s %-4s %s in %s, other %s, settled after %.0f s%s" % (self.count, name, note, "FAIL" if why else "ok",
             s["me"][1], s["me"][0], s["other"], took, " | " + "; ".join(why) if why else ""))
         if why:
+            self.count -= 1                 # the result line says how many were good
             raise Bad("%s (%s): %s" % (name, note, "; ".join(why)))
 
     # -- the runs ----------------------------------------------------------------------------------------------------
@@ -472,7 +511,7 @@ class Test:
 
     def run(self):
         n = self.a.each
-        for name in PHASES[:-1]:
+        for name in ("first",) + PHASES[:-1]:
             if name not in self.a.only:
                 continue
             if name == "retry" and not hasattr(b.Web, "drops"):
@@ -511,7 +550,7 @@ def main(argv=None):
     for k in ("--images", "--url", "--brain-ip", "--plug", "--plug-id"):
         ap.add_argument(k, required=True)
     ap.add_argument("--each", type=int, default=5)
-    ap.add_argument("--only", nargs="+", choices=PHASES, default=PHASES)
+    ap.add_argument("--only", nargs="+", choices=PHASES + ("first",), default=PHASES)
     ap.add_argument("--aim", type=float)
     ap.add_argument("--into", choices=("a", "b"))
     ap.add_argument("--shared-log")
