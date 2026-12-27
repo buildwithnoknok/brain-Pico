@@ -378,7 +378,7 @@ if W.taken < 10 or "copy: none" not in t or "copy: same" not in t or " 20.0 s af
 if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-test,", ", confirmed,", ", product,")) or "long" in t.lower():
     fails += 1
     print("FAIL: normal state or stages", W.normal, "\n", t)
-t = case("first: a long start is named", "run", "LONG START", long=1, **TEN)
+t = case("first: a long start is named", "run", "RESULT SETUP run after 8 good cuts: 2 long starts", 8, long=1, **TEN)
 case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
 case("first: hello says not paired", "run", "hello says not paired", 6, unpaired_at=6, **TEN)
 case("first: a damaged copy", "run", "copy of the phones in wifi.json is wrong", copy="OTHER", **TEN)

@@ -25,7 +25,7 @@
 #                  the phones (0.124 or older), good.bin = one with it (0.125). Cuts 0 to 20 s after the restart of a real
 #                  update; before each round the copy is taken out of wifi.json. Still paired and the WiFi data whole, every time.
 #                  The brain gets a customer's normal state first: no bench release number, today's update check done (else that
-#                  check stays due and every start takes the long way). Each line names the stage of the start the cut came in.
+#                  check stays due and every start takes the long way). Each line names the stage of the start the cut came in; 2 long starts = stop.
 # --only confirm   (or other phases) makes just the missing ones.
 # --aim 1.76       starts the confirm cuts there instead of searching (26 Dec 2026: the edge was at 1.76 s on that rig).
 # --inside 2       at least 2 confirm cuts have to be proven inside the write: goes on, up to twice --each, else no verdict.
@@ -184,6 +184,7 @@ class Test:
     def __init__(self, a, power, rig):
         self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
         self.near_end = self.normal = False
+        self.long = 0
         self.lost = []                      # cuts after which the WiFi, not the cut, ended the new try
 
     def hello(self):
@@ -545,7 +546,10 @@ class Test:
                 def do():
                     c, note, want = getattr(self, name)(i, n)
                     self.judge(name, c, note, want)
+                    self.long += "long start" in note.lower()
                 self.again(do)
+                if self.long > 1:
+                    raise b.Setup("2 long starts: the normal state does not hold, find out why first (the cuts were good)")
         if "confirm" not in self.a.only:
             return
         wait, _ = self.again(self.latency)
