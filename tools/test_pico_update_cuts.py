@@ -126,9 +126,16 @@ class World:
         elif phase == "part":
             self.new = None
 
+    def wipe(self):                                     # the cut emptied the Store; the phones come back from wifi.json, or not
+        self.keep, self.pair = "wiped", self.f["wiped"]
+        if self.pair:
+            self.text(b"[PAIR] the saved phones were lost - restored from wifi.json (1)")()
+
     def back(self):
         if self.cuts and self.run is not None and not self.f.get("third_supply"):
             self.boot()
+            if self.f.get("wiped_at") == self.cuts:
+                self.wipe()
 
 
 class Con:
@@ -390,6 +397,12 @@ if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-te
 t = case("first: a long start is named", "run", "RESULT SETUP run after 8 good cuts: 2 long starts", 8, long=1, **TEN)
 case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
 case("first: the old software copies the phones: fine", "run", "RESULT PASS run: 10 real cuts", 10, copied=1, **TEN)
+t = case("first: --skip 5 makes only the last 5", "run", "RESULT PASS run: 5 real cuts", 5, only=["first"], more=("--each", "10", "--skip", "5"))
+t = case("first: a cut empties the Store, the phones come back", "run", "emptied the Store: 1, phones back", 10, wiped_at=6, wiped=True, **TEN)
+if t.count("STORE EMPTIED") != 1:
+    fails += 1
+    print("FAIL: STORE EMPTIED\n", t)
+case("first: a cut empties the Store, the phones are gone", "run", "RESULT FAIL run after 5 good cuts", 6, wiped_at=6, wiped=False, **TEN)
 start = u.Test.start
 u.Test.start = lambda self, i, n, span=2.0: (setattr(self.p, "cut", (lambda con, cut=type(self.p).cut: cut(self.p, con))), self.p.arm(), start(self, i, n, span))[2]
 case("first: the charger is off in the self-test: no PASS", "run", "RESULT SETUP run after", only=["first"], more=("--each", "10"))

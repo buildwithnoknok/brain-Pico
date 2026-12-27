@@ -192,7 +192,7 @@ class Test:
     def __init__(self, a, power, rig):
         self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
         self.near_end = self.normal = False
-        self.long = 0
+        self.long = self.wiped = 0
         self.lost = []                      # cuts after which the WiFi, not the cut, ended the new try
 
     def hello(self):
@@ -490,10 +490,16 @@ class Test:
         self.came, self.torn = s["me"][1], s["other"][1] is None
         if s["me"][1] not in ["noknok-" + v for v in want] or s["me"][2] != "confirmed":
             why.append("%s runs, allowed %s" % (s["me"], want))
+        # A cut inside any save empties the whole Store of a Pico (known, DEV-445). DEV-457 is about that: the phones and the WiFi
+        # data have to come back. Settings are then lost, and the product is fetched again.
+        wiped = name == "first" and b"[PAIR] the saved phones were lost - restored" in self.con.buf[c[2]:]
+        if wiped:
+            self.wiped += 1
+            note += ", STORE EMPTIED"
         for k in sorted(set(old["keep"]) | set(s["keep"])):
-            if old["keep"].get(k) != s["keep"].get(k) and (name, k) != ("first", "wifi"):   # compared field by field below
+            if old["keep"].get(k) != s["keep"].get(k) and (name, k) != ("first", "wifi") and not (wiped and k != "pair"):   # compared field by field below
                 why.append("Store entry '%s' changed" % k)
-        if old["drive"] != s["drive"]:
+        if old["drive"] != s["drive"] and not wiped:
             why.append("the product files changed")
         if not s["ro"]:
             why.append("the drive is writable for the program")
@@ -556,7 +562,7 @@ class Test:
                 continue
             if name == "retry" and not hasattr(b.Web, "drops"):
                 continue                    # a tools/bench without DEV-458
-            for i in range(n):
+            for i in range(self.a.skip, n):
                 def do():
                     c, note, want = getattr(self, name)(i, n)
                     self.judge(name, c, note, want)
@@ -564,6 +570,8 @@ class Test:
                 self.again(do)
                 if self.long > 1:
                     raise b.Setup("2 long starts: the normal state does not hold, find out why first (the cuts were good)")
+        if "first" in self.a.only:
+            say("cuts that emptied the Store: %d, phones back every time" % self.wiped)
         if "confirm" not in self.a.only:
             return
         wait, _ = self.again(self.latency)
@@ -597,6 +605,7 @@ def main(argv=None):
     ap.add_argument("--each", type=int, default=5)
     ap.add_argument("--only", nargs="+", choices=PHASES + ("first",), default=PHASES)
     ap.add_argument("--aim", type=float)
+    ap.add_argument("--skip", type=int, default=0)          # the first N cuts of a phase were made before
     ap.add_argument("--inside", type=int, default=0)
     ap.add_argument("--into", choices=("a", "b"))
     ap.add_argument("--shared-log")
