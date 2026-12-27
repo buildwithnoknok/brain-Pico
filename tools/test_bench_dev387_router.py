@@ -136,8 +136,8 @@ class Brain:
 
 class Router:
     """Stands for bench.Board: runs the script's own router code on the simulated access point."""
-    def __init__(self, air, clock):
-        self.air, self.clock, self.brains = air, clock, []
+    def __init__(self, air, clock, pico=False):
+        self.air, self.clock, self.brains, self.pico, self.used = air, clock, [], pico, False
     def repl(self):
         pass
     def ex(self, code, timeout=30):
@@ -149,10 +149,12 @@ class Router:
             def stop_station(s): pass
             def start_ap(s, ssid, pw, channel, max_connections):
                 assert len(pw) >= 8
+                if me.pico and me.used: raise RuntimeError("AP could not be started")
+                me.used = True
                 air.on, air.life = True, air.life + 1
             def stop_ap(s): air.on = False
             def set_ipv4_address_ap(s, *, ipv4, netmask, gateway):
-                air.own, air.gw, air.dhcp = str(ipv4), str(gateway), True
+                air.own, air.gw, air.dhcp = str(ipv4), str(ipv4 if me.pico else gateway), True
             def stop_dhcp_ap(s): air.dhcp = False
         class Sock:
             def __enter__(s): return s
@@ -163,7 +165,8 @@ class Router:
                 if s.b is None or air.own.rsplit(".", 1)[0] != to[0].rsplit(".", 1)[0]: raise OSError(116)
             def send(s, data): assert data.endswith(b'{"id":1,"op":"hello"}'); s.b.rpc.link_alive()
             def recv_into(s, buf): d = b'HTTP/1.1 200 OK\r\n\r\n{"ok": true}'; buf[:len(d)] = d; return len(d)
-        fake = {"wifi": types.SimpleNamespace(radio=R()), "socketpool": types.SimpleNamespace(SocketPool=lambda r: types.SimpleNamespace(
+        fake = {"os": types.SimpleNamespace(uname=lambda: types.SimpleNamespace(sysname="rp2350" if me.pico else "ESP32S3")),
+                "wifi": types.SimpleNamespace(radio=R()), "socketpool": types.SimpleNamespace(SocketPool=lambda r: types.SimpleNamespace(
             socket=lambda *a: Sock(), AF_INET=0, SOCK_STREAM=0))}
         old = {k: sys.modules.get(k) for k in fake}
         sys.modules.update(fake)
@@ -176,13 +179,13 @@ class Router:
                 sys.modules.pop(k, None) if v is None else sys.modules.__setitem__(k, v)
         return "\n".join(out)
     def reset(self):
-        self.air.on = False
+        self.air.on = self.used = False
         self.clock.sleep(8)
 
-def run(cases=bench.CASES, ghost=False, change=None, scale=1.0):
+def run(cases=bench.CASES, ghost=False, change=None, scale=1.0, pico=False):
     air, clock = Air(), Clock()
     a, b = [Brain(n, air, clock, ip, ghost, change) for n, ip in (("pico", "192.168.47.2"), ("s3", "192.168.47.3"))]
-    router = Router(air, clock)
+    router = Router(air, clock, pico)
     router.brains = [a, b]
     trouble = None
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as text:
@@ -209,6 +212,12 @@ if "-v" in sys.argv: print("\n".join("     %s  %s" % x for x in r.rows))
 res, mins, r = run(("restart",), ghost=True)
 check("a radio that does not notice a router restart is healed, and the rejoins are counted",
       res == "RESULT PASS" and r.needed and max(r.needed) == 1, res if res != "RESULT PASS" else str(r.needed))
+FIVE = ("healthy", "dead", "deadlong", "restart", "proof")
+res, mins, r = run(FIVE, pico=True)
+check("a Pico as the router: opens its network once per start, names itself as router", res == "RESULT PASS", "%.0f min" % mins + (
+    "" if res == "RESULT PASS" else "\n" + res))
+res, mins, r = run(pico=True)
+check("a Pico as the router: silent and stopped are refused", res.startswith("RESULT SETUP a Pico as the router"), res[:80])
 res, mins, r = run(scale=0.2)
 check("the trial run goes through and gives no verdict", res.startswith("RESULT TRIAL"), "%.0f min" % mins)
 

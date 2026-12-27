@@ -11,6 +11,7 @@
 #                                                  not switch back to a slot that was confirmed once ("Firmware is invalid")
 #       In two parts, when the router board is not free yet: first --image ... --install-only (needs no --router; the new
 #       software stays), later the cases with --back
+#       [--lost 4096]  how much less free memory is allowed after --image: 1024 for one ticket, 4096 for a whole candidate
 #       [--cases silent,healthy,...]  default: all, in the order of CASES       [--scale 0.2]  shorter waits, a trial run only
 #
 # PORT = /dev/serial/by-id/...; every board needs its console on the host. Result: DIR/verdict.txt (last line RESULT),
@@ -23,6 +24,7 @@
 # What the S3 can do (CircuitPython's own calls): its DHCP server hands out a router address that is not its own, so
 # nobody answers there although the network works ("silent"); it can move to another subnet and stop its DHCP server, so
 # the brain stays associated and nothing answers ("dead"); it can vanish with or without a goodbye. It has no internet.
+# A Pico 2 W can play the router, too, for all cases but silent and stopped: its DHCP server always names itself as router.
 import argparse
 import os
 import re
@@ -48,7 +50,8 @@ def net(own, gw, dhcp=True):
     if not dhcp: r.stop_dhcp_ap()
     print("NET", r.ipv4_address_ap)
 def up():
-    r.start_ap(%(ssid)r, %(pw)r, channel=6, max_connections=4)
+    try: r.start_ap(%(ssid)r, %(pw)r, channel=6, max_connections=4)
+    except Exception as e: print("no start:", repr(e))
     print("UP", r.ap_active)
 def ask(ip):
     global pool
@@ -67,6 +70,8 @@ def ask(ip):
     except Exception as e:
         print("ASK False", repr(e))
 r.stop_station()
+import os
+print("BOARD", os.uname().sysname)
 '''
 
 BRAIN = '''
@@ -75,6 +80,8 @@ import noknok_main as m, noknok_rpc as rpc
 _saved = m.load_wifi_credentials() or {}
 m.load_wifi_credentials = lambda: dict(_saved, ssid=%(ssid)r, password=%(pw)r)
 m.save_wifi_credentials = lambda *a, **k: False
+'''
+REPORT = '''
 # The usual start, straight to the product. With an update check due the brain restarts after it, and that ends all this;
 # without a clock from the internet the check is always due.
 try: print("start flags: ota_due", m.nk.store().get("ota_due"), "last check", m._last_ota_check(), "orders", m._orders_due())
@@ -96,6 +103,7 @@ def _rep():
 m.service_tasks.append(_rep)
 m.main()
 '''
+BRAIN += REPORT
 # Joins from the console, the brain's program stopped: does the radio still work, and does this network take it? No restart
 # before it, so a WiFi chip in a bad state stays in it. Prints the signal and the error texts, no password.
 PROBE = '''
@@ -311,10 +319,19 @@ class Run:
             self.wait(20)
         else:
             raise Setup("the router board stays in safe mode")
-        self.r.ex(ROUTER % {"ssid": self.ssid, "pw": self.pw})
+        said = self.r.ex(ROUTER % {"ssid": self.ssid, "pw": self.pw})
+        self.pico = "BOARD ESP32" not in said
 
     def router_up(self, what):
-        if "UP True" not in self.r.ex("up()"):
+        for n in range(3):
+            said = self.r.ex("up()")
+            if "UP True" in said:
+                break
+            # a Pico may open its network only once after a start (a known limit, see CircuitPython's Radio.c)
+            self.log("the router board is restarted, it opened no network: %s" % said.strip())
+            self.r.reset()
+            self.router_start()
+        else:
             raise Setup("the router board opens no network")
         self.net(what)
 
@@ -495,6 +512,8 @@ class Run:
     # -- all of it
     def go(self, cases):
         self.router_start()
+        if self.pico and {"silent", "stopped"} & set(cases):
+            raise Setup("a Pico as the router cannot play silent and stopped, name the others with --cases")
         self.router_up("silent" if "silent" in cases else "ok")
         for b in self.brains:                   # a weak place fails a join now and then: then this run would prove nothing
             joined, text = self.probe(b)
@@ -546,7 +565,9 @@ def slots(b, image=None):
     return pico_slots
 
 def off_console(b, fn):
-    """pico_slots opens the port itself: ours is closed meanwhile."""
+    """pico_slots opens the port itself: ours is closed meanwhile. The program is stopped here, with one Ctrl-C:
+    pico.py sends two at once, and those crash an ESP32-S3 whose program runs (DEV-462)."""
+    b.repl()
     b.con.close()
     try:
         return fn()
@@ -568,7 +589,7 @@ def product_memory(b, times=3):
         time.sleep(5)
     return got
 
-def install(run, b, image, compare=True):
+def install(run, b, image, compare=True, limit=1024):
     """Old software -> image, confirmed by the brain's own self-test. Returns the new version."""
     s = slots(b, image)
     old = off_console(b, s.state)
@@ -599,8 +620,8 @@ def install(run, b, image, compare=True):
         return new["version"]
     after = product_memory(b)
     lost = min(before) - min(after)
-    run.check(lost <= 1024, "%s: free memory at the product's start %s with %s, %s with %s (at most 1024 less)" % (
-        b.name, before, old["version"], after, new["version"]))
+    run.check(lost <= limit, "%s: free memory at the product's start %s with %s, %s with %s (at most %d less)" % (
+        b.name, before, old["version"], after, new["version"], limit))
     return new["version"]
 
 
@@ -614,6 +635,7 @@ def main():
     a.add_argument("--image", type=pair, action="append", default=[])
     a.add_argument("--out", required=True)
     a.add_argument("--cases", default=",".join(CASES))
+    a.add_argument("--lost", type=int, default=1024)
     a.add_argument("--scale", type=float, default=1.0)
     a = a.parse_args()
     back = dict(a.back)
@@ -639,7 +661,7 @@ def main():
     try:
         for b in boards:
             if b.name in dict(a.image):
-                install(run, b, dict(a.image)[b.name])
+                install(run, b, dict(a.image)[b.name], limit=a.lost)
         if router:
             run.go(cases)
     except Setup as e:
