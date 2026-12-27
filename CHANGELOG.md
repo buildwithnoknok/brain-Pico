@@ -21,6 +21,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - Bench: two scripts for crashes of the ESP32-S3 brain, `bench_s3_ctrlc.py` (bursts of Ctrl-C, also to an official CircuitPython) and
   `bench_s3_hardfault.py` (compares two images with the product running), host test `test_bench_s3_hardfault.py`; `bench_dev387_router.py`
   also takes a Pico as the router, new `bench_home_wifi.py` (a night on the usual WiFi).
+- Bench: `bench_dev415_two_resets.py` also runs on ESP32-S3 images without `memorymap`: normal restart and safe mode asked for by the program;
+  it says that the simulated power dip did not run. New host test `test_bench_dev415.py`.
 
 ## code.py 0.128 - 2026-12-27
 
