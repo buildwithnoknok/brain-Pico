@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.58.4"   # 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.61.0"   # 1.61.0 = DEV-210: lost settings stay "lost" until a restore or a reset; keys touched since are remembered and a restore leaves them alone; 1.60.1 = DEV-359: asked again before a repeated 0xB0; DEV-210: no settings declared = "none", never "lost"; 1.60.0 = DEV-359: flash_protection(); a stage-1 is sent only to a module that says it is not read-protected; 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -1269,9 +1269,12 @@ def store():
 #   s.set("brightness", 200)            # device-side change (persisted later)
 #   s.on_change(lambda changed: apply(changed))   # app-side changes arrive here
 #
-# Records: {"product": "<tag>", "values": {...}, "defaults": {...}, "seq": n}.
+# Records: {"product": "<tag>", "values": {...}, "defaults": {...}, "seq": n, "epoch": "8 hex", "gen": n, "o": origin}.
 # A record tagged for another product is ignored, so a product switch starts
 # from defaults while a reinstall of the same product keeps its values.
+# Origin (ADR-008 D4, DEV-210), for the app: every install writes a record, so a set-up brain without one lost it
+# (a power cut during a save wipes the nvm of a Pico). "lost" is saved with the next write that happens anyway and
+# stays until a restore or a reset, so an app that comes days later still knows.
 
 SETTINGS_KEY        = "settings"
 DEVICE_SETTINGS_KEY = "device_settings"
@@ -1357,6 +1360,9 @@ class Settings:
         self._vals  = {}
         self._defs  = {}
         self._seq   = 0
+        self._epoch, self._gen = None, 0        # this record's birth mark, writes since then (DEV-210)
+        self._origin = "installed"
+        self._touched = set()       # while "lost": keys set since the loss, a restore leaves them alone
         self._dirty = False
         self._first_change = 0.0    # when the current dirty period began
         self._last_change  = 0.0
@@ -1371,6 +1377,11 @@ class Settings:
             self._vals = dict(rec.get("values") or {})
             self._defs = dict(rec.get("defaults") or {})
             self._seq  = int(rec.get("seq") or 0)
+            self._epoch, self._gen = rec.get("epoch"), int(rec.get("gen") or 0)
+            self._origin = rec.get("o") or "stored"
+            self._touched = set(rec.get("t") or ())
+        elif rec is None:
+            self._origin = "lost"
         elif isinstance(rec, dict):
             _print("[settings] stored values belong to %r, not %r - starting from defaults"
                   % (rec.get("product"), tag))
@@ -1408,13 +1419,31 @@ class Settings:
             _print("[settings] set %r rejected: %s" % (key, why))
             return False
         if key in self._vals and self._vals[key] == value:
+            if self._touch(key):    # chosen on purpose, also when it equals the default
+                self._mark()
             return False
         if key not in self._vals and len(self._vals) >= SETTINGS_MAX_KEYS:
             _print("[settings] set %r rejected: too many keys" % (key,))
             return False
         self._vals[key] = value
+        self._touch(key)
         self._mark()
         return True
+
+    def _touch(self, key):
+        """Somebody set `key` (device or app). While the settings are lost they stay lost, but the
+        key is remembered, saved with the values (DEV-210). True if it is new in the list."""
+        if self._origin != "lost":
+            self._origin = "stored"
+        elif key not in self._touched:
+            self._touched.add(key)
+            return True
+        return False
+
+    def _found(self):
+        """A restore or a reset: the settings are not lost any more."""
+        self._origin = "stored"
+        self._touched = set()
 
     def update(self, values):
         return any([self.set(k, v) for k, v in values.items()])
@@ -1482,6 +1511,7 @@ class Settings:
                    if k not in old or old[k] != v}
         if changed:
             self._pending.update(changed)
+        self._found()
         self._mark()
         return dict(self._vals)
 
@@ -1493,8 +1523,12 @@ class Settings:
         now = time.monotonic()
         if not force and now - self._last_flush < SETTINGS_MIN_GAP_S:
             return False
-        rec = {"product": self._tag, "values": self._vals,
-               "defaults": self._defs, "seq": self._seq}
+        self._epoch = self._epoch or _new_epoch()
+        self._gen += 1              # also for a failed try: the retry must differ, or Store.set() skips it
+        rec = {"product": self._tag, "values": dict(self._vals), "defaults": dict(self._defs), "seq": self._seq,
+               "epoch": self._epoch, "gen": self._gen, "o": self._origin}
+        if self._touched:
+            rec["t"] = sorted(self._touched)
         if len(json.dumps(self._vals)) > SETTINGS_MAX_BYTES:
             self._error = "values too large"
             self._last_flush = now                  # back off, don't spin
@@ -1510,13 +1544,21 @@ class Settings:
         return ok
 
     # ── app side (called by the settings.* ops) ──────────────────────────────
-    def apply_remote(self, values):
+    def touched(self):
+        """Keys set since the settings were lost ([] when they are not lost)."""
+        return sorted(self._touched)
+
+    def apply_remote(self, values, restore=False):
         """Merge values sent by the app. Returns (changed, rejected) — rejected
         maps key -> reason, so the app can show why. Rejected values never
         reach the product. Only keys the product declared (defaults()) are
-        accepted (DEV-109): a LAN client cannot fill the Store with junk keys."""
-        changed, rejected = {}, {}
+        accepted (DEV-109): a LAN client cannot fill the Store with junk keys.
+        restore = put lost settings back: keys touched since the loss are left
+        alone, and "lost" ends, also when nothing was left to put back."""
+        changed, rejected, fresh = {}, {}, False
         for k, v in values.items():
+            if restore and k in self._touched:
+                continue
             if k in self._info:
                 why = "read-only"
             elif not isinstance(k, str) or k not in self._defs:
@@ -1531,10 +1573,20 @@ class Settings:
             if k not in self._vals or self._vals[k] != v:
                 self._vals[k] = v
                 changed[k] = v
-        if changed:
+            if not restore and self._touch(k):
+                fresh = True
+        if changed or fresh:
             self._mark()
-            self._pending.update(changed)
+        self._pending.update(changed)
+        if restore and len(rejected) < len(values):
+            self._found()               # nothing changed = no write only for that
         return changed, rejected
+
+    def state(self):
+        """{origin, epoch, gen, seq} for hello / status (DEV-210). No module is asked."""
+        # no values = the product has no settings, or has not declared them yet
+        return {"origin": self._origin if self._vals else "none",
+                "epoch": self._epoch, "gen": self._gen, "seq": self._seq}
 
     def snapshot(self):
         out = {"product": self._tag, "values": dict(self._vals),
@@ -1577,6 +1629,9 @@ class Settings:
                 self.flush()
 _settings_by_key = {}
 
+def _new_epoch():
+    return "".join("%02x" % b for b in os.urandom(4))
+
 def settings(scope="product"):
     """The brain's Settings for a scope — one instance per scope, shared by
     every Conductor and the RPC handlers. "product" values are tagged with
@@ -1606,11 +1661,14 @@ def install_defaults(tag, defaults):
             values.setdefault(k, v)
         values = {k: v for k, v in values.items() if k in defaults} if defaults else values
         seq = int(rec.get("seq") or 0) + 1
+        epoch, gen = rec.get("epoch"), int(rec.get("gen") or 0) + 1
     else:
-        values, seq = dict(defaults), 1
+        values, seq, epoch, gen = dict(defaults), 1, None, 1
     _settings_by_key.pop(SETTINGS_KEY, None)          # a live instance is now stale
     return store().set(SETTINGS_KEY, {"product": tag, "values": values,
-                                      "defaults": defaults, "seq": seq})
+                                      "defaults": defaults, "seq": seq,
+                                      "epoch": epoch or _new_epoch(), "gen": gen,
+                                      "o": "installed" if values == defaults else "stored"})
 
 def _settings_tick():
     for s in _settings_by_key.values():
@@ -1793,6 +1851,8 @@ class Conductor:
     PROTOCOL_VERSION = 0x01   # the standard-command protocol version this lib understands
     CMD_GET_ID       = 0xB4   # DEV-21 / ADR-005: write 0xB4, read 10 bytes [UID x8][TYPE][CRC8],
                               # the same bytes as the 0x7F enumeration reply
+    CMD_GET_PROTECTION = 0xB5 # DEV-359: write 0xB5, read 3 bytes [0xB5, state, state ^ 0xFF],
+                              # state 0x01 = flash not read-protected, 0x02 = read-protected
     # First app version per type that answers 0xB4 (DEV-21). A module saved with this
     # firmware or newer MUST prove its identity on restore; older ones fall back to 0xB1.
     GET_ID_SINCE = {TYPE_BUZZER: (3, 6, 0), TYPE_KNOB: (2, 4, 0), TYPE_LEDBUTTON: (2, 5, 0),
@@ -2009,6 +2069,43 @@ class Conductor:
                         return (uid.hex(), buf[8])
             time.sleep(0.01)
         return None
+
+    def flash_protection(self, entry):
+        """DEV-359: is this module's flash read-protected? "off", "on", or None =
+        unknown (app firmware without 0xB5, no answer, junk, module in its
+        bootloader). Asked live every time and never remembered: a clamp session
+        can change it.
+
+        On a read-protected chip a new stage-1 leaves the module without a working
+        bootloader or app, and only a clamp brings it back (DEV-351). So a caller
+        must treat None like "on". App updates do not need this."""
+        if entry.get("bus") == "usb":
+            for list_attr, _mf in self._USB_FW_GROUPS:
+                for m in getattr(self, list_attr, []):
+                    if getattr(m, "_uid_hex", None) == entry.get("uid"):
+                        # one try: a second silent read brings the driver close to "module gone"
+                        return self._protection_of(m._query(self.CMD_GET_PROTECTION, 3))
+            return None
+        address = entry.get("address")
+        if address is None:
+            return None
+        bus = self._entry_bus(entry)
+        for attempt in range(2):
+            if self._write(address, [self.CMD_GET_PROTECTION], bus):
+                time.sleep(0.003)                   # let the module latch the command
+                state = self._protection_of(self._read(address, 3, bus))
+                if state:
+                    return state
+            time.sleep(0.01)
+        return None
+
+    @staticmethod
+    def _protection_of(buf):
+        """The 0xB5 reply -> "off" / "on" / None. An older app answers its normal
+        read (or zeros), so the echo and the complement must both fit."""
+        if buf is None or len(buf) != 3 or buf[0] != 0xB5 or buf[2] != buf[1] ^ 0xFF:
+            return None
+        return {0x01: "off", 0x02: "on"}.get(buf[1])
 
     @staticmethod
     def _vtuple(v):
@@ -2250,7 +2347,9 @@ class Conductor:
     #           target stage-1 version to install (DEV-298)
     #   s1_done stage-1 installed on the previous boot: check it, then push the app
     #   app     an app update was asked while a bootloader visit was scheduled
-    _USB_CYCLE_KEYS      = ("pending", "asks", "tries", "flashed", "s1", "s1_done", "app")
+    #   open    the app said "not read-protected" when the stage-1 visit was planned
+    #           (DEV-359); in its bootloader the module cannot be asked any more
+    _USB_CYCLE_KEYS      = ("pending", "asks", "tries", "flashed", "s1", "s1_done", "app", "open")
     # Kept for the module's lifetime (DEV-298):
     #   bl         its bootloader's 0xB1 reply as a list, or None (1.x: no 0xB1);
     #              absent = never read
@@ -2397,6 +2496,16 @@ class Conductor:
                 for k in self._USB_CYCLE_KEYS:
                     rec.pop(k, None)
                 continue
+            if rec.get("s1") not in (None, "read") and self.flash_protection(
+                    {"bus": "usb", "uid": serial}) != "off":
+                # DEV-359: protected (or silent) since the visit was planned: no stage-1
+                logfn("[usb] %s: read-protected or unknown now - stage-1 visit dropped" % serial)
+                rec.pop("s1", None)
+                rec.pop("open", None)
+                if not rec.get("app"):
+                    for k in self._USB_CYCLE_KEYS:
+                        rec.pop(k, None)
+                    continue
             rec["asks"] = rec.get("asks", 0) + 1
             self._usb_save(recs)
             try:
@@ -2483,6 +2592,11 @@ class Conductor:
             results.append({"uid": serial, "type": mf_key, "action": "stage1_ok",
                             "detail": "bootloader already %s" % ".".join(str(x) for x in bl[1:4])})
             return False
+        if not rec.get("open"):
+            # DEV-359: a visit planned by an older brain software, which did not ask
+            logfn("[usb] %s %s: read protection unknown - no stage-1 update, app only"
+                  % (mf_key, serial))
+            return False
         if rec.get("s1_ver") != target:
             rec["s1_ver"], rec["s1_n"] = target, 0
         if rec.get("s1_n", 0) >= self.USB_MAX_S1_TRIES:
@@ -2555,6 +2669,13 @@ class Conductor:
             rec["bl_visits"] = rec.get("bl_visits", 0) + 1
         elif rec.get("s1_ver") == purpose and rec.get("s1_n", 0) >= self.USB_MAX_S1_TRIES:
             return False, "stage-1 %s failed %d times" % (purpose, rec["s1_n"])
+        rec.pop("open", None)
+        if purpose != "read":
+            state = self.flash_protection({"bus": "usb", "uid": serial})   # DEV-359
+            if state != "off":
+                return False, ("flash is read-protected" if state == "on"
+                               else "read protection unknown")
+            rec["open"] = 1
         if mf_key:
             rec["type"] = mf_key
         rec["s1"] = purpose
@@ -2564,7 +2685,7 @@ class Conductor:
             rec.pop(k, None)
         self._usb_save(recs)            # BEFORE 0xB0
         if not self._usb_flasher().request_bootloader(serial):
-            for k in ("s1", "pending", "asks"):
+            for k in ("s1", "pending", "asks", "open"):
                 rec.pop(k, None)
             if purpose == "read":
                 rec["bl_visits"] -= 1
@@ -2747,7 +2868,9 @@ class Conductor:
                        with no app — you must flash one before it is usable.
 
         Returns {'before': (proto,maj,min,pat), 'after': (...), 'app_restored': bool}.
-        Raises on a legacy module (no 0xB1) — those need SWD.
+        Raises on a legacy module (no 0xB1) — those need SWD. Raises BEFORE the
+        module is touched when it does not say that its flash is not
+        read-protected (DEV-359): such an install cannot be undone over the bus.
 
         Re-enumerates at the end, same as update_module(). Sequence per the
         module-I2C-bootloader spec §5: ERASE -> WRITE_CHUNK xN -> VERIFY_STAGE1 ->
@@ -2758,6 +2881,10 @@ class Conductor:
             raise NotImplementedError("stage1_update: USB modules update around brain hard resets - "
                                       "usb_schedule_visit() + usb_fw_pass() (DEV-298)")
         from module_flasher import ModuleFlasher
+        state = self.flash_protection(entry)
+        if state != "off":
+            raise ValueError("stage-1 not sent: " + ("flash is read-protected" if state == "on"
+                                                     else "read protection unknown"))
         f = ModuleFlasher(self._entry_bus(entry))
         before, after = f.flash_stage1(stage1_image, runtime_addr=entry.get("address"),
                                        progress=progress)

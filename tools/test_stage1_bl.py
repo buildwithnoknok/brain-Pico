@@ -82,6 +82,8 @@ class Rig(noknok.Conductor):
         self._bl_seen = {m._uid_hex: bl} if bl is not None else {}
     def _entry_bus(self, entry):
         return None
+    def flash_protection(self, entry):          # DEV-359: tested in test_stage1_bus.py
+        return "off"
     def enumerate(self, *a, **k):
         return list(self._registry.values())
     def by_uid(self, uid):

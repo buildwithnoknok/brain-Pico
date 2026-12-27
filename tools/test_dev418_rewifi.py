@@ -91,6 +91,7 @@ class Radio:
         self.ap.append((CLK.t, k))
         self.ap_active = True
     def stop_ap(self): self.ap_active = False
+    def stop_dhcp_ap(self): self.dhcp_stops = getattr(self, "dhcp_stops", 0) + 1
     def stop_station(self): self.last = self.job = None; self.restarts += 1
     def start_station(self): pass
     def start_scanning_networks(self):
@@ -290,6 +291,7 @@ b.run(590)
 check("still open after 9 min 50 s, home WiFi tried all the time", b.open() and len(b.radio.kicks) - kicks >= 8)
 b.run(15)
 check("closed after 10 minutes", not b.open())
+check("Pico: the address service is stopped with it (DEV-113)", getattr(b.radio, "dhcp_stops", 0) == 1)
 check("ops as before after closing", "wifi.change" not in b.rpc.dispatcher().ops()
       and b.rpc.dispatcher().authorize is sys.modules["noknok_pair"].authorize)
 b.run(3600)
@@ -426,6 +428,7 @@ for why in ("old WiFi back", "new WiFi", "timed out"):
     n = b.go(120)
     check("ESP32-S3, %s: no restart, app link and post-join work run" % why, n == 0 and b.radio.connected and not b.open()
           and b.rpc._carrier is not None and b.log.count("AFTER_JOIN") == 1 and b.rpc.link_hook is None)
+    check("  ...its address service is not stopped by hand (DEV-453: it would stay off)", not hasattr(b.radio, "dhcp_stops"))
 b.start(fresh=False)
 check("ESP32-S3 after a soft reload: nothing left to do", b.go(300) == 0)
 

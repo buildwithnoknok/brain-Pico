@@ -157,8 +157,9 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    one record at a fixed offset. It never touches the FAT, so a power cut can never damage
    the filesystem, but **a cut during a Store write loses the record**: the brain comes back
    with module state re-enumerated, the event history empty and **product settings back to
-   their defaults**. Every key is deliberately self-healing for that reason; credentials
-   also live in `/data/wifi.json`. Bench-measured write: ~79 ms.
+   their defaults** (the app can see it: `settings.origin` = `lost`, DEV-210). Every key is
+   deliberately self-healing for that reason; the WiFi credentials and the paired phones
+   (code.py 0.123, DEV-457) also live in `/data/wifi.json` and survive. The ESP32-S3 image keeps the old record at such a cut (code.py 0.108). Bench-measured write: ~79 ms.
    **Memory (DEV-302, noknok.py 1.33):** the Store takes ONE 4 KB record buffer at its first
    use (early in boot) and every write encodes into it piece by piece, so a write never needs
    a new record-sized block. (Before, each write built the ~4 KB record 4-6 times and failed
@@ -181,7 +182,7 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
 3. **Stable module addresses.** Enumeration gives a known module its previous address, so
    the state record only changes when hardware changes — it used to be rewritten on most
    power-ons because modules were numbered in arrival order.
-4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password encrypted
+4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password and paired phones encrypted
    since code.py 0.94, `noknok_secret.py`: hidden, but not safe from someone with USB access), `product.py`
    (compiled before it replaces the running copy), the firmware cache, and a copy of the
    roles. Those are moments the customer is holding the phone and the app says *keep it
@@ -345,6 +346,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   monolithic bootloader is logged once and left for SWD. Each module's stage-1 version is
   read **once** (a bootloader round-trip) and remembered with the module state in the Store
   (`"bl"`), so later checks and the layout gate are a free comparison.
+  **Only to a module that says its flash is not read-protected (DEV-359, code.py 0.117):** a new stage-1 on a read-protected
+  chip leaves the module dead until it gets a clamp, so the brain asks the app first (`0xB5` -> `[0xB5, state, state ^ 0xFF]`,
+  `0x01` = not protected, `0x02` = protected). Protected (alert E11) or no clear answer (log only) = not sent, app updates go on. No released module
+  firmware answers `0xB5` yet, so today no module gets a stage-1 update. The same rule holds for USB modules below.
   The `0xB0` goes out on the module's own I²C bus (A or B, `i2c_bus`) and is asked twice if 0x7E does not answer (DEV-316, code.py 0.56).
 - **USB bootloader updates (DEV-298, code.py 0.54).** A CH32V203 USB module on bootloader
   2.0.0 (flash layout 4: frozen stage-0 + self-updating stage-1; registry
@@ -402,7 +407,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
   `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),
-  and a brain without its product tries the saved WiFi again every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
+  and a brain without its product tries the saved WiFi 3 times, 5 more times if it is in range, then every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
   From code.py 0.107 (DEV-443) a brain that has to download its product again first reads the whole drive. Damaged tables (a file
   that cannot be read, files on top of each other), seen in two starts, also make the drive new. WiFi, pairing, app settings and your own

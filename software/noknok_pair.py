@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# noknok_pair.py  v1.0.0 - /rpc pairing and signed requests (DEV-35, ADR-018 decision R)
+# noknok_pair.py  v1.1.0 - /rpc pairing and signed requests (DEV-35, ADR-018 decision R)
 #
 # Why: on the home WiFi, /rpc was open. Anyone on the same network could change settings,
 # switch the product or reset the brain. Now a phone gets its own secret while the brain is in
@@ -34,7 +34,8 @@
 #   - paired and on the home WiFi: every op except hello and pair needs a valid signature
 #   - `pair` only in setup mode; up to MAX_PHONES phones, a new fifth one gets "pair_full";
 #     the same phone id pairing again gets a new key (lost reply, re-setup)
-#   - factory reset forgets every phone (Store key "pair" is in Conductor._RESET_KEYS)
+#   - factory reset forgets every phone (Store key "pair" is in Conductor._RESET_KEYS, the second
+#     copy goes with wifi.json; DEV-457: that copy brings the phones back when the Store was lost)
 #   - the key never appears in a log, status or report (log line shows the phone id only)
 #
 # HMAC: CircuitPython has no hmac module; HMAC-SHA256 (RFC 2104) is built here on
@@ -43,7 +44,7 @@
 import json
 import os
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"   # 1.1.0 = DEV-457: tells the brain when a phone was saved (second copy in wifi.json)
 
 STORE_KEY  = "pair"
 MAX_PHONES = 4
@@ -55,6 +56,7 @@ BOOT = "".join("%02x" % b for b in os.urandom(8))   # new at every start: old si
 _store    = None        # noknok Store (get/set)
 _in_setup = None        # fn() -> True while the brain is in setup mode
 _log      = print
+_saved    = None        # fn(), called after a phone was saved in the Store
 _phones   = None        # cached [[id, key bytes, name], ...] from the Store
 _last     = {}          # phone id -> last accepted counter (RAM only, this boot)
 
@@ -155,6 +157,11 @@ def _h_pair(args, msg):
         raise RpcError("cannot save")
     _phones = rows
     _last.pop(pid, None)
+    if _saved is not None:
+        try:
+            _saved()
+        except Exception as e:              # the pairing is done; the next start copies it
+            _log("[pair] second copy not written: %r" % (e,))
     _log("[pair] phone %s paired (%d of %d)" % (pid, len(rows), MAX_PHONES))
     return {"phone": pid, "key": "".join("%02x" % b for b in key), "boot": BOOT}
 
@@ -211,10 +218,10 @@ def authorize(msg):
         _last[pid] = c                           # only a valid, new request moves the counter
     return ok
 
-def install(dispatcher, store, in_setup, logfn=print):
+def install(dispatcher, store, in_setup, logfn=print, saved=None):
     """Wire pairing into the brain: the `pair` op and the dispatcher's authorize hook."""
-    global _store, _in_setup, _log, _phones
-    _store, _in_setup, _log, _phones = store, in_setup, logfn, None
+    global _store, _in_setup, _log, _phones, _saved
+    _store, _in_setup, _log, _phones, _saved = store, in_setup, logfn, None, saved
     _last.clear()
     dispatcher.register("pair", _h_pair)
     dispatcher.authorize = authorize

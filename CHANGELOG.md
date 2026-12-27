@@ -4,6 +4,97 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.123.1 - 2026-12-26
+
+- DEV-457 (review) - the second copy of the paired phones is now the first thing a fresh start writes. The start markers (failed starts, new
+  WiFi, repair) are in the same flash sector as the Store and were written before it, so a power cut in the first start after the update could
+  still lose the pairing. Test: the same file, now with the real start code. Breaking: no.
+
+## code.py 0.123, noknok_pair 1.1.0 - 2026-12-26
+
+- DEV-457 - **a power cut during a save no longer unpairs the phones on a Pico 2 W.** The paired phones have a second copy in
+  `/data/wifi.json`, encrypted like the WiFi password. If the Store is lost, the brain takes them from there at the next start, before it
+  answers any request: the same phone works on without a new setup, and requests without a signature stay refused. The copy is made at the
+  setup, when a further phone is paired, and once at the next start of a brain that was set up before. A factory reset deletes both
+  copies. Test: `tools/test_dev457_pair_copy.py` (a power cut at every single write). Not yet on a brain. Breaking: no.
+
+## code.py 0.122 - 2026-12-26
+
+- DEV-454 - **the product is back sooner after a power cut that damaged it.** When the first three WiFi joins failed, a brain without its
+  product opened the setup hotspot and waited 5 minutes, also with the WiFi in range. At a weak signal (-70 dBm) every third or fourth join
+  fails by chance, so this hit 3 of 30 cuts. Now the brain looks for networks first, as it did anyway, and tries up to 5 more joins if the
+  saved one is there (at most about 35 s) before it opens the hotspot. Unchanged: network not in range, wrong password, a product that
+  is there, and the hotspot itself, which is never interrupted for this. Test: `tools/test_dev437_power_cut.py` part 4.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.121, noknok 1.61.0 - 2026-12-26
+
+- DEV-210 - **one press on the device no longer costs the customer the rest of the lost settings.** After a power cut wiped the
+  settings, `origin` now stays `lost` until a restore or a reset. The brain remembers which settings were touched since, on the device or in
+  the app, also when the chosen value equals the default, and a restore (`settings.set` with `restore: true`) puts back only the
+  others; the reply names the ones it left alone in `kept`. The list is part of the settings record and saved with the values.
+  A restore ends `lost` also when nothing was left to put back. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (`lost` is not on any released brain yet).
+
+## code.py 0.120, noknok 1.60.1 - 2026-12-26
+
+- DEV-359 - a USB module that comes back as its app instead of in its bootloader is asked for its read protection again before the visit
+  is repeated. Before, one protected in between still got the bootloader update. Test: `tools/test_usb_stage1.py`.
+- DEV-210 - a product without settings says `origin: none` after a loss, not `lost` for ever. A product with settings says `lost` from
+  the moment it has declared them (`none` for the first seconds of a start); a `restore` before that is `rejected`, try again.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.119 - 2026-12-26
+
+- DEV-210 / DEV-217 - **an app can put lost settings back safely.** `settings.get`, `settings.set` and `settings.reset` (scope `product`) also
+  reply `origin`, `epoch` and `gen`, so the settings page sees a loss without another request. `settings.set` takes `restore: true`:
+  applied only while `origin` is `lost`, else nothing changes and the reply is `ok:false, error:"not_lost"`, so a knob turned after the
+  loss or a second phone is never overwritten. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (new fields and a new option only).
+
+## code.py 0.118 - 2026-12-26
+
+- DEV-359 - **a read-protected module that needs a newer bootloader raises alert E11** ("a module needs a service update" in the app;
+  buzzer / red flash once per published version). It goes away when the module has the published bootloader. A module that cannot
+  say whether it is protected is only noted in the log: today that is every module. Test: `tools/test_stage1_bus.py`.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.117, noknok 1.60.0 - 2026-12-26
+
+- DEV-359 - **a bootloader update goes only to a module that says its flash is not read-protected.** On a read-protected module a
+  new stage-1 leaves it dead until it gets a programming clamp. The brain now asks the module's app right before the update
+  (`0xB5`, 3 bytes `[0xB5, state, state ^ 0xFF]`, `0x01` = not protected, `0x02` = protected). Protected, no answer or an unclear
+  answer = no bootloader update, I2C and USB alike; the module keeps running and still gets app updates.
+  **No released module firmware answers `0xB5` yet, so until it does no module gets a bootloader update.** The bench scripts
+  `bench_conductor_stage1.py` and `bench_stage1_rollout.py` need such a module too. New: `Conductor.flash_protection()`.
+  Tests: `tools/test_stage1_bus.py`, `tools/test_usb_stage1.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.116 - 2026-12-26
+
+- DEV-452 - **the crash record names every missing part.** `report.crash.missing` (saved when a product stops) now lists
+  third-party boards too, and a type once per missing piece: two LED Buttons gone = `["led_button", "led_button"]`. Before, a missing
+  board was not named and two modules of a type looked like one. Same field, still a list of types, so an app that does not
+  know the change names each part as before (a type twice when two are gone). Test: `tools/test_dev212_alerts.py`.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.115, noknok 1.59.0 - 2026-12-26
+
+- DEV-210 - **the app can see that a power cut wiped the settings.** On a Pico 2 W a cut during a save loses everything saved in nvm,
+  and the product silently went back to its defaults. `hello` and the default `status` now carry `settings` `{origin, epoch, gen, seq}`:
+  `origin` is `installed`, `stored`, `lost` or `none`. `lost` stays until somebody changes a value or an app puts them back, and
+  costs no extra write. The ESP32-S3 image keeps the old settings at such a cut since 0.108. Rules:
+  [docs/provisioning-http-api.md](docs/provisioning-http-api.md#settings-state-hellosettings).
+- Also fixed: after a failed save the next try reported success without writing.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no (new fields only).
+
+## code.py 0.114 - 2026-12-26
+
+- DEV-453 - **ESP32-S3: after a failed setup try the phone gets back on the setup hotspot.** The hotspot came back, but gave no
+  address, so neither the setup page nor the app reached the brain until a restart. Since 0.32 we stopped the hotspot's address
+  service by hand; the Pico needs that, but on the ESP32-S3 the service ends with the hotspot by itself, and one stopped by hand
+  stays off. Now only the Pico does it. The hotspot for a new WiFi uses the same code. Test: `tools/test_setup_join.py`,
+  `tools/test_dev418_rewifi.py`. Not yet on a brain. Breaking: no.
+
 ## code.py 0.113, noknok_rpc 0.10.1, noknok_feeds 0.3.2 - 2026-12-26
 
 - DEV-387, DEV-238 - two faults of 0.112 with routers that do not answer pings, found in the review before it was merged.
