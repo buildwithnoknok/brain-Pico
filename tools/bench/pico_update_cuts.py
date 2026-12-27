@@ -19,7 +19,12 @@
 #   confirm     aimed at confirm() itself. The console goes silent before the brain dies, so the aim follows the result:
 #               the new version came back = confirm() was done, cut earlier; the old one = cut later. Ends when both came
 #               and --each more cuts were made around that edge.
+#               Proven inside = the slot being confirmed has no readable version afterwards: the boot ROM erases and rewrites
+#               its first 4 KB. Its next start then takes the old version.
 # --only confirm   (or other phases) makes just the missing ones.
+# --aim 1.76       starts the confirm cuts there instead of searching (26 Dec 2026: the edge was at 1.76 s on that rig).
+# --into b         the new version goes into slot B (or a). Images change slots at every update, so base and good keep
+#                  theirs for ever; a third one, DIR/shift.bin (any other version), moves them once: shift, good, base.
 #
 # A cut: the plug goes off first and must say so (the brain lives on from the USB), then uhubctl switches ALL USB ports
 # of the Pi off: that is the moment. 8 s off, plug on, 1 s later USB on. It counts only when the brain does not answer a
@@ -322,8 +327,22 @@ class Test:
         self.judge("confirm", c, "%.3f s, console: %s" % (wait, "done" if done else "begun" if begun else "not yet"),
                    [self.r.good] if done else self.both)
         new = self.came == "noknok-" + self.r.good
-        # begun, and the old version is back: the power went while confirm() ran
-        return new, begun and not new
+        # the old version is back and the slot that ran a moment ago is not readable: the power went inside the write
+        if not new and self.torn:
+            say("   proven inside the confirm write: %s has no readable version" % self.into)
+        return new, not new and self.torn
+
+    def move(self):
+        """base has to run in the slot that good shall NOT use."""
+        s = self.r.look()
+        if self.a.into and s["me"][0] == "slot_" + self.a.into:
+            say("moving: shift.bin, good.bin, base.bin")
+            for image in ("shift.bin", "good.bin", "base.bin"):
+                s = self.r.install(image)
+            if s["me"][0] == "slot_" + self.a.into or s["me"][1] != "noknok-" + self.r.base or s["me"][2] != "confirmed":
+                raise b.Setup("the images did not change slots: %s" % (s["me"],))
+            say("moved: %s, other %s" % (s["me"], s["other"]))
+        self.into = s["other"][0]
 
     # -- after the cut -----------------------------------------------------------------------------------------------
     @property
@@ -401,7 +420,7 @@ class Test:
             why.append("the product does not run")
         self.con.close()
         s, old = self.r.look(), self.before
-        self.came = s["me"][1]
+        self.came, self.torn = s["me"][1], s["other"][1] is None
         if s["me"][1] not in ["noknok-" + v for v in want] or s["me"][2] != "confirmed":
             why.append("%s runs, allowed %s" % (s["me"], want))
         for k in sorted(set(old["keep"]) | set(s["keep"])):
@@ -468,6 +487,8 @@ class Test:
         wait, _ = self.again(self.latency)
         say("confirm() takes %d ms" % self.again(self.confirm_time))
         step, got, inside, near = 0.1, [], 0, 0
+        if self.a.aim:
+            wait, step = self.a.aim, 0.05
         while near < n:
             if len(got) >= 4 * n:
                 raise b.Setup("the edge of confirm() was not found (%s), no verdict on that phase; the others are good" % got)
@@ -478,8 +499,8 @@ class Test:
             if len(set(got)) == 2:
                 step = max(0.01, step / 2)
             wait = max(0.02, wait + (step if new else -step))
-        say("confirm: %s, last aim %.3f s, step %.3f s, %d proven inside; new tries that lost their WiFi: %d %s" % (
-            " ".join(got), wait, step, inside, len(self.lost), sorted(set(self.lost))))
+        say("confirm of %s: %s, last aim %.3f s, step %.3f s, %d proven inside; new tries that lost their WiFi: %d %s" % (
+            self.into, " ".join(got), wait, step, inside, len(self.lost), sorted(set(self.lost))))
 
     word = "written-before-the-first-cut"
 
@@ -491,6 +512,8 @@ def main(argv=None):
         ap.add_argument(k, required=True)
     ap.add_argument("--each", type=int, default=5)
     ap.add_argument("--only", nargs="+", choices=PHASES, default=PHASES)
+    ap.add_argument("--aim", type=float)
+    ap.add_argument("--into", choices=("a", "b"))
     ap.add_argument("--shared-log")
     ap.add_argument("--logs", default="update_cuts")
     a = ap.parse_args(argv)
@@ -505,9 +528,14 @@ def main(argv=None):
         say("start: %s, other %s" % (s["me"], s["other"]))
         if s["me"][1] != "noknok-" + r.base or s["me"][2] != "confirmed":
             raise b.Setup("the brain runs %s, base.bin is %s" % (s["me"], r.base))
+        if a.into and s["me"][0] == "slot_" + a.into:
+            v = b.image_version(os.path.join(a.images, "shift.bin"))
+            if v in (r.base, r.good):
+                raise b.Setup("shift.bin needs a version of its own, not %s" % v)
         r.must(PUT % (SLOT_FILE, t.word), "PUT", "test file")
         first = s
         r.settings()
+        t.move()
         getattr(t, a.what)()
         code = 0
         say("RESULT PASS %s: %d real cuts, 0 bad" % (a.what, t.count))

@@ -15,6 +15,7 @@ import bench_brain_update as b          # noqa: E402
 import pico_update_cuts as u            # noqa: E402
 
 A, B = "0.112", "9.0.1"
+OTHER = {"slot_a": "slot_b", "slot_b": "slot_a"}
 
 
 class World:
@@ -22,7 +23,7 @@ class World:
     def __init__(self, **fault):
         self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
         self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
-        self.last, self.mute = None, False
+        self.last, self.mute, self.slot, self.torn, self.writing, self.moves = None, False, "slot_b", False, False, []
         self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
 
     def tick(self, s):
@@ -104,7 +105,11 @@ class World:
                 self.prod = False
             elif what == "dead":
                 self.run = None
-        if phase == "go":
+        if self.writing:                                # inside confirm(): the first block of the new slot is gone
+            self.torn, self.writing, self.new = True, False, None
+            if self.f.get("torn_starts"):
+                self.run = "broken"
+        elif phase == "go":
             self.new = (B, "trial")                     # the special restart is lost with the power
         elif phase == "trial" and self.f.get("keeps_trial"):
             self.run, self.new = B, None
@@ -163,8 +168,9 @@ class Con:
             w.at(s, w.text(b"<B>"))
 
             def ok():
-                w.run, w.new = w.new[0], None
-            w.at(s + 0.04, ok)
+                w.run, w.new, w.writing = w.new[0], None, False
+            w.at(s + 0.01, lambda: setattr(w, "writing", True))
+            w.at(s + 0.05, ok)
             w.at(s + 0.08, w.text(b"<E> 40 ms"))
         elif b"monotonic() - t" in d:
             w.plan = []
@@ -182,12 +188,22 @@ class Rig:
     def look(self):
         w = self.w
         w.plan = []                                     # the program is stopped
-        return {"me": ["slot", "noknok-%s" % w.run, "confirmed"], "other": ["x", None, "new"], "keep": {"wifi": w.keep},
+        me = w.slot if w.run != B else OTHER[w.slot]    # base and good keep their slots
+        return {"me": [me, "noknok-%s" % w.run, "confirmed"], "other": [OTHER[me], None if w.torn else "noknok-x", "new"], "keep": {"wifi": w.keep},
                 "drive": "d", "ro": True, "orders": None, "release": None, "auto": None}
 
     def to_base(self):
         self.w.tick(5)
         self.w.run, self.w.new, self.w.plan = A, None, []
+        return self.look()
+
+    def install(self, image):
+        w = self.w
+        w.tick(40)
+        w.moves.append(image)
+        w.run, w.new, w.plan = {"base.bin": A, "good.bin": B, "shift.bin": "0.111"}[image], None, []
+        if w.moves[-3:] == ["shift.bin", "good.bin", "base.bin"] and not w.f.get("stuck"):
+            w.slot = OTHER[w.slot]
         return self.look()
 
     def order(self, _n):
@@ -203,7 +219,7 @@ class Rig:
         return Con(self.w)
 
     def load(self, _i):
-        self.w.new = (B, "go")
+        self.w.new, self.w.torn = (B, "go"), False
 
     def must(self, code, *_a):
         if "'orders'" in code:
@@ -272,13 +288,13 @@ b.stop_program = lambda con: W.plan.clear()
 fails = 0
 
 
-def case(name, what, want, cuts=None, only=(), **fault):
+def case(name, what, want, cuts=None, only=(), more=(), **fault):
     global W, fails
     W = World(**fault)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         u.main([what, "--images", ".", "--url", "http://x:1", "--brain-ip", "i", "--plug", "p", "--plug-id", "p"]
-               + (["--only", *only] if only else []))
+               + (["--only", *only] if only else []) + list(more))
     t = out.getvalue()
     ok = want in t and W.plug and W.usb and (cuts is None or W.cuts == cuts)
     fails += not ok
@@ -292,7 +308,7 @@ for word in ("download", "retry", "write", "switch", "start", "trial"):
     if sum(" %s " % word in x and " ok " in x for x in t.splitlines()) != 5:
         fails += 1
         print("FAIL: not 5 good cuts in", word, "\n", t)
-for word in ("inside switch()", "not confirmed", "confirm: ", "confirm() takes 40 ms"):
+for word in ("inside switch()", "not confirmed", "confirm of slot_a: ", "confirm() takes 40 ms"):
     if word not in t:
         fails += 1
         print("FAIL: never", word, "\n", t)
@@ -308,11 +324,37 @@ t = case("the console dies 0.3 s before the brain", "run", "RESULT PASS run", on
 if "console: not yet" not in t or " old" not in t or " new" not in t or " download " in t:
     fails += 1
     print("FAIL: --only confirm\n", t)
+if not W.moves == []:
+    fails += 1
+    print("FAIL: images moved without --into")
+versions = {"shift.bin": "0.111"}
+b.image_version = lambda p: versions[os.path.basename(p)]
+AIM = ("--aim", "0.45", "--each", "6")                  # the made-up edge is near 0.4 s
+t = case("confirm of slot A, aimed", "run", "RESULT PASS run", only=["confirm"], more=AIM, tail=0.3)
+if "confirm of slot_a" not in t or W.moves or t.count("proven inside the confirm write: slot_a") < 1:
+    fails += 1
+    print("FAIL: slot A\n", t)
+t = case("confirm of slot B: images moved once, aimed", "run", "RESULT PASS run", only=["confirm"], more=(*AIM, "--into", "b"), tail=0.3)
+if "confirm of slot_b" not in t or W.moves != ["shift.bin", "good.bin", "base.bin"] or t.count("proven inside the confirm write: slot_b") < 1:
+    fails += 1
+    print("FAIL: slot B\n", W.moves, t)
+t = case("good goes into slot A already: nothing moved", "run", "RESULT PASS run", only=["confirm"], more=(*AIM, "--into", "a"), tail=0.3)
+if W.moves:
+    fails += 1
+    print("FAIL: moved without need")
+case("the images do not change slots: no cut", "run", "RESULT SETUP run after 0 good cuts", 0, only=["confirm"], more=("--into", "b"), stuck=1)
+versions["shift.bin"] = B
+case("shift.bin is one of the two versions: no cut", "run", "needs a version of its own", 0, more=("--into", "b"))
+case("a half-written slot starts after a cut in confirm()", "run", "RESULT FAIL run", only=["confirm"], more=AIM, tail=0.3, torn_starts=1)
 o = u.Test(None, None, None)
 o.con = type("C", (), {"buf": b"[wifi] rejoin attempt 1 (kick)\n[wifi] rejoined (attempt 2)"})
 if o.offline(0):
     fails += 1
     print("FAIL: rejoined counts as offline")
+for x in t.splitlines():                                # begun on the console is no proof, only the unreadable slot is
+    if "proven inside;" in x and int(x.split(" proven inside;")[0].split()[-1]) != t.count("proven inside the confirm write"):
+        fails += 1
+        print("FAIL: counted without proof\n", t)
 u.random = type("R", (), {"random": staticmethod(lambda: 0.9), "uniform": staticmethod(u.random.uniform)})
 case("cut at the end hits the switch: old version, fine", "run", "RESULT PASS run", fell_at=5)
 case("fell back after an early cut: not fine", "run", "RESULT FAIL run after 1 good cuts", 2, fell_at=2)
