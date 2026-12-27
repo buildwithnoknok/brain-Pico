@@ -23,6 +23,12 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   `adafruit_ntp` is no longer part of the brain image (the image's size limit; no noknok product uses it). Breaking: only for an own
   product that imports `adafruit_ntp`: put the library next to it, or better read the brain's clock (`noknok_clock`).
 
+## noknok 1.61.1, noknok_feeds 0.3.3, noknok_thirdparty 0.4.1 - 2026-12-27
+
+- DEV-384 - the maker agent guide explains more calls: `Settings.get/update/all`, `Feeds`, `FeedError` and the readings of the third-party
+  boards (values, units, when None, an example). Wrong argument name in the guide fixed: `attach(c, assign_map=...)`. Docstrings only,
+  the brain runs the same code. Breaking: no.
+
 ## code.py 0.125 - 2026-12-27
 
 - Test candidate: 0.113 to 0.124 together in one version (DEV-387, DEV-238, DEV-453, DEV-210, DEV-217, DEV-452, DEV-359, DEV-454, DEV-457,

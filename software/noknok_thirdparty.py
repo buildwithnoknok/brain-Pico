@@ -24,7 +24,7 @@ unloaded again, so a product pays for the core plus the drivers of the boards it
 Boards without any ID (e.g. the Soldered PIR) are never probed; attach() lists them as
 unknown with `candidates`, unless the product's manifest gives the board a fixed `address`
 (DEV-367: the brain then names it itself, on either bus). Otherwise the app / product names them:
-    tp.assign(c, "soldered_pir", "A", 0x30)            # or attach(c, assign={("A", 0x30): "soldered_pir"})
+    tp.assign(c, "soldered_pir", "A", 0x30)            # or attach(c, assign_map={("A", 0x30): "soldered_pir"})
 
 Identification confidence: "id" (ID register matched), "fingerprint" (read-only or
 power-on register values matched), "family" (chip family only, e.g. SSD1306 size unknown),
@@ -44,7 +44,8 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.4.0"   # 0.4.0: attach() names a board without an ID from the fixed addresses in
+__version__ = "0.4.1"   # 0.4.1: docstrings only (DEV-384)
+                        # 0.4.0: attach() names a board without an ID from the fixed addresses in
                         #        the product's manifest (Store record "pslot", DEV-367)
                         # 0.3.1: attach() survives a bad saved naming (unknown type, broken key);
                         #        a transfer on a bus that is gone returns None (ValueError /
@@ -317,6 +318,8 @@ class UnknownDevice:
         self.identity = "tp-unknown-%s-%02x" % (bus_name, address)
 
     def read(self):
+        """Always None: without a driver nothing can be read. It is there so that a loop over boards needs no
+        special case."""
         return None
 
     def __repr__(self):

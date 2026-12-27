@@ -46,6 +46,10 @@ class LSM6DSOX(ThirdPartyModule):
         return b is not None and b[0] == 0x40 and b[1] == 0x40
 
     def read(self):
+        """All values of one moment: {"acceleration": (x, y, z) in m/s2, "gyro": (x, y, z) in degrees per second,
+        "temperature": the chip's own, in degrees C}. None if the board does not answer and for 0.1 s after its start.
+        Lying still, the acceleration is about 9.8 along the axis that points up. Use read() when you need more than
+        one value: every property does its own transfer."""
         if not self._check() or time.monotonic() < self._ready_at:
             return None                             # lost, or still settling after setup
         b = self._read_reg(self.OUT_TEMP_L, 14)    # temp, gyro xyz, accel xyz
@@ -58,11 +62,18 @@ class LSM6DSOX(ThirdPartyModule):
 
     @property
     def acceleration(self):
+        """(x, y, z) in m/s2, range about +-19.6 (2 g), or None (see read()).
+
+            a = c.lsm6dsox[0].acceleration
+            if a is not None:
+                x, y, z = a"""
         r = self.read()
         return None if r is None else r["acceleration"]
 
     @property
     def gyro(self):
+        """Turning speed (x, y, z) in degrees per second, range about +-286, or None (see read()). At rest it is near 0,
+        not exactly 0."""
         r = self.read()
         return None if r is None else r["gyro"]
 

@@ -41,6 +41,8 @@ class MSA311(ThirdPartyModule):
         return p is not None and o is not None and (p[0] & 0xC0) == 0 and o[0] == self.ODR
 
     def read(self):
+        """{"acceleration": (x, y, z)} in m/s2, or None if the board does not answer and for 0.05 s after its start.
+        Lying still, it is about 9.8 along the axis that points up."""
         if not self._check() or time.monotonic() < self._ready_at:
             return None
         b = self._read_reg(self.REG_ACC_X, 6)
@@ -56,6 +58,11 @@ class MSA311(ThirdPartyModule):
 
     @property
     def acceleration(self):
+        """(x, y, z) in m/s2, range about +-19.6 (2 g), or None (see read()).
+
+            a = c.msa311[0].acceleration
+            if a is not None:
+                x, y, z = a"""
         r = self.read()
         return None if r is None else r["acceleration"]
 
