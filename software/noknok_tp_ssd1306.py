@@ -64,17 +64,22 @@ class SSD1306(ThirdPartyModule):
         return bool(b[0] & 0x40) != self._on
 
     def power(self, on):
+        """Switch the panel on (True) or off (False). The picture is kept while it is off. True if the display
+        answered, else False."""
         self._on = bool(on)
         return self._xfer(bytes((0x00, 0xAF if on else 0xAE)))
 
     # ── drawing (buffer only; show() sends it) ──
     def fill(self, on=0):
+        """Clear the whole picture (0) or light every pixel (1). Changes only the buffer: call show() to see it."""
         v = 0xFF if on else 0x00
         for i in range(len(self.buf)):
             self.buf[i] = v
         self._dirty = set(range(self.HEIGHT // 8))
 
     def pixel(self, x, y, on=1):
+        """One pixel on (1) or off (0). x = 0 to 127 from the left, y = 0 to 31 (63 after set_size(64)) from the top; a
+        pixel outside is ignored. Changes only the buffer: call show() to see it."""
         if 0 <= x < self.WIDTH and 0 <= y < self.HEIGHT:
             i = (y >> 3) * self.WIDTH + x
             if on:

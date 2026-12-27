@@ -47,6 +47,11 @@ class TMP102(ThirdPartyModule):
 
     @property
     def temperature(self):
+        """Degrees C in steps of 0.0625, or None if the board does not answer.
+
+            t = c.tmp102[0].temperature
+            if t is not None:
+                print("%.1f C" % t)"""
         if not self._check():
             return None
         b = self._read_reg(self.REG_TEMP, 2)
@@ -63,6 +68,7 @@ class TMP102(ThirdPartyModule):
         return raw * 0.0625
 
     def read(self):
+        """{"temperature": degrees C}, or None if the board does not answer."""
         t = self.temperature
         return None if t is None else {"temperature": t}
 
