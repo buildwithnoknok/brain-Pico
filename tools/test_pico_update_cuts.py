@@ -198,6 +198,8 @@ class Rig:
     def to_base(self):
         self.w.tick(5)
         self.w.run, self.w.new, self.w.plan = A, None, []
+        if self.w.f.get("wrong_at") == self.w.cuts:
+            self.w.slot, self.w.f["wrong_at"] = OTHER[self.w.slot], None
         return self.look()
 
     def install(self, image):
@@ -350,6 +352,16 @@ if W.moves:
     fails += 1
     print("FAIL: moved without need")
 case("the images do not change slots: no cut", "run", "RESULT SETUP run after 0 good cuts", 0, only=["confirm"], more=("--into", "b"), stuck=1)
+case("the brain is in the other slot later: stop, no cut there", "run", "WRONG SLOT", 5, only=["confirm"], more=(*AIM, "--into", "b"), tail=0.3, wrong_at=5)
+t = case("at least 2 proven inside", "run", "RESULT PASS run", only=["confirm"], more=(*AIM, "--into", "b", "--inside", "2"), tail=0.3)
+if t.count("proven inside the confirm write: slot_b") < 2 or t.count(" confirm     slot_b, ") != W.cuts - 3:
+    fails += 1
+    print("FAIL: --inside, or a line without its slot\n", t)
+t = case("too few inside: goes on to twice as many, no PASS", "run", "cuts wanted inside the write, no verdict", only=["confirm"],
+         more=(*AIM, "--into", "b", "--inside", "99"), tail=0.3)
+if not 12 <= t.count(" confirm     slot_b, ") <= 18:
+    fails += 1
+    print("FAIL: not up to 12 around the edge\n", t)
 versions["shift.bin"] = B
 case("shift.bin is one of the two versions: no cut", "run", "needs a version of its own", 0, more=("--into", "b"))
 case("a half-written slot starts after a cut in confirm()", "run", "RESULT FAIL run", only=["confirm"], more=AIM, tail=0.3, torn_starts=1)

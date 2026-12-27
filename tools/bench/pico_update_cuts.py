@@ -26,6 +26,7 @@
 #                  update; before each round the copy is taken out of wifi.json. Still paired and the WiFi data whole, every time.
 # --only confirm   (or other phases) makes just the missing ones.
 # --aim 1.76       starts the confirm cuts there instead of searching (26 Dec 2026: the edge was at 1.76 s on that rig).
+# --inside 2       at least 2 confirm cuts have to be proven inside the write: goes on, up to twice --each, else no verdict.
 # --into b         the new version goes into slot B (or a). Images change slots at every update, so base and good keep
 #                  theirs for ever; a third one, DIR/shift.bin (any other version), moves them once: shift, good, base.
 #
@@ -331,6 +332,8 @@ class Test:
     def confirming(self, wait):
         """The new version runs, not confirmed, and calls confirm() `wait` seconds after <A>. (console, position of <A>)"""
         self.quiet_base()
+        if self.before["other"][0] != self.into:
+            raise b.Setup("WRONG SLOT: the old version runs in %s, so %s would not be confirmed" % (self.before["me"][0], self.into))
         self.r.load("good.bin")
         self.con = con = self.r.console("confirm")
         self.need(b.TRIAL, 60, con.restart())
@@ -353,7 +356,7 @@ class Test:
         con, at = self.confirming(wait)
         c = self.p.cut(con)
         begun, done = self.seen(b"<B>", at, c[2]), self.seen(b"<E>", at, c[2])
-        self.judge("confirm", c, "%.3f s, console: %s" % (wait, "done" if done else "begun" if begun else "not yet"),
+        self.judge("confirm", c, "%s, %.3f s, console: %s" % (self.into, wait, "done" if done else "begun" if begun else "not yet"),
                    [self.r.good] if done else self.both)
         new = self.came == "noknok-" + self.r.good
         # the old version is back and the slot that ran a moment ago is not readable: the power went inside the write
@@ -486,7 +489,7 @@ class Test:
             try:
                 return do()
             except (b.Setup, OSError, TimeoutError) as x:
-                if "NO REAL CUT" in str(x) or n >= tries:
+                if "NO REAL CUT" in str(x) or "WRONG SLOT" in str(x) or n >= tries:
                     raise
                 if "never came" in str(x) and self.con and self.offline(0) and time.time() < end:
                     n -= 1                          # the router refuses the brain: wait for it
@@ -528,7 +531,7 @@ class Test:
         step, got, inside, near = 0.1, [], 0, 0
         if self.a.aim:
             wait, step = self.a.aim, 0.05
-        while near < n:
+        while near < n or (inside < self.a.inside and near < 2 * n):
             if len(got) >= 4 * n:
                 raise b.Setup("the edge of confirm() was not found (%s), no verdict on that phase; the others are good" % got)
             new, proven = self.again(lambda: self.confirm(wait))
@@ -540,6 +543,8 @@ class Test:
             wait = max(0.02, wait + (step if new else -step))
         say("confirm of %s: %s, last aim %.3f s, step %.3f s, %d proven inside; new tries that lost their WiFi: %d %s" % (
             self.into, " ".join(got), wait, step, inside, len(self.lost), sorted(set(self.lost))))
+        if inside < self.a.inside:
+            raise b.Setup("only %d of the %d cuts wanted inside the write, no verdict on that; all cuts were good" % (inside, self.a.inside))
 
     word = "written-before-the-first-cut"
 
@@ -552,6 +557,7 @@ def main(argv=None):
     ap.add_argument("--each", type=int, default=5)
     ap.add_argument("--only", nargs="+", choices=PHASES + ("first",), default=PHASES)
     ap.add_argument("--aim", type=float)
+    ap.add_argument("--inside", type=int, default=0)
     ap.add_argument("--into", choices=("a", "b"))
     ap.add_argument("--shared-log")
     ap.add_argument("--logs", default="update_cuts")
