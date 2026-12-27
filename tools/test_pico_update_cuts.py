@@ -56,7 +56,13 @@ class World:
                 self.text(b"[upd] confirmed")()
                 self.at(2, self.text(b"into a TLS run" if self.f.get("long") else b""))
                 self.at(4, self.text(b.PRODUCT))
+            def dark():                                 # no charger, no modules: back to the old version
+                if not self.plug:
+                    self.text(b"self-test failed: 3 module(s) not found")()
+                    self.plan, self.new, self.order = [], None, False
+                    self.at(4, self.text(b.PRODUCT))
             self.at(9.8, ok)
+            self.at(6, dark)
             return
         if self.new and self.new[1] == "trial":         # not confirmed: the old one is back, the order is over
             self.new, self.order = None, False
@@ -375,7 +381,7 @@ case("shift.bin is one of the two versions: no cut", "run", "needs a version of 
 case("a half-written slot starts after a cut in confirm()", "run", "RESULT FAIL run", only=["confirm"], more=AIM, tail=0.3, torn_starts=1)
 TEN = {"only": ["first"], "more": ("--each", "10")}
 t = case("first start of an update, 10 cuts in 20 s", "run", "RESULT PASS run: 10 real cuts", 10, **TEN)
-if W.taken < 10 or "copy: none" not in t or "copy: same" not in t or " 20.0 s after" not in t or "9.0.1 in" not in t or "0.112 in" not in t:
+if W.taken < 10 or "copy: none" not in t or "copy: same" not in t or " 19.8 s after" not in t or "9.0.1 in" not in t or "0.112 in" not in t:
     fails += 1
     print("FAIL: first", W.taken, "\n", t)
 if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-test,", ", confirmed,", ", product,")) or "long" in t.lower():
@@ -384,6 +390,10 @@ if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-te
 t = case("first: a long start is named", "run", "RESULT SETUP run after 8 good cuts: 2 long starts", 8, long=1, **TEN)
 case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
 case("first: the old software copies the phones: fine", "run", "RESULT PASS run: 10 real cuts", 10, copied=1, **TEN)
+start = u.Test.start
+u.Test.start = lambda self, i, n, span=2.0: (setattr(self.p, "cut", (lambda con, cut=type(self.p).cut: cut(self.p, con))), self.p.arm(), start(self, i, n, span))[2]
+case("first: the charger is off in the self-test: no PASS", "run", "RESULT SETUP run after", only=["first"], more=("--each", "10"))
+u.Test.start = start
 case("first: hello says not paired", "run", "hello says not paired", 6, unpaired_at=6, **TEN)
 case("first: the Store copy differs in more than the phones", "run", "Store copy of the WiFi data differs", 3, store_differs=3, **TEN)
 case("first: a damaged copy", "run", "copy of the phones in wifi.json is wrong", copy="OTHER", **TEN)

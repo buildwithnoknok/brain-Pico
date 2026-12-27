@@ -306,19 +306,23 @@ class Test:
             raise b.Setup("not paired, no WiFi data, or the copy of the phones is still there: this round would test nothing")
         self.normal = True
         try:
-            c, note, _ = self.start(i, n, 20.0)
+            c, note, _ = self.start(i, n, 19.5)
         finally:
             self.normal = False
         text = self.con.buf[self.went:c[2]]
+        if b"self-test failed" in text:
+            raise b.Setup("the new version failed its self-test before the cut: this is not its first start any more")
         last = sorted((text.rfind(m), name) for m, name in STAGES if m in text)
         long = " (long start)" if b"into a TLS run" in text and last[-1][1] != "LONG START" else ""
-        return c, "%s, %s%s" % (note, last[-1][1] if last else "before the self-test", long), self.both
+        return c, "%s, %s%s" % (note, last[-1][1] if last else "before the self-test", long), \
+            self.both if not last or last[-1][1] == "self-test" else [self.r.good]     # confirmed = it has to stay
 
     def start(self, i, n, span=2.0):
         since = self.update("start")
         hit = self.sent(0.8)
         self.until(hit)
-        self.p.arm()
+        if span <= 2:                       # else the modules are dark in the self-test and the new version rightly goes back
+            self.p.arm()                    # (27 Dec 2026): then cut() switches the charger off just before the USB
         self.need(INSTALLED, 60, since)
         self.con.gone = False
         self.went = self.con.mark()
@@ -327,10 +331,10 @@ class Test:
             if time.time() > end:
                 raise b.Setup("the brain did not restart")
             time.sleep(0.01)
-        d = span * i / max(1, n - 1)
+        d, t = span * i / max(1, n - 1), time.time()
         time.sleep(d)
         c = self.p.cut(self.con)
-        return c, "%.1f s after the restart" % d, [self.r.base]
+        return c, "%.1f s after the restart" % (c[0] - t), [self.r.base]
 
     def trial(self, i, n):
         since = self.update("trial")
