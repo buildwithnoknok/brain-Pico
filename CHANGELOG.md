@@ -4,6 +4,27 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.113, noknok_rpc 0.10.1, noknok_feeds 0.3.2 - 2026-12-26
+
+- DEV-387, DEV-238 - two faults of 0.112 with routers that do not answer pings, found in the review before it was merged.
+  **The work after a join is no longer lost:** after a router restart the brain was online, but never fetched the time and never marked
+  the daily update check. **No endless rejoins on a good link:** when a router stopped answering pings, the brain left the WiFi
+  for about 4 s every 15 minutes, 98 times a day; now 5 times in the first half hour, then once every 6 hours. Answers to a
+  product's fetches and from the time server now also count as a working link, not only requests from the app.
+  Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.112, noknok_rpc 0.10.0 - 2026-12-26
+
+- DEV-387, DEV-238 - **a brain whose WiFi says "connected" but passes no traffic recovers by itself.** Until now it looked dead in
+  the app until someone unplugged it: the link watch only asked the radio, and `connect()` does nothing while the radio says
+  "connected". Now 8 missed router pings in a row (one every 30 s, after a miss every 5 s) count as a dead link: the brain leaves the
+  network, joins again in the background and restarts the app channel, on the computer about 40 s after the link died. Pauses between
+  such rejoins grow from 1 to 15 minutes. No endless rejoins on a router that does not answer pings: a request from the app counts as a
+  working link, and a router that never answered gets 2 rejoins at most. New: `link.dead`, a `[WIFI]` line in the event history.
+  Likely cause on the Pico: the WiFi driver can keep saying "connected" after the router ended the connection
+  (georgerobotics/cyw43-driver pull request 180, not merged yet). Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain.
+  Breaking: no.
+
 ## Image check (no brain change) - 2026-12-26
 
 - DEV-449 - the issue of a red image check says in its first words what happened: "A PUBLISHED IMAGE DIFFERS" (release, file,
@@ -49,6 +70,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
   rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
   also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
+
 
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 
