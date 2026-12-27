@@ -72,6 +72,9 @@ class Brain:
         self.say(line)
         if self.fault.get("dead") and "POWERON" in line:
             return
+        if self.fault.get("half_starts") and "POWERON" in line and (self.store["img"] or {}).get("st") == "get":
+            self.run_, self.slots[1 - self.run_] = 1 - self.run_, ["9.0.1", "confirmed"]     # the half image is taken for good
+            self.store["orders"].pop("release", None)
         self.later(1, lambda: self.say("noknok boot: CIRCUITPY drive hidden"))
         self.later(3, self.main)
 
@@ -123,6 +126,8 @@ class Brain:
         self.store["img"] = {"st": "get", "to": rec["v"]}
         self.say("[upd] get: brain software %s" % rec["v"])
         t = SIZE / (self.web.rate or 170000)
+        if self.web.drops and len(self.web.drops) < 3 and not self.web.silent and not self.fault.get("one_try"):
+            return self.broken(t, rec["v"])
         if self.web.at:
             part, f = self.web.at
             self.web.at = None
@@ -133,6 +138,23 @@ class Brain:
         if tries == 3 or tries and self.fault.get("one_try"):
             return self.later(t * 0.5, self.lost)
         self.later(t + 30 * tries, lambda: self.got(rec["v"]))
+
+    def broken(self, t, v):
+        """The line breaks off at `drops`; 2.3 s later the brain asks for the rest."""
+        w, late, last = self.web, 0, 0
+        w.asked = [*w.asked, None]
+        for i, d in enumerate(w.drops):
+            if w.at and last <= w.at[0] < d:
+                self.later(t * w.at[0] + late, w.at[1])
+                w.at = None
+            self.later(t * d + late + 0.1, lambda i=i: self.say("[upd] try %d of 3: OSError - download: broke off" % (i + 1)))
+            late, last = late + 2.3, d
+            if self.fault.get("never_asks"):
+                w.drops = ()
+                return self.later(t * d + 60, self.lost)
+            self.later(t * d + late, lambda d=d: setattr(w, "asked", [*w.asked, "bytes=%d-" % (d * SIZE)]))
+        w.drops = ()
+        self.later(t + late, lambda: self.got(v))
 
     def lost(self):
         self.store["img"] = {"st": "refused", "why": "download: ENOMEM" if self.fault.get("no_words") else "download: the internet connection broke off"}
@@ -306,7 +328,7 @@ for name, v in (("base.bin", "0.99"), ("good.bin", "9.0.1")):
 ONLY = sys.argv[1:]
 SHELLY = ("--cut", "shelly", "--sweep", "8", "--cycles", "4")
 print("a good brain")
-for c in ("dark", "p1", "p2", "p3", "p5", "p7", "p11", "p13", "nowifi", "p12", "p4", "p4switch", "p4first"):
+for c in ("dark", "p1", "p2", "p3", "p5", "p7", "p11", "p11cut", "p13", "nowifi", "p12", "p4", "p4switch", "p4first"):
     if ONLY and c not in ONLY:
         continue
     code, text = go(c, *SHELLY)
@@ -316,7 +338,8 @@ for c in ("dark", "p1", "p2", "p3", "p5", "p7", "p11", "p13", "nowifi", "p12", "
         check("  ...at least 3 cuts proven inside the write", int(re.search(r"'inside': (\d+)", text).group(1)) >= 3, text)
 print("a supply that keeps the brain alive for 4.3 s: every cut still hits where it should")
 Power.lat = 4.3
-for c, word in (("p1", "3 rounds, 0 bad"), ("p2", "'inside': 5"), ("p4switch", "'inside': ")):
+for c, word in (("p1", "3 rounds, 0 bad"), ("p2", "'inside': 5"), ("p4switch", "'inside': "),
+                ("p11cut", "'pause': 1, 'going on': 3")):
     if ONLY and c not in ONLY:
         continue
     code, text = go(c, *SHELLY)
@@ -334,6 +357,9 @@ for what, c, fault, want, word in (
         ("a new image without confirm stays", "p3", {"no_rollback": 1}, 1, "9.0.1"),
         ("a broken download is not tried again", "p11", {"one_try": 1}, 1, "0.99 runs"),
         ("the reason of a failed download is a code word", "p11", {"no_words": 1}, 1, "not in words"),
+        ("a half image starts after a cut in try 2", "p11cut", {"half_starts": 1}, 1, "was not started again"),
+        ("starts nothing after a cut in try 2: stops at once", "p11cut", {"dead": 1}, 1, "p11cut: 1 rounds, 1 bad"),
+        ("the brain never asks for the rest", "p11cut", {"never_asks": 1}, 2, "no cut at the right place"),
         ("signatures are not checked", "p7", {"no_signatures": 1}, 1, "downloaded")):
     if ONLY and "faults" not in ONLY:
         continue
@@ -385,5 +411,7 @@ except OSError:
     check("no network for longer than 15 minutes: stops", True)
 code, text = go("p4")
 check("the p4 sweep by hand is refused", code == 2 and "need --cut shelly" in text, text)
+code, text = go("p11cut")
+check("p11cut by hand is refused", code == 2 and "need --cut shelly" in text, text)
 print("RESULT", "FAIL %d" % fails if fails else "PASS")
 sys.exit(1 if fails else 0)

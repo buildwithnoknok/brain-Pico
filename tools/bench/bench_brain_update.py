@@ -9,7 +9,7 @@
 #
 #   PICO_PORT=<console> python3 bench_brain_update.py CASES --images DIR --url http://<this host>:8099 --cut WAY [...]
 #
-#   CASES     comma list of: dark p1 p2 p3 p4 p4switch p4first p5 p7 p9 p11 p12 p13 nowifi restore-wifi
+#   CASES     comma list of: dark p1 p2 p3 p4 p4switch p4first p5 p7 p9 p11 p11cut p12 p13 nowifi restore-wifi
 #   --images  folder with base.bin (the slot image the brain runs NOW) and good.bin (same code, version 9.0.1), both
 #             from one run of the workflow brain-s3-image
 #   --cut     shelly   --plug IP --plug-id shellyplugmg3-..., and --usb-hub 2 when the brain is also fed by the Pi's
@@ -935,6 +935,56 @@ def p11(r):
     r.judge("p11 retry", before, con, since, [r.good], "installed")
 
 
+def p11cut(r):
+    """Power cuts while a broken download is tried again in the same start (DEV-458): in the pause before the second try,
+    while it goes on (soon and later), and in the third try. The spare slot is half written then. The console and the web
+    server prove where the power was gone; a cut at another place does not count and the aim follows."""
+    lat = latency(r)[0]
+    rate = 20000                                             # slow, so that the rest of the image takes 45 s or more
+    size = os.path.getsize(os.path.join(r.a.images, "good.bin"))
+    points = [("pause before try 2", [0.4], 1.0), ("try 2, soon", [0.4], 7), ("try 2, later", [0.4], 20),
+              ("try 3", [0.3, 0.5], 7)]                      # seconds between the broken line and the power loss
+    bias, tally = 0, {}
+    for name, drops, d in points * r.a.rounds:
+        for _ in range(4):
+            before, con, start = r.start_release("p11cut")
+            hit, wait = [], d + bias - lat
+            r.web.asked = []
+            if wait < 0:                                     # the command has to come before the line breaks
+                r.web.at = (drops[-1] + wait * rate / size, lambda: hit.append(1))
+            r.web.rate, r.web.drops = rate, drops
+            broken = b"[upd] try %d of " % len(drops)
+            end = time.time() + 300
+            while not (hit if wait < 0 else broken in con.buf[start:]) and time.time() < end:
+                time.sleep(0.01)
+            if time.time() >= end:
+                con.close()
+                raise Setup("p11cut: the download did not break off (does this brain have DEV-458?)")
+            time.sleep(max(0, wait))
+            since = r.cut(con)
+            asked = list(r.web.asked)
+            r.web.rate, r.web.at, r.web.drops = None, None, ()
+            was = con.buf[start:since]
+            if broken not in was:
+                where = "too early"
+            elif b"[upd] downloaded and checked" in was:
+                where = "too late"
+            else:
+                where = "going on" if len(asked) > len(drops) and asked[-1] else "pause"
+            good = where == ("pause" if "pause" in name else "going on")
+            r.judge("p11cut " + name, before, con, since, [r.good], "power gone: %s, asked for %s%s" % (
+                where, asked, "" if good else " - not counted"), again)
+            if r.dead():
+                return
+            tally[where] = tally.get(where, 0) + 1
+            if good:
+                break
+            bias += 0.7 if where == "too early" or where == "pause" else -0.7
+        else:
+            raise Setup("p11cut: no cut at the right place (%s): %s" % (name, tally))
+    print("        p11cut: %s" % tally, flush=True)
+
+
 def p12(r):
     """N updates by a real release, and the way back by writing the old image."""
     row = 0
@@ -995,7 +1045,7 @@ def restore_wifi(r):
 
 
 CASES = {"dark": dark, "p1": p1, "p2": p2, "p3": p3, "p4": p4, "p4switch": p4switch, "p4first": p4first, "p5": p5, "p7": p7,
-         "p9": p9, "p11": p11, "p12": p12, "p13": p13, "nowifi": nowifi, "restore-wifi": restore_wifi}
+         "p9": p9, "p11": p11, "p11cut": p11cut, "p12": p12, "p13": p13, "nowifi": nowifi, "restore-wifi": restore_wifi}
 
 
 def main(argv=None):
@@ -1008,7 +1058,7 @@ def main(argv=None):
     ap.add_argument("--plug")
     ap.add_argument("--plug-id")
     ap.add_argument("--usb-hub")
-    ap.add_argument("--rounds", type=int, default=1, help="repeat the cut points of p1, p2, p3, p5")
+    ap.add_argument("--rounds", type=int, default=1, help="repeat the cut points of p1, p2, p3, p5, p11cut")
     ap.add_argument("--p2-later", type=float, default=0.0, help="p2: start aiming this many seconds later (S3-Zero rig: 2.2)")
     ap.add_argument("--sweep", type=int, default=20, help="cuts per write in the p4 cases")
     ap.add_argument("--cycles", type=int, default=50, help="updates in p12")
@@ -1023,10 +1073,10 @@ def main(argv=None):
     try:
         if unknown:
             raise Setup("unknown case %s" % ", ".join(unknown))
-        if a.cut is None and set(todo) & {"dark", "p1", "p2", "p3", "p4", "p4switch", "p4first", "p5"}:
+        if a.cut is None and set(todo) & {"dark", "p1", "p2", "p3", "p4", "p4switch", "p4first", "p5", "p11cut"}:
             raise Setup("these cases need --cut shelly or --cut hand")
-        if a.cut == "hand" and set(todo) & {"p4", "p4switch", "p4first"}:
-            raise Setup("the p4 cases aim at a write of some 10 ms: they need --cut shelly")
+        if a.cut == "hand" and set(todo) & {"p4", "p4switch", "p4first", "p11cut"}:
+            raise Setup("p11cut and the p4 cases aim at a short moment: they need --cut shelly")
         power = Shelly(a) if a.cut == "shelly" else Hand()
         r = Rig(a, power, Web(a.images, int(a.url.rsplit(":", 1)[1])))
         if todo != ["restore-wifi"]:
