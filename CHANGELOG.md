@@ -4,6 +4,16 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.124, noknok_image_step 1.2.0 - 2026-12-26
+
+- DEV-458 - **a short WiFi dropout no longer ends the update of the brain software.** The download goes on where it
+  stopped, in the same start: up to 3 tries, inside the same time limit of 7 minutes. When the router does not answer, the
+  brain joins the WiFi again first. Before, one dropout meant waiting an hour. A refused file (wrong size, version or
+  sha256) is not tried again. `hello.image.last.why` says what happened ("the server did not answer") instead of
+  "ENOMEM". A file whose size is wrong is now refused before anything is written. Pico: the memory kept for HTTPS is free
+  when this download starts (it was not; a handshake without it can take 19 s). Breaking: no.
+- Bench: `bench_brain_update.py` p11 breaks the line once, twice and three times and leaves one request without an answer.
+
 ## code.py 0.123.1 - 2026-12-26
 
 - DEV-457 (review) - the second copy of the paired phones is now the first thing a fresh start writes. The start markers (failed starts, new
@@ -115,6 +125,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   Likely cause on the Pico: the WiFi driver can keep saying "connected" after the router ended the connection
   (georgerobotics/cyw43-driver pull request 180, not merged yet). Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain.
   Breaking: no.
+
 
 ## Image check (no brain change) - 2026-12-26
 
