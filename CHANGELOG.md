@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.128 - 2026-12-27
+
+- DEV-470 - **the Pico 2 W brain image is about 190 KB smaller**, so that brains can still get new features and security fixes: an image must
+  fit its fixed place in the flash. Out, because no noknok brain uses it: the web workflow (`circuitpython.local`), Bluetooth over an extra
+  chip (`_bleio`) with the `adafruit_ble` library, `picodvi`, `picogame`, `_eve`, `rgbmatrix`, `imagecapture`, `qrio`, `usb_video`,
+  `usb_audio`, `floppyio`. Audio, `ulab`, displays and the pin modules stay in on the Pico; the ESP32-S3 has never had them. The program
+  itself is unchanged, and so is the ESP32-S3 image apart from the version. New test: `tools/test_dev470_image_parts.py`.
+  Breaking: only for an own product on a Pico 2 W that imports one of these modules; no noknok product does.
+
 ## code.py 0.126, noknok_ntp 1.0.0 (new), noknok_clock 1.3.0 - 2026-12-27
 
 - DEV-465 - **the product no longer stands still when the WiFi has no internet.** After joining, the brain asked for the time and the product

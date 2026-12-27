@@ -29,10 +29,13 @@ SETS["pico2w"] = (pico.LIBS + ("noknok_image_step",), "software/settings.toml")
 SKIP = ("README.md", "microbit.py", "sphero.mpy")     # lib/ files no noknok code uses
 
 
-def lib_files():
+SKIP_ON = {"pico2w": ("adafruit_ble",)}               # lib/ folders a board cannot use (DEV-470: no Bluetooth, ADR-001)
+
+
+def lib_files(board):
     root = os.path.join(pico.SW, "lib")
     for dp, dns, fns in os.walk(root):
-        dns.sort()
+        dns[:] = sorted(d for d in dns if d not in SKIP_ON.get(board, ()))
         for fn in sorted(fns):
             if fn not in SKIP:
                 yield os.path.relpath(os.path.join(dp, fn), root).replace(os.sep, "/")
@@ -57,7 +60,7 @@ def make(board, out, test_version=None, test_hang=False, test_crash=False):
             data = b"import microcontroller\nprint('test image: crashes now')\nmicrocontroller.reset()\n"
         write(os.path.join(out, f), data)
         lines.append('freeze(".", "%s", opt=1)' % f)
-    libs = list(lib_files())
+    libs = list(lib_files(board))
     for f in libs:
         write(os.path.join(out, "lib", f), open(os.path.join(pico.SW, "lib", f), "rb").read())
         lines.append('freeze("lib", "%s")' % f)
