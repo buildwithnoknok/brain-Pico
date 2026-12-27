@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.129 (Sue): test candidate - DEV-465, DEV-384, DEV-470 (both packages), DEV-462. DEV-470: the old setup calls /roles/detect and
+#   /roles/save are gone (the app uses /roles/assign); more parts of CircuitPython no noknok brain uses are out of the image.
 # v0.128 (Sue): DEV-470 - Pico 2 W image about 190 KB smaller: parts of CircuitPython no noknok brain uses are out. No change in this file.
 # v0.126 (Sue): DEV-465 - the product no longer stands still (27 s) while the brain looks for internet time: noknok_ntp asks
 #   in small steps (ntp_start / _ntp_tick), again every 5 min until it has the time. The boot waits 6 s at most.
@@ -764,7 +766,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.128"
+CODE_VERSION = "0.129"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1506,11 +1508,6 @@ def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
         "[storage] CANNOT save credentials — filesystem read-only and no Store "
         "(drive visible to a PC? set NOKNOK_USB_DRIVE = 0 in settings.toml)")
     return in_store or in_file
-
-def delete_wifi_credentials():
-    nk.store().delete(WIFI_STORE_KEY)
-    if nk.remove(WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE):
-        log("[storage] Deleted wifi.json")
 
 def _url_decode(s):
     """Percent-decode an application/x-www-form-urlencoded value.
@@ -2676,68 +2673,10 @@ def register_routes(server):
     # Called by the noknok app BEFORE /connect, while the phone is on the
     # noknok-setup AP. Transport-agnostic: no AP-specific logic lives here.
 
-    @server.route("/roles/detect", POST)
-    def _roles_detect(request: Request):
-        """Ask the customer to interact with a module of a given type and return
-        the UID of the one they touched.
-        Form fields:
-          module_type : "knob", "led_button", or "buzzer"
-          exclude     : optional comma-separated uid_hex of already-assigned modules
-        Response JSON: {"uid": "<hex>", "type": "<module_type>"} on detection,
-                       or {"timeout": true} if nobody interacted in time.
-        Blocks up to ~20 s — acceptable for a single-client setup interaction."""
-        no = _legacy_refused(request)
-        if no:
-            return no
-        form = request.form_data
-        module_type = (_url_decode(form.get("module_type") or "").strip()
-                       if form else "")
-        exclude_raw = (_url_decode(form.get("exclude") or "").strip()
-                       if form else "")
-        exclude = [u.strip() for u in exclude_raw.split(",") if u.strip()] \
-            if exclude_raw else []
-
-        # Detect only (no role_id) — the legacy two-step flow.
-        res = _do_roles_assign(None, module_type, exclude)
-        res.pop("saved", None)
-        return _json(request, res)
-
-    @server.route("/roles/save", POST)
-    def _roles_save(request: Request):
-        """Persist a role_id -> UID mapping to noknok_roles.json.
-        Form fields: role_id, uid.
-        Response JSON: {"ok": true} (or {"ok": false} if the write failed)."""
-        no = _legacy_refused(request)
-        if no:
-            return no
-        form = request.form_data
-        role_id = (_url_decode(form.get("role_id") or "").strip()
-                   if form else "")
-        uid = (_url_decode(form.get("uid") or "").strip()
-               if form else "")
-
-        log(f"[roles] /roles/save role_id='{role_id}' uid={uid}")
-
-        if not role_id or not uid:
-            return Response(request, json.dumps({"ok": False}),
-                            content_type="application/json")
-
-        c = get_conductor()
-        ok = False
-        if c is not None:
-            try:
-                ok = bool(c.append_role(role_id, uid))
-            except Exception as e:
-                log(f"[roles] append_role error: {e}")
-                ok = False
-
-        return Response(request, json.dumps({"ok": ok}),
-                        content_type="application/json")
-
     @server.route("/roles/assign", POST)
     def _roles_assign(request: Request):
         """Detect which module the customer touches AND save the role in ONE
-        round-trip. Avoids a fragile second request (the old /roles/save) right
+        round-trip. Avoids a fragile second request (the old /roles/save, gone since 0.129) right
         after the long blocking detect, which could fail against a single-client
         server that just came out of a multi-second block.
         Form fields:

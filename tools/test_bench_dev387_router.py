@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "bench"))
 sys.dont_write_bytecode = True
 import bench_dev387_router as bench
+sys.modules["supervisor"] = types.SimpleNamespace(runtime=types.SimpleNamespace(safe_mode_reason="SafeModeReason.NONE"))
 
 class Clock:
     def __init__(self):
@@ -135,8 +136,8 @@ class Brain:
 
 class Router:
     """Stands for bench.Board: runs the script's own router code on the simulated access point."""
-    def __init__(self, air, clock):
-        self.air, self.clock, self.brains = air, clock, []
+    def __init__(self, air, clock, pico=False):
+        self.air, self.clock, self.brains, self.pico, self.used = air, clock, [], pico, False
     def repl(self):
         pass
     def ex(self, code, timeout=30):
@@ -148,10 +149,12 @@ class Router:
             def stop_station(s): pass
             def start_ap(s, ssid, pw, channel, max_connections):
                 assert len(pw) >= 8
+                if me.pico and me.used: raise RuntimeError("AP could not be started")
+                me.used = True
                 air.on, air.life = True, air.life + 1
             def stop_ap(s): air.on = False
             def set_ipv4_address_ap(s, *, ipv4, netmask, gateway):
-                air.own, air.gw, air.dhcp = str(ipv4), str(gateway), True
+                air.own, air.gw, air.dhcp = str(ipv4), str(ipv4 if me.pico else gateway), True
             def stop_dhcp_ap(s): air.dhcp = False
         class Sock:
             def __enter__(s): return s
@@ -162,7 +165,8 @@ class Router:
                 if s.b is None or air.own.rsplit(".", 1)[0] != to[0].rsplit(".", 1)[0]: raise OSError(116)
             def send(s, data): assert data.endswith(b'{"id":1,"op":"hello"}'); s.b.rpc.link_alive()
             def recv_into(s, buf): d = b'HTTP/1.1 200 OK\r\n\r\n{"ok": true}'; buf[:len(d)] = d; return len(d)
-        fake = {"wifi": types.SimpleNamespace(radio=R()), "socketpool": types.SimpleNamespace(SocketPool=lambda r: types.SimpleNamespace(
+        fake = {"os": types.SimpleNamespace(uname=lambda: types.SimpleNamespace(sysname="rp2350" if me.pico else "ESP32S3")),
+                "wifi": types.SimpleNamespace(radio=R()), "socketpool": types.SimpleNamespace(SocketPool=lambda r: types.SimpleNamespace(
             socket=lambda *a: Sock(), AF_INET=0, SOCK_STREAM=0))}
         old = {k: sys.modules.get(k) for k in fake}
         sys.modules.update(fake)
@@ -175,13 +179,13 @@ class Router:
                 sys.modules.pop(k, None) if v is None else sys.modules.__setitem__(k, v)
         return "\n".join(out)
     def reset(self):
-        self.air.on = False
+        self.air.on = self.used = False
         self.clock.sleep(8)
 
-def run(cases=bench.CASES, ghost=False, change=None, scale=1.0):
+def run(cases=bench.CASES, ghost=False, change=None, scale=1.0, pico=False):
     air, clock = Air(), Clock()
-    a, b = [Brain(n, air, clock, ip, ghost, change) for n, ip in (("pico", "192.168.4.2"), ("s3", "192.168.4.3"))]
-    router = Router(air, clock)
+    a, b = [Brain(n, air, clock, ip, ghost, change) for n, ip in (("pico", "192.168.47.2"), ("s3", "192.168.47.3"))]
+    router = Router(air, clock, pico)
     router.brains = [a, b]
     trouble = None
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as text:
@@ -208,6 +212,12 @@ if "-v" in sys.argv: print("\n".join("     %s  %s" % x for x in r.rows))
 res, mins, r = run(("restart",), ghost=True)
 check("a radio that does not notice a router restart is healed, and the rejoins are counted",
       res == "RESULT PASS" and r.needed and max(r.needed) == 1, res if res != "RESULT PASS" else str(r.needed))
+FIVE = ("healthy", "dead", "deadlong", "restart", "proof")
+res, mins, r = run(FIVE, pico=True)
+check("a Pico as the router: opens its network once per start, names itself as router", res == "RESULT PASS", "%.0f min" % mins + (
+    "" if res == "RESULT PASS" else "\n" + res))
+res, mins, r = run(pico=True)
+check("a Pico as the router: silent and stopped are refused", res.startswith("RESULT SETUP a Pico as the router"), res[:80])
 res, mins, r = run(scale=0.2)
 check("the trial run goes through and gives no verdict", res.startswith("RESULT TRIAL"), "%.0f min" % mins)
 
@@ -250,6 +260,8 @@ class Serial:
         for c in data:
             c = bytes([c])
             if c == b"\x03":
+                if time.time() < b.get("c", 0): crowd.append(1)
+                b["c"] = time.time() + 0.02
                 b.update(runs=False, **{"in": b""}); b["out"] += b"KeyboardInterrupt\r\n>>> " if not b["raw"] else b"\r\n>"
             elif c == b"\x02": b["raw"] = False; b["out"] += b"" if b["runs"] else b"\r\n>>> "
             elif c == b"\x01" and not b["runs"]: b["raw"] = True; b["in"] = b""; b["out"] += b"raw REPL; CTRL-B to exit\r\n>"
@@ -266,11 +278,10 @@ class Serial:
         if "forever" in code:
             b.update(raw=False, runs=True); b["out"] += b"first line\r\nhalf a li"
             return
-        if "dualbank.switch" in code: b["version"] = "old"
-        else:
-            try: exec(code, {"print": lambda *a: print(*a, file=out)})
-            except Exception as e: err = "Traceback: %r" % e
+        try: exec(code, {"print": lambda *a: print(*a, file=out)})
+        except Exception as e: err = "Traceback: %r" % e
         b["out"] += out.getvalue().encode() + b"\x04" + err.encode() + b"\x04>"
+crowd = []                                        # several Ctrl-C at once: they crash a real ESP32-S3 (DEV-462)
 sys.modules["serial"] = types.SimpleNamespace(Serial=Serial)
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.redirect_stdout(io.StringIO()):
     b = bench.Board("x", "/dev/fake", d)
@@ -286,19 +297,59 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.re
     b.repl()
     check4 = b.ex("print('again')").strip() == "again"
     state = lambda: {"version": Serial.boards["/dev/fake"]["version"], "state": "confirmed", "slot": Serial.boards["/dev/fake"]["version"]}
-    def load(name): Serial.boards["/dev/fake"]["version"] = "new"; return True, b""
+    # like a Pico: the only way to another version is to write its image, also for a version that was there before
+    def load(name): Serial.boards["/dev/fake"]["version"] = name[:3]; return True, b""
+    new_app, old_app = os.path.join(d, "new.bin"), os.path.join(d, "old.bin")
+    for f, v in ((new_app, b"..new\0.."), (old_app, b"..old\0..")):
+        with open(f, "wb") as o: o.write(v)
     bench.slots = lambda b, image=None: types.SimpleNamespace(state=state, load=load)
     r = bench.Run(None, [], d); r.wait = lambda s: None
     tries = []
     r.probe = lambda b, own, n: (tries.append(own), (len(tries) > 2, ""))[1]
-    was = bench.install(r, b, "/x/app.bin")
-    now = state()["version"]
-    bench.go_back(r, b, was)
-    check5 = (was, now, state()["version"], r.bad) == ("old", "new", "old", []) and "199500" in r.rows[0][1] and tries == [True] * 3
+    now = bench.install(r, b, new_app), state()["version"]
+    then = bench.install(r, b, old_app, compare=False), state()["version"]
+    check5 = (now, then, r.bad) == (("new",) * 2, ("old",) * 2, []) and "199500" in r.rows[0][1] and len(r.rows) == 1 and (
+        tries == [True] * 4)
+    n = len(tries); check5 = check5 and bench.install(r, b, old_app) == "old" and len(tries) == n   # there already: nothing to do
     b.close()
+
+    # the run in two parts: install only, later the cases and the way back
+    def main(*args):
+        sys.argv = ["x", "--brain", "x=/dev/fake", "--out", d, *args]
+        try: bench.main()
+        except SystemExit as e: return e.code, state()["version"], open(os.path.join(d, "verdict.txt")).read()
+    bench.os.path.exists, exists = (lambda p: p.startswith("/dev/") or exists(p)), os.path.exists
+    kept = {k: getattr(bench.Run, k) for k in ("wait", "probe", "go")}
+    bench.Run.wait, bench.Run.probe = lambda s, *a: None, lambda s, b, own=False, n=5: (n, "")
+    bench.Run.go = lambda s, cases: s.r.ex("print(1)") if s.r.repl() is None else 0
+    one = main("--image", "x=" + new_app, "--install-only")
+    two = main("--router", "/dev/router", "--back", "x=" + old_app)
+    sys.argv = ["x", "--brain", "x=/dev/fake", "--out", d, "--router", "/dev/router", "--image", "x=" + new_app]
+    try: bench.main(); no_back = ""
+    except SystemExit as e: no_back = str(e)
+    check6 = one[:2] == (0, "new") and "RESULT PASS" in one[2] and two[:2] == (0, "old") and "back on old (confirmed)" in two[2] and "--back" in no_back
+    os.path.exists = exists
+    for k, f in kept.items(): setattr(bench.Run, k, f)
     bench.time.sleep = real_sleep
+    # a router board in safe mode is restarted, not used
+    why = ["SafeModeReason.HARD_FAULT", "SafeModeReason.NONE"]
+    rt = sys.modules["supervisor"].runtime
+    class R(bench.Board):
+        def __init__(s): s.name, s.n = "router", 0
+        repl = lambda s: None
+        def ex(s, code, timeout=30):
+            o = io.StringIO()
+            if "SAFE" in code: exec(code, {"print": lambda *a: print(*a, file=o)})
+            return o.getvalue()
+        def reset(s): s.n += 1; rt.safe_mode_reason = why[1]
+    rt.safe_mode_reason = why[0]
+    q = bench.Run(R(), [], d); q.router_start()
+    check7 = q.r.n == 1
 check("console: code runs, an error is an error, half lines wait, a restart with a lost port is survived", check1 and check2 and check3 and check4,
       str((check1, check2, check3, check4)))
+check("never two Ctrl-C at once", not crowd)
+check("in two parts: the new software stays after the first, the old one is back after the second", check6, str((one[:2], two[:2])))
+check("a router board in safe mode is restarted first", check7)
 check("install, memory before and after, back to the old software", check5, r.rows[0][1])
 
 res, mins, r = run(("dead",), change=never_back)

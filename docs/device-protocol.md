@@ -72,8 +72,8 @@ Two carriers feed the same `Dispatcher`: HTTP (every brain, always) and BLE (ESP
 - The brain is found on the home network by sending `hello` to the addresses of the client's
   /24, or by name: `noknok-XXXX.local` (mDNS, last two bytes of the MCU id) is advertised
   **by default** since code.py 0.36 and switched off with `NOKNOK_MDNS = 0` in `settings.toml`.
-- The older form endpoints (`/connect`, `/roles/assign`, `/roles/detect`, `/roles/save`) are
-  adapters over the same handlers, kept for the captive-portal page. New clients use `/rpc`.
+- The older form endpoints (`/connect`, `/roles/assign`) are adapters over the same handlers, kept for the
+  captive-portal page. New clients use `/rpc`. (`/roles/detect` and `/roles/save` were removed in code.py 0.129.)
 - Request bounds: body at most 4 KB; one request must complete within about 2 s
   (`REQUEST_DEADLINE`) or it is dropped, so a slow or half-closed client cannot hold the
   product loop.

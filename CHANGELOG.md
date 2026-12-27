@@ -4,6 +4,20 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.129, noknok 1.62.0, noknok_install 1.6.3, noknok_fetch 1.5.1 - 2026-12-27
+
+- Test candidate: DEV-465, DEV-384, DEV-470 and DEV-462 together in one version (their entries: here and 0.126, 0.128, noknok 1.61.1).
+- DEV-470 - **more parts of CircuitPython no noknok brain uses are out of the Pico 2 W image** (about 360 KB on top of 0.128). **A speaker or an
+  Adafruit screen wired directly to the brain does not work.** Sound comes from the noknok Buzzer, a screen is the noknok Display
+  or a supported Qwiic / Stemma QT display board. Out: all `audio...` modules, `synthio`, `displayio` with `terminalio`, `vectorio`,
+  `bitmaptools`, `gifio`, `jpegio`, `framebufferio` and the other display modules, `ulab`, and small leftovers: `aesio`, `i2ctarget`,
+  `bitops`, `msgpack`, `codeop`, `getpass`, `locale`, `atexit`, `warnings`, native code in `.mpy` files. The pin modules (`keypad`, `touchio`,
+  `rotaryio` ...), `usb_hid`, `usb_midi` and `alarm` stay in. ESP32-S3: `hardwarekey`, `cryptography`, `memorymap`, the same small
+  Python modules and three unused Bluetooth files are out.
+- DEV-470 - functions nothing used are gone: the setup calls `POST /roles/detect` and `POST /roles/save` (use `/roles/assign`),
+  `noknok.set_event_hook()`, `Conductor.save_roles()`, `noknok_install.product_path()`; `largest_free_block()` moved to its bench script.
+  Breaking: only for an own product or script that uses one of these; no noknok product and not the noknok app does.
+
 ## code.py 0.128 - 2026-12-27
 
 - DEV-470 - **the Pico 2 W brain image is about 190 KB smaller**, so that brains can still get new features and security fixes: an image must

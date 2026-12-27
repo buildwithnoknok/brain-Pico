@@ -31,12 +31,18 @@ CFLAGS += \
 	-DCYW43_WL_GPIO_LED_PIN=0 \
 	-DCYW43_PIO_CLOCK_DIV_INT=3
 
-# DEV-470: what has no use on a noknok brain, off (official build options; about 190 KB). The web workflow (files over WiFi: the
+# DEV-470: what has no use on a noknok brain, off (official build options; about 550 KB). The web workflow (files over WiFi: the
 # drive is read-only for it), Bluetooth over an extra chip (the Pico 2 W is set up by hotspot, ADR-001), HDMI, game engine, EVE and LED
-# matrix displays, camera + QR, USB webcam, USB sound card, floppy drives. Audio, ulab, displays on the pins and the pin modules stay in.
-# The ESP32-S3 leaves out more (noknok_s3_zero). BITBANGIO must stay: this port's busio.I2C needs it.
-NOKNOK_OFF = WEB_WORKFLOW BLEIO_HCI PICODVI PICODVI_AUDIOOUT PICOGAME _EVE RGBMATRIX IMAGECAPTURE QRIO USB_VIDEO USB_AUDIO FLOPPYIO
-$(foreach m,$(NOKNOK_OFF),$(eval CIRCUITPY_$(m) = 0))
+# matrix displays, camera + QR, USB webcam, USB sound card, floppy drives. Second package (D-065): sound without a module, screens on
+# the brain's own pins, ulab, and small parts nothing uses. The pin modules, USB keyboard + MIDI and alarm stay in.
+# BITBANGIO and MEMORYMAP must stay: this port's busio.I2C and rp2pio need them.
+NOKNOK_OFF = WEB_WORKFLOW BLEIO_HCI PICODVI PICODVI_AUDIOOUT PICOGAME _EVE RGBMATRIX IMAGECAPTURE QRIO USB_VIDEO USB_AUDIO FLOPPYIO \
+	AUDIOBUSIO AUDIOBUSIO_I2SOUT AUDIOBUSIO_PDMIN AUDIOCORE AUDIOI2SIN AUDIOMIXER AUDIOMP3 AUDIOPWMIO SYNTHIO AUDIOEFFECTS AUDIOSPEED \
+	AUDIOFILEWRITER \
+	DISPLAYIO BUSDISPLAY EPAPERDISPLAY FOURWIRE I2CDISPLAYBUS PARALLELDISPLAYBUS VECTORIO TERMINALIO TERMINALIO_VT100 FRAMEBUFFERIO \
+	SHARPDISPLAY BITMAPTOOLS BITMAPFILTER GIFIO LVFONTIO FONTIO TILEPALETTEMAPPER PERSIST_USER_DISPLAY JPEGIO BOARD_DISPLAY \
+	ULAB AESIO I2CTARGET BITOPS LOAD_NATIVE STORAGE_MAP_FILE MSGPACK CODEOP GETPASS LOCALE ATEXIT WARNINGS
+$(foreach m,$(NOKNOK_OFF),$(eval override CIRCUITPY_$(m) = 0))
 
 # The flash layout below is also in tools/image/build_brain_pico_slots.py; its test compares the two.
 # One slot (link.ld has the same number).

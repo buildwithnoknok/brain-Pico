@@ -477,8 +477,8 @@ Earlier features:
   console and a RAM ring; to `log.txt` only with the `/debug_log` marker (see above).
 - **Role assignment over the AP** (PoC v1 Step 3): `POST /roles/assign` (form `role_id`,
   `module_type`, `exclude`) detects which module the customer touches **and** saves the
-  `role → UID` in one request → `{"uid","saved":true}` or `{"timeout":true}`. (Older
-  `/roles/detect` + `/roles/save` endpoints are kept too.) A `Conductor` is created and
+  `role → UID` in one request → `{"uid","saved":true}` or `{"timeout":true}`. (The older
+  `/roles/detect` + `/roles/save` were removed in code.py 0.129.) A `Conductor` is created and
   enumerated lazily on first use and cached. Handlers are transport-agnostic (reusable for a
   future home-WiFi settings page).
 - **Module firmware OTA.** A manifest declares only a **floor** per module type

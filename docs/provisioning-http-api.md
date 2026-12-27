@@ -89,11 +89,7 @@ trip. Blocks up to ~20 s waiting for an interaction.
 **Response:** `{"uid":"<hex>","saved":true}` · `{"uid":"<hex>","saved":false}` (detected,
 write failed) · `{"timeout":true}` (nobody interacted in time).
 
-### `POST /roles/detect` and `POST /roles/save`  (legacy, still supported)
-The two-step form of the above. `/roles/detect` (`module_type`, `exclude`) →
-`{"uid","type"}` or `{"timeout":true}`. `/roles/save` (`role_id`, `uid`) → `{"ok":bool}`.
-Prefer `/roles/assign` — it avoids a fragile second request right after the long
-blocking detect.
+The older two-step form, `POST /roles/detect` and `POST /roles/save`, was removed in code.py 0.129. Use `/roles/assign`.
 
 **Product sources (DEV-120, code.py 0.65+).** `script_url` and `manifest_url` must be raw files of
 the reviewed poc repo (`https://raw.githubusercontent.com/buildwithnoknok/poc/main/`); a maker's own

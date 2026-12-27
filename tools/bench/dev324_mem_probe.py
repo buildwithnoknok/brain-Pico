@@ -22,11 +22,26 @@ import sys
 
 import noknok          # noqa: F401 - loaded on every product boot
 import noknok_rpc      # noqa: F401
-import noknok_fetch
 import wifi            # noqa: F401
 import socketpool      # noqa: F401
 
 NAME = "dev324_b"      # the test name of the build to measure
+
+
+def largest_free_block(limit):
+    """Size of the largest bytearray the heap can hand out now. Never with a network connection open: CircuitPython 11 grows
+    the heap for the probes and WiFi/TLS stalls (DEV-382)."""
+    gc.collect()
+    lo, hi = 0, min(limit, gc.mem_free())
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        try:
+            bytearray(mid)
+            lo = mid
+        except MemoryError:
+            hi = mid - 1
+    return lo
+
 
 gc.collect()
 f0 = gc.mem_free()
@@ -34,5 +49,5 @@ m = __import__(NAME)
 gc.collect()
 f1 = gc.mem_free()
 print("RESULT", NAME, "code", m.CODE_VERSION, "free_before", f0, "free_after", f1, "cost", f0 - f1,
-      "largest", noknok_fetch.largest_free_block(262144), "ble_imported", "noknok_ble" in sys.modules,
+      "largest", largest_free_block(262144), "ble_imported", "noknok_ble" in sys.modules,
       "routes", m._setup_routes() if hasattr(m, "_setup_routes") else None)

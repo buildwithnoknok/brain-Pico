@@ -6,8 +6,12 @@
 # more brains join it, and the script takes the network away in different ways. Runs unattended on the bench host.
 #
 #   setsid nohup python3 bench_dev387_router.py --router PORT --brain pico=PORT --brain s3=PORT --out DIR > /dev/null 2>&1 &
-#       [--image pico=APP.bin --image s3=APP.bin]  install this brain software first, compare the free memory with the old
-#                                                  one, go back to the old one at the end (both slots must be healthy)
+#       [--image pico=APP.bin --image s3=APP.bin]  install this brain software first, compare the free memory with the old one
+#       [--back pico=OLDAPP.bin]                   the old software, written again at the end. Needed with --image: a Pico does
+#                                                  not switch back to a slot that was confirmed once ("Firmware is invalid")
+#       In two parts, when the router board is not free yet: first --image ... --install-only (needs no --router; the new
+#       software stays), later the cases with --back
+#       [--lost 4096]  how much less free memory is allowed after --image: 1024 for one ticket, 4096 for a whole candidate
 #       [--cases silent,healthy,...]  default: all, in the order of CASES       [--scale 0.2]  shorter waits, a trial run only
 #
 # PORT = /dev/serial/by-id/...; every board needs its console on the host. Result: DIR/verdict.txt (last line RESULT),
@@ -20,6 +24,7 @@
 # What the S3 can do (CircuitPython's own calls): its DHCP server hands out a router address that is not its own, so
 # nobody answers there although the network works ("silent"); it can move to another subnet and stop its DHCP server, so
 # the brain stays associated and nothing answers ("dead"); it can vanish with or without a goodbye. It has no internet.
+# A Pico 2 W can play the router, too, for all cases but silent and stopped: its DHCP server always names itself as router.
 import argparse
 import os
 import re
@@ -31,7 +36,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 
-GW, OTHER, AWAY = "192.168.4.1", "192.168.4.77", "10.99.0.1"
+# not 192.168.4.x: a brain takes that for the setup hotspot of another brain and joins again (DEV-113)
+GW, OTHER, AWAY = "192.168.47.1", "192.168.47.77", "10.99.0.1"
 CASES = ("silent", "healthy", "dead", "deadlong", "restart", "proof", "stopped")
 CHECK_S = 85                # a dead link must be noticed in this time (30 s to the next check, 8 pings, margin)
 BACK_S = 100                # and the brain be back this long after the network works again (pause between tries: 60 s)
@@ -44,7 +50,8 @@ def net(own, gw, dhcp=True):
     if not dhcp: r.stop_dhcp_ap()
     print("NET", r.ipv4_address_ap)
 def up():
-    r.start_ap(%(ssid)r, %(pw)r, channel=6, max_connections=4)
+    try: r.start_ap(%(ssid)r, %(pw)r, channel=6, max_connections=4)
+    except Exception as e: print("no start:", repr(e))
     print("UP", r.ap_active)
 def ask(ip):
     global pool
@@ -63,6 +70,8 @@ def ask(ip):
     except Exception as e:
         print("ASK False", repr(e))
 r.stop_station()
+import os
+print("BOARD", os.uname().sysname)
 '''
 
 BRAIN = '''
@@ -71,6 +80,14 @@ import noknok_main as m, noknok_rpc as rpc
 _saved = m.load_wifi_credentials() or {}
 m.load_wifi_credentials = lambda: dict(_saved, ssid=%(ssid)r, password=%(pw)r)
 m.save_wifi_credentials = lambda *a, **k: False
+'''
+REPORT = '''
+# The usual start, straight to the product. With an update check due the brain restarts after it, and that ends all this;
+# without a clock from the internet the check is always due.
+try: print("start flags: ota_due", m.nk.store().get("ota_due"), "last check", m._last_ota_check(), "orders", m._orders_due())
+except Exception as e: print("start flags:", repr(e))
+m._ota_check_due = lambda: False
+m._fast_boot_wanted = lambda: True
 _b = {"next": 0.0, "last": None, "gap": 0.0}
 def _rep():
     t = time.monotonic()
@@ -86,6 +103,7 @@ def _rep():
 m.service_tasks.append(_rep)
 m.main()
 '''
+BRAIN += REPORT
 # Joins from the console, the brain's program stopped: does the radio still work, and does this network take it? No restart
 # before it, so a WiFi chip in a bad state stays in it. Prints the signal and the error texts, no password.
 PROBE = '''
@@ -144,8 +162,10 @@ class Board:
 
     def repl(self):
         for n in range(4):
+            self._write(b"\x03")                # ONE only: several at once crash an ESP32-S3 whose program runs (DEV-462)
+            time.sleep(2)
             at = self.con.mark()
-            self._write(b"\x02\x03\x03")
+            self._write(b"\x02")                # leaves the raw REPL, or is the "any key" after a stopped program
             if self.con.wait(b">>> ", 4, at) is None:
                 self._write(b"\r")
                 if self.con.wait(b">>> ", 5, at) is None:
@@ -268,7 +288,7 @@ class Run:
 
     def ip(self, b):
         for _, l in reversed(b.lines):
-            m = re.search(r"(192\.168\.4\.\d+) \(router", l)
+            m = re.search(r"(192\.168\.47\.\d+) \(router", l)
             if m:
                 return m.group(1)
 
@@ -289,11 +309,29 @@ class Run:
         return False
 
     def router_start(self):
-        self.r.repl()
-        self.r.ex(ROUTER % {"ssid": self.ssid, "pw": self.pw})
+        for n in range(3):
+            self.r.repl()
+            if "SAFE None" in self.r.ex("import supervisor as s; print('SAFE', s.runtime.safe_mode_reason if "
+                                        "'NONE' not in str(s.runtime.safe_mode_reason) else None)"):
+                break
+            self.note("the router board was in safe mode, restarted")
+            self.r.reset()
+            self.wait(20)
+        else:
+            raise Setup("the router board stays in safe mode")
+        said = self.r.ex(ROUTER % {"ssid": self.ssid, "pw": self.pw})
+        self.pico = "BOARD ESP32" not in said
 
     def router_up(self, what):
-        if "UP True" not in self.r.ex("up()"):
+        for n in range(3):
+            said = self.r.ex("up()")
+            if "UP True" in said:
+                break
+            # a Pico may open its network only once after a start (a known limit, see CircuitPython's Radio.c)
+            self.log("the router board is restarted, it opened no network: %s" % said.strip())
+            self.r.reset()
+            self.router_start()
+        else:
             raise Setup("the router board opens no network")
         self.net(what)
 
@@ -474,6 +512,8 @@ class Run:
     # -- all of it
     def go(self, cases):
         self.router_start()
+        if self.pico and {"silent", "stopped"} & set(cases):
+            raise Setup("a Pico as the router cannot play silent and stopped, name the others with --cases")
         self.router_up("silent" if "silent" in cases else "ok")
         for b in self.brains:                   # a weak place fails a join now and then: then this run would prove nothing
             joined, text = self.probe(b)
@@ -525,7 +565,9 @@ def slots(b, image=None):
     return pico_slots
 
 def off_console(b, fn):
-    """pico_slots opens the port itself: ours is closed meanwhile."""
+    """pico_slots opens the port itself: ours is closed meanwhile. The program is stopped here, with one Ctrl-C:
+    pico.py sends two at once, and those crash an ESP32-S3 whose program runs (DEV-462)."""
+    b.repl()
     b.con.close()
     try:
         return fn()
@@ -547,10 +589,14 @@ def product_memory(b, times=3):
         time.sleep(5)
     return got
 
-def install(run, b, image):
-    """Old software -> image, confirmed by the brain's own self-test. Returns the old version."""
+def install(run, b, image, compare=True, limit=1024):
+    """Old software -> image, confirmed by the brain's own self-test. Returns the new version."""
     s = slots(b, image)
     old = off_console(b, s.state)
+    with open(image, "rb") as f:
+        data = f.read()
+    if old["state"] == "confirmed" and old["version"].encode() + b"\0" in data:
+        return old["version"]                   # it is there already
     if old["state"] != "confirmed":
         raise Setup("%s: %s is not confirmed" % (b.name, old["version"]))
     for n in range(60):                         # its self-test needs its own WiFi, and that refuses it at times (error 205)
@@ -559,7 +605,7 @@ def install(run, b, image):
         run.wait(60)
     else:
         raise Setup("%s: does not join its own WiFi for an hour, nothing installed" % b.name)
-    before = product_memory(b)
+    before = product_memory(b) if compare else 0
     ok, _ = off_console(b, lambda: s.load(os.path.basename(image)))
     if not ok:
         raise Setup("%s: the image was not written" % b.name)
@@ -568,70 +614,75 @@ def install(run, b, image):
     new = off_console(b, s.state)
     if new["state"] != "confirmed" or new["slot"] == old["slot"]:
         raise Setup("%s: %s did not confirm the new software" % (b.name, new["version"]))
+    if new["version"].encode() + b"\0" not in data:
+        raise Setup("%s: runs %s, not the new software" % (b.name, new["version"]))
+    if not compare:
+        return new["version"]
     after = product_memory(b)
     lost = min(before) - min(after)
-    run.check(lost <= 1024, "%s: free memory at the product's start %s with %s, %s with %s (at most 1024 less)" % (
-        b.name, before, old["version"], after, new["version"]))
-    return old["version"]
-
-def go_back(run, b, version):
-    s = slots(b)
-    b.repl()
-    b.ex("import dualbank; dualbank.switch()")
-    b.reset()
-    run.wait(100)
-    now = off_console(b, s.state)
-    run.note("%s: back on %s (%s)" % (b.name, now["version"], now["state"]))
-    if now["version"] != version or now["state"] != "confirmed":
-        run.check(False, "%s: is NOT back on %s" % (b.name, version))
+    run.check(lost <= limit, "%s: free memory at the product's start %s with %s, %s with %s (at most %d less)" % (
+        b.name, before, old["version"], after, new["version"], limit))
+    return new["version"]
 
 
 def main():
     pair = lambda t: tuple(t.split("=", 1))
     a = argparse.ArgumentParser()
-    a.add_argument("--router", required=True)
+    a.add_argument("--router")
+    a.add_argument("--install-only", action="store_true")
+    a.add_argument("--back", type=pair, action="append", default=[])
     a.add_argument("--brain", type=pair, action="append", required=True)
     a.add_argument("--image", type=pair, action="append", default=[])
     a.add_argument("--out", required=True)
     a.add_argument("--cases", default=",".join(CASES))
+    a.add_argument("--lost", type=int, default=1024)
     a.add_argument("--scale", type=float, default=1.0)
     a = a.parse_args()
+    back = dict(a.back)
     cases = [c for c in CASES if c in a.cases.split(",")]
     if set(a.cases.split(",")) - set(CASES):
         sys.exit("cases: " + ",".join(CASES))
     os.makedirs(a.out, exist_ok=True)
-    missing = [p for p in [a.router] + [p for _, p in a.brain] if not os.path.exists(p)] + [
-        f for _, f in a.image if not os.path.isfile(f)]
+    if not a.router and not a.install_only:
+        sys.exit("--router is missing")
+    if a.install_only:
+        a.router = None
+    elif set(dict(a.image)) - set(back):
+        sys.exit("--image needs --back with the old software's file")
+    missing = [p for p in ([a.router] if a.router else []) + [p for _, p in a.brain] if not os.path.exists(p)] + [
+        f for _, f in a.image + a.back if not os.path.isfile(f)]
     if missing:
         sys.exit("RESULT SETUP not there: " + ", ".join(missing))
     boards = [Board(n, p, a.out) for n, p in a.brain]
-    router = Board("router", a.router, a.out)
+    router = Board("router", a.router, a.out) if a.router else None
     run = Run(router, boards, a.out, a.scale)
     signal.signal(signal.SIGTERM, lambda *x: setattr(run, "stop", True))
-    old, trouble = {}, None
+    trouble = None
     try:
         for b in boards:
             if b.name in dict(a.image):
-                old[b.name] = install(run, b, dict(a.image)[b.name])
-        run.go(cases)
+                install(run, b, dict(a.image)[b.name], limit=a.lost)
+        if router:
+            run.go(cases)
     except Setup as e:
         trouble = str(e)
     except Exception as e:
         trouble = "script error %r" % (e,)
     run.stop = False
-    for b in boards + [router]:                 # in every case: their own program, their own network
+    ends = boards + ([router] if router else [])
+    for b in ends:                              # in every case: their own program, their own network
         try:
             b.reset()
         except Exception as e:
             run.note("%s: NOT restarted (%s) - power it off and on" % (b.name, e))
     for b in boards:
-        if b.name in old:
+        if b.name in back and (router or trouble):    # --install-only: the new software stays for the cases
             try:
-                go_back(run, b, old[b.name])
+                run.note("%s: back on %s (confirmed)" % (b.name, install(run, b, back[b.name], compare=False)))
             except Exception as e:
-                run.check(False, "%s: NOT back on %s (%s)" % (b.name, old[b.name], e))
+                run.check(False, "%s: NOT back on %s (%s)" % (b.name, back[b.name], e))
     res = run.verdict(trouble)
-    for b in boards + [router]:
+    for b in ends:
         b.close()
     sys.exit(0 if res == "RESULT PASS" else 1)
 

@@ -26,7 +26,7 @@ import build_brain_s3 as s3                   # noqa: E402
 SETS = {name: (s3.S3_LIBS, b["settings"]) for name, b in s3.BOARDS.items()}
 SETS["pico2w"] = (pico.LIBS + ("noknok_image_step",), "software/settings.toml")
 
-SKIP = ("README.md", "microbit.py", "sphero.mpy")     # lib/ files no noknok code uses
+SKIP = ("README.md", "microbit.py", "sphero.mpy", "hid.mpy", "device_info.mpy", "circuitpython.mpy")     # lib/ files no noknok code uses
 
 
 SKIP_ON = {"pico2w": ("adafruit_ble",)}               # lib/ folders a board cannot use (DEV-470: no Bluetooth, ADR-001)
