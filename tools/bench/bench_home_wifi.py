@@ -180,6 +180,7 @@ def main():
         trouble = str(e)
     except Exception as e:
         trouble = "script error %r" % (e,)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)       # a second stop must not cut off the way back
     run.stop = False
     try:
         b.reset()

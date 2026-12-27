@@ -12,7 +12,7 @@
 #       In two parts, when the router board is not free yet: first --image ... --install-only (needs no --router; the new
 #       software stays), later the cases with --back
 #       [--lost 4096]  how much less free memory is allowed after --image: 1024 for one ticket, 4096 for a whole candidate
-#       [--cases silent,healthy,...]  default: all, in the order of CASES       [--scale 0.2]  shorter waits, a trial run only
+#       [--cases silent,healthy,...]  default: all; run in the order given       [--scale 0.2]  shorter waits, a trial run only
 #
 # PORT = /dev/serial/by-id/...; every board needs its console on the host. Result: DIR/verdict.txt (last line RESULT),
 # DIR/run.log, DIR/<name>.console.log. Stop it with SIGTERM: it restarts the boards first.
@@ -639,9 +639,11 @@ def main():
     a.add_argument("--scale", type=float, default=1.0)
     a = a.parse_args()
     back = dict(a.back)
-    cases = [c for c in CASES if c in a.cases.split(",")]
-    if set(a.cases.split(",")) - set(CASES):
+    cases = a.cases.split(",")
+    if set(cases) - set(CASES):
         sys.exit("cases: " + ",".join(CASES))
+    if "silent" in cases[1:]:                   # the brains have to join a network that is silent from the start
+        sys.exit("silent has to be the first case")
     os.makedirs(a.out, exist_ok=True)
     if not a.router and not a.install_only:
         sys.exit("--router is missing")
@@ -668,6 +670,7 @@ def main():
         trouble = str(e)
     except Exception as e:
         trouble = "script error %r" % (e,)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)       # a second stop must not cut off the way back
     run.stop = False
     ends = boards + ([router] if router else [])
     for b in ends:                              # in every case: their own program, their own network
