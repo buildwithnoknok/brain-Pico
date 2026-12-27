@@ -17,6 +17,10 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-470 - functions nothing used are gone: the setup calls `POST /roles/detect` and `POST /roles/save` (use `/roles/assign`),
   `noknok.set_event_hook()`, `Conductor.save_roles()`, `noknok_install.product_path()`; `largest_free_block()` moved to its bench script.
   Breaking: only for an own product or script that uses one of these; no noknok product and not the noknok app does.
+- DEV-462 - ESP32-S3: several Ctrl-C in a row on the console no longer crash the brain (CircuitPython patch 0008). Breaking: no.
+- Bench: two scripts for crashes of the ESP32-S3 brain, `bench_s3_ctrlc.py` (bursts of Ctrl-C, also to an official CircuitPython) and
+  `bench_s3_hardfault.py` (compares two images with the product running), host test `test_bench_s3_hardfault.py`; `bench_dev387_router.py`
+  also takes a Pico as the router, new `bench_home_wifi.py` (a night on the usual WiFi).
 
 ## code.py 0.128 - 2026-12-27
 
