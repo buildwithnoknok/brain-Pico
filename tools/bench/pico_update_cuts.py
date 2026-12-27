@@ -24,6 +24,8 @@
 # --only first     T-BRAIN-199 step 9 (DEV-457), only when named: a PAIRED brain, base.bin = a version without the second copy of
 #                  the phones (0.124 or older), good.bin = one with it (0.125). Cuts 0 to 20 s after the restart of a real
 #                  update; before each round the copy is taken out of wifi.json. Still paired and the WiFi data whole, every time.
+#                  The brain gets a customer's normal state first: no bench release number, today's update check done (else that
+#                  check stays due and every start takes the long way). Each line names the stage of the start the cut came in.
 # --only confirm   (or other phases) makes just the missing ones.
 # --aim 1.76       starts the confirm cuts there instead of searching (26 Dec 2026: the edge was at 1.76 s on that rig).
 # --inside 2       at least 2 confirm cuts have to be proven inside the write: goes on, up to twice --each, else no verdict.
@@ -52,6 +54,16 @@ import bench_brain_update as b          # noqa: E402
 
 OFF_S = 8
 PHASES = ("download", "retry", "write", "switch", "start", "trial", "confirm")
+# The order of a release (bench_brain_update) leaves release 1.9.0, which nobody published: the daily check never succeeds.
+NORMAL = """
+import noknok as nk, microcontroller, time
+st = nk.store()
+for k in ('release', 'ota_due'): st.delete(k)
+microcontroller.nvm[1:5] = int(%d).to_bytes(4, 'little')
+print('NORMAL', st.get('release'), st.get('ota_due'), int.from_bytes(bytes(microcontroller.nvm[1:5]), 'little'))
+"""
+STAGES = ((b"[upd] trial", "self-test"), (b"[upd] confirmed", "confirmed"), (b"works and stays", "second run"),
+          (b"release update installed", "last restart"), (b"fast path", "fast start"), (b"into a TLS run", "LONG START"), (b.PRODUCT, "product"))
 # wifi.json: a salted hash of name + password, and its copy of the phones: none, same as in the Store, or OTHER. No value is printed.
 WIFI_FILE = """
 import noknok as nk, noknok_secret as sec, hashlib, json
@@ -171,7 +183,7 @@ class Power:
 class Test:
     def __init__(self, a, power, rig):
         self.a, self.p, self.r, self.count, self.con = a, power, rig, 0, None
-        self.near_end = False
+        self.near_end = self.normal = False
         self.lost = []                      # cuts after which the WiFi, not the cut, ended the new try
 
     def hello(self):
@@ -195,6 +207,8 @@ class Test:
         """The old version runs, a release is ordered, the brain starts it."""
         self.before = self.r.to_base()
         self.r.order(self.r.publish())
+        if self.normal:
+            self.r.must(NORMAL % time.time(), "NORMAL None None 1", "normal state")
         self.con = self.r.console(name)
         return self.con.restart()
 
@@ -281,8 +295,15 @@ class Test:
         self.file = self.wifi_file(True)
         if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1] != "none":
             raise b.Setup("not paired, no WiFi data, or the copy of the phones is still there: this round would test nothing")
-        c, note, _ = self.start(i, n, 20.0)
-        return c, note, self.both
+        self.normal = True
+        try:
+            c, note, _ = self.start(i, n, 20.0)
+        finally:
+            self.normal = False
+        text = self.con.buf[self.went:c[2]]
+        last = sorted((text.rfind(m), name) for m, name in STAGES if m in text)
+        long = " (long start)" if b"into a TLS run" in text and last[-1][1] != "LONG START" else ""
+        return c, "%s, %s%s" % (note, last[-1][1] if last else "before the self-test", long), self.both
 
     def start(self, i, n, span=2.0):
         since = self.update("start")
@@ -291,6 +312,7 @@ class Test:
         self.p.arm()
         self.need(INSTALLED, 60, since)
         self.con.gone = False
+        self.went = self.con.mark()
         end = time.time() + 10
         while not self.con.gone:
             if time.time() > end:
@@ -598,6 +620,8 @@ def main(argv=None):
             try:
                 time.sleep(20)
                 r.to_base()
+                if str(first["release"]).startswith("1.9."):        # left there by an earlier bench run
+                    first["release"] = None
                 r.must(b.CLEAN % (first["orders"], first["release"], first["auto"]), "CLEAN", "Store")
                 r.must(b.SETTINGS % ([],), "SET OK", "settings.toml")
                 r.must("import noknok as nk\nnk.remove(%r)\nprint('GONE')" % SLOT_FILE, "GONE", "test file")

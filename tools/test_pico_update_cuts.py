@@ -24,6 +24,7 @@ class World:
         self.f, self.now, self.plug, self.usb, self.born = fault, 1000.0, True, True, 1000.0
         self.run, self.new, self.plan, self.buf, self.gone, self.cuts, self.order = A, None, [], b"", False, 0, False
         self.last, self.mute, self.slot, self.torn, self.writing, self.moves = None, False, "slot_b", False, False, []
+        self.normal = 0
         self.phones, self.pair, self.taken = "same", True, 0    # the copy in wifi.json; paired
         self.keep, self.net, self.trial_from, self.prod = "k", True, None, True
 
@@ -53,6 +54,7 @@ class World:
             def ok():
                 self.run, self.new, self.order = self.new[0], None, False
                 self.text(b"[upd] confirmed")()
+                self.at(2, self.text(b"into a TLS run" if self.f.get("long") else b""))
                 self.at(4, self.text(b.PRODUCT))
             self.at(9.8, ok)
             return
@@ -231,6 +233,9 @@ class Rig:
             if "if True and" in code and not self.w.f.get("stays"):
                 self.w.phones, self.w.taken = "none", self.w.taken + 1
             return "WIFI %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones)
+        if "'ota_due'" in code:
+            self.w.normal += 1
+            return "NORMAL None None 1"
         if "'orders'" in code:
             self.w.order = False
         return ""
@@ -370,6 +375,10 @@ t = case("first start of an update, 10 cuts in 20 s", "run", "RESULT PASS run: 1
 if W.taken < 10 or "copy: none" not in t or "copy: same" not in t or " 20.0 s after" not in t or "9.0.1 in" not in t or "0.112 in" not in t:
     fails += 1
     print("FAIL: first", W.taken, "\n", t)
+if W.normal != 10 or not all(x in t for x in ("before the self-test", ", self-test,", ", confirmed,", ", product,")) or "long" in t.lower():
+    fails += 1
+    print("FAIL: normal state or stages", W.normal, "\n", t)
+t = case("first: a long start is named", "run", "LONG START", long=1, **TEN)
 case("first: the WiFi data is lost", "run", "RESULT FAIL run after 3 good cuts: first", 4, file_lost=4, **TEN)
 case("first: hello says not paired", "run", "hello says not paired", 6, unpaired_at=6, **TEN)
 case("first: a damaged copy", "run", "copy of the phones in wifi.json is wrong", copy="OTHER", **TEN)
