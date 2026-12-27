@@ -55,6 +55,7 @@ import noknok_main as m, noknok_rpc as rpc
 ''' + (bench.REPORT % ()).replace("m.service_tasks.append(_rep)\n", FEED + "m.service_tasks.append(_rep)\nm.service_tasks.append(_feed)\n")
 AGE = re.compile(r"FEED (\S+) age=(\S+) error=(.*)")
 SIGNAL = re.compile(r"SIGNAL (-\d+)")
+REFUSED = re.compile(r"(?:rejoin attempt \d+[^:]*|\[wifi\] Failed): (.*?)(?: \S+ next in .*)?$")
 WEAK = -75                  # below this the brain itself warns (alert E40)
 STALE_S = 150               # the products show older data in grey
 PRODUCT = '''
@@ -154,6 +155,24 @@ def judge(run, b, host, since, hours):
                 h + 1, min(r["free"] for r in x), max(r["free"] for r in x), max(r["gap"] for r in x)))
 
 
+def refused(run, b):
+    """Every join that failed, with its error and the last signal known before it -> DIR/refused.txt, a summary in the verdict."""
+    rows, last, kinds = [], None, {}
+    for t, l in b.lines:
+        m = SIGNAL.search(l)
+        if m:
+            last = (t, m.group(1))
+        m = REFUSED.search(l)
+        if m:
+            kinds[m.group(1)] = kinds.get(m.group(1), 0) + 1
+            rows.append("%s  %s  | signal: %s" % (time.strftime("%d %b %H:%M:%S", time.localtime(t)), l.strip(),
+                        "%s dBm, %d s before" % (last[1], t - last[0]) if last else "not known yet"))
+    with open(os.path.join(run.out, "refused.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(rows) + "\n")
+    run.note("failed joins: %d%s" % (len(rows), " (%s), first %s, last %s, all in refused.txt" % (
+        ", ".join("%s: %d" % x for x in sorted(kinds.items())), rows[0][:15], rows[-1][:15]) if rows else ""))
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--brain", type=lambda t: tuple(t.split("=", 1)), required=True)
@@ -207,6 +226,7 @@ def main():
             b.reset()
     except Exception as e:
         run.note("NOT all put back: %s" % e)
+    refused(run, b)
     res = run.verdict(trouble)
     b.close()
     sys.exit(0 if res == "RESULT PASS" else 1)

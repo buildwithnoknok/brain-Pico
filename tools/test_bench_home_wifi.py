@@ -95,5 +95,13 @@ res, rows = verdict(fetch=lambda t: t < 6000)
 check("found: old data at the end", "fresh at the end" in res and any("timeout" in t for _, t in rows), res[:110])
 res, rows = verdict(fetch=lambda t: False)
 check("found: no data at all", res.startswith("RESULT FAIL"), res[:110])
+b = types.SimpleNamespace(name="pico", lines=[(T, "[wifi] rejoin attempt 1 (kick): ConnectionError: Unknown failure 205 \u2014 next in 5 s"),
+    (T + 5, "SIGNAL -81"), (T + 9, "[wifi] rejoin attempt 2 (kick): ConnectionError: Unknown failure 205 \u2014 next in 10 s"), (T + 20, "[wifi] joined (attempt 3)")])
+with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+    run = home.bench.Run(None, [b], d)
+    home.refused(run, b)
+    text = open(os.path.join(d, "refused.txt"), encoding="utf-8").read()
+check("failed joins are listed with error and signal", "failed joins: 2 (ConnectionError: Unknown failure 205: 2)" in run.rows[-1][1] and "-81 dBm, 4 s before" in text, run.rows[-1][1])
+
 print("PASS (0 failures)" if not fails else "FAIL (%d failures)" % fails)
 sys.exit(1 if fails else 0)
