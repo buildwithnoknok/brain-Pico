@@ -59,6 +59,7 @@ NORMAL = """
 import noknok as nk, microcontroller, time
 st = nk.store()
 for k in ('release', 'ota_due'): st.delete(k)
+st.set('qa_mark', 1)          # gone after the cut = the cut emptied the Store
 microcontroller.nvm[1:5] = int(%d).to_bytes(4, 'little')
 print('NORMAL', st.get('release'), st.get('ota_due'), int.from_bytes(bytes(microcontroller.nvm[1:5]), 'little'))
 """
@@ -84,7 +85,8 @@ except Exception: same = False
 # The old software knows no phones field: back after a cut it copies the whole file into the Store, phones included (seen 27 Dec 2026).
 # Harmless, but nothing else may differ between the two, and the phones only as the same bytes.
 print('WIFI', h.digest().hex()[:12] if c else 'LOST', 'none' if p is None else 'same' if same else 'OTHER',
-      'ok' if sorted(s.items(), key=str) == sorted(w.items(), key=str) and q in (None, p) else 'DIFFERS', 'END')
+      'ok' if sorted(s.items(), key=str) == sorted(w.items(), key=str) and q in (None, p) else 'DIFFERS',
+      'kept' if st.get('qa_mark') else 'EMPTIED', 'END')
 """
 SWITCH, INSTALLED, CHECKED = b"[upd] switch", b"restarting to test it", b"[upd] downloaded and checked"
 SLOT_FILE = "/data/qa_slot.txt"
@@ -297,12 +299,12 @@ class Test:
 
     def wifi_file(self, take_out=False):
         out = self.r.must(WIFI_FILE % (take_out, self.r.salt), " END", "wifi.json")
-        return re.search(r"WIFI (\w+) (\w+) (\w+) END", out).groups()
+        return re.search(r"WIFI (\w+) (\w+) (\w+) (\w+) END", out).groups()
 
     def first(self, i, n):
         self.r.to_base()
         self.file = self.wifi_file(True)
-        if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1:] != ("none", "ok"):
+        if "pair" not in self.r.look()["keep"] or self.file[0] == "LOST" or self.wifi_file()[1:3] != ("none", "ok"):
             raise b.Setup("not paired, no WiFi data, or the copy of the phones is still there: this round would test nothing")
         self.normal = True
         try:
@@ -492,7 +494,9 @@ class Test:
             why.append("%s runs, allowed %s" % (s["me"], want))
         # A cut inside any save empties the whole Store of a Pico (known, DEV-445). DEV-457 is about that: the phones and the WiFi
         # data have to come back. Settings are then lost, and the product is fetched again.
-        wiped = name == "first" and b"[PAIR] the saved phones were lost - restored" in self.con.buf[c[2]:]
+        # The console misses the first second after a cut, so its "[PAIR] ... restored" line is no measure (Bob, 27 Dec 2026).
+        data, phones, store, mark = self.wifi_file() if name == "first" else (None,) * 4
+        wiped = mark == "EMPTIED"
         if wiped:
             self.wiped += 1
             note += ", STORE EMPTIED"
@@ -506,7 +510,6 @@ class Test:
         if "SLOT %s" % self.word not in self.r.run("print('SLOT', open(%r).read())" % SLOT_FILE)[0]:
             why.append("the test file is gone or changed")
         if name == "first":
-            data, phones, store = self.wifi_file()
             if store != "ok":
                 why.append("the Store copy of the WiFi data differs from the file")
             note += ", copy: " + phones
@@ -651,7 +654,7 @@ def main(argv=None):
                     first["release"] = None
                 r.must(b.CLEAN % (first["orders"], first["release"], first["auto"]), "CLEAN", "Store")
                 r.must(b.SETTINGS % ([],), "SET OK", "settings.toml")
-                r.must("import noknok as nk\nnk.remove(%r)\nprint('GONE')" % SLOT_FILE, "GONE", "test file")
+                r.must("import noknok as nk\nnk.remove(%r)\nnk.store().delete('qa_mark')\nprint('GONE')" % SLOT_FILE, "GONE", "test file")
                 con = r.console("end")
                 say("clean again, product %s" % ("runs" if con.wait(b.PRODUCT, 120, con.restart()) else "DOES NOT START"))
                 con.close()

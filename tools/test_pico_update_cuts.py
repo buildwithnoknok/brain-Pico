@@ -128,8 +128,6 @@ class World:
 
     def wipe(self):                                     # the cut emptied the Store; the phones come back from wifi.json, or not
         self.keep, self.pair = "wiped", self.f["wiped"]
-        if self.pair:
-            self.text(b"[PAIR] the saved phones were lost - restored from wifi.json (1)")()
 
     def back(self):
         if self.cuts and self.run is not None and not self.f.get("third_supply"):
@@ -247,8 +245,9 @@ class Rig:
         if "F = '/data/wifi.json'" in code:
             if "if True:" in code and not self.w.f.get("stays"):
                 self.w.phones, self.w.taken = "none", self.w.taken + 1
-            return "WIFI %s %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones,
-                                         "DIFFERS" if self.w.f.get("store_differs") == self.w.cuts else "ok")
+            return "WIFI %s %s %s %s END" % ("LOST" if self.w.f.get("file_lost") == self.w.cuts else "abc", self.w.phones,
+                                         "DIFFERS" if self.w.f.get("store_differs") == self.w.cuts else "ok",
+                                            "EMPTIED" if self.w.f.get("wiped_at") == self.w.cuts else "kept")
         if "'ota_due'" in code:
             self.w.normal += 1
             return "NORMAL None None 1"
