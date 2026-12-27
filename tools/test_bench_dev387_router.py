@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "bench"))
 sys.dont_write_bytecode = True
 import bench_dev387_router as bench
+sys.modules["supervisor"] = types.SimpleNamespace(runtime=types.SimpleNamespace(safe_mode_reason="SafeModeReason.NONE"))
 
 class Clock:
     def __init__(self):
@@ -250,6 +251,8 @@ class Serial:
         for c in data:
             c = bytes([c])
             if c == b"\x03":
+                if time.time() < b.get("c", 0): crowd.append(1)
+                b["c"] = time.time() + 0.02
                 b.update(runs=False, **{"in": b""}); b["out"] += b"KeyboardInterrupt\r\n>>> " if not b["raw"] else b"\r\n>"
             elif c == b"\x02": b["raw"] = False; b["out"] += b"" if b["runs"] else b"\r\n>>> "
             elif c == b"\x01" and not b["runs"]: b["raw"] = True; b["in"] = b""; b["out"] += b"raw REPL; CTRL-B to exit\r\n>"
@@ -271,6 +274,7 @@ class Serial:
             try: exec(code, {"print": lambda *a: print(*a, file=out)})
             except Exception as e: err = "Traceback: %r" % e
         b["out"] += out.getvalue().encode() + b"\x04" + err.encode() + b"\x04>"
+crowd = []                                        # several Ctrl-C at once: they crash a real ESP32-S3 (DEV-462)
 sys.modules["serial"] = types.SimpleNamespace(Serial=Serial)
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.redirect_stdout(io.StringIO()):
     b = bench.Board("x", "/dev/fake", d)
@@ -296,9 +300,42 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.re
     bench.go_back(r, b, was)
     check5 = (was, now, state()["version"], r.bad) == ("old", "new", "old", []) and "199500" in r.rows[0][1] and tries == [True] * 3
     b.close()
+
+    # the run in two parts: install only, later the cases and the way back
+    def main(*args):
+        sys.argv = ["x", "--brain", "x=/dev/fake", "--out", d, *args]
+        try: bench.main()
+        except SystemExit as e: return e.code, state()["version"], open(os.path.join(d, "verdict.txt")).read()
+    bench.os.path.exists, exists = (lambda p: p.startswith("/dev/") or exists(p)), os.path.exists
+    app = os.path.join(d, "app.bin"); open(app, "w").close()
+    kept = {k: getattr(bench.Run, k) for k in ("wait", "probe", "go")}
+    bench.Run.wait, bench.Run.probe = lambda s, *a: None, lambda s, b, own=False, n=5: (n, "")
+    bench.Run.go = lambda s, cases: s.r.ex("print(1)") if s.r.repl() is None else 0
+    one = main("--image", "x=" + app, "--install-only")
+    two = main("--router", "/dev/router", "--back", "x=old")
+    check6 = one[:2] == (0, "new") and "RESULT PASS" in one[2] and two[:2] == (0, "old") and "back on old" in two[2]
+    os.path.exists = exists
+    for k, f in kept.items(): setattr(bench.Run, k, f)
     bench.time.sleep = real_sleep
+    # a router board in safe mode is restarted, not used
+    why = ["SafeModeReason.HARD_FAULT", "SafeModeReason.NONE"]
+    rt = sys.modules["supervisor"].runtime
+    class R(bench.Board):
+        def __init__(s): s.name, s.n = "router", 0
+        repl = lambda s: None
+        def ex(s, code, timeout=30):
+            o = io.StringIO()
+            if "SAFE" in code: exec(code, {"print": lambda *a: print(*a, file=o)})
+            return o.getvalue()
+        def reset(s): s.n += 1; rt.safe_mode_reason = why[1]
+    rt.safe_mode_reason = why[0]
+    q = bench.Run(R(), [], d); q.router_start()
+    check7 = q.r.n == 1
 check("console: code runs, an error is an error, half lines wait, a restart with a lost port is survived", check1 and check2 and check3 and check4,
       str((check1, check2, check3, check4)))
+check("never two Ctrl-C at once", not crowd)
+check("in two parts: the new software stays after the first, the old one is back after the second", check6, str((one[:2], two[:2])))
+check("a router board in safe mode is restarted first", check7)
 check("install, memory before and after, back to the old software", check5, r.rows[0][1])
 
 res, mins, r = run(("dead",), change=never_back)

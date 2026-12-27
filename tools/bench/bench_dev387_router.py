@@ -8,6 +8,8 @@
 #   setsid nohup python3 bench_dev387_router.py --router PORT --brain pico=PORT --brain s3=PORT --out DIR > /dev/null 2>&1 &
 #       [--image pico=APP.bin --image s3=APP.bin]  install this brain software first, compare the free memory with the old
 #                                                  one, go back to the old one at the end (both slots must be healthy)
+#       In two parts, when the router board is not free yet: first --image ... --install-only (needs no --router; the new
+#       software stays), later the cases with --back pico=OLDVERSION (goes back to it at the end)
 #       [--cases silent,healthy,...]  default: all, in the order of CASES       [--scale 0.2]  shorter waits, a trial run only
 #
 # PORT = /dev/serial/by-id/...; every board needs its console on the host. Result: DIR/verdict.txt (last line RESULT),
@@ -144,8 +146,10 @@ class Board:
 
     def repl(self):
         for n in range(4):
+            self._write(b"\x03")                # ONE only: several at once crash an ESP32-S3 whose program runs (DEV-462)
+            time.sleep(2)
             at = self.con.mark()
-            self._write(b"\x02\x03\x03")
+            self._write(b"\x02")                # leaves the raw REPL, or is the "any key" after a stopped program
             if self.con.wait(b">>> ", 4, at) is None:
                 self._write(b"\r")
                 if self.con.wait(b">>> ", 5, at) is None:
@@ -289,7 +293,16 @@ class Run:
         return False
 
     def router_start(self):
-        self.r.repl()
+        for n in range(3):
+            self.r.repl()
+            if "SAFE None" in self.r.ex("import supervisor as s; print('SAFE', s.runtime.safe_mode_reason if "
+                                        "'NONE' not in str(s.runtime.safe_mode_reason) else None)"):
+                break
+            self.note("the router board was in safe mode, restarted")
+            self.r.reset()
+            self.wait(20)
+        else:
+            raise Setup("the router board stays in safe mode")
         self.r.ex(ROUTER % {"ssid": self.ssid, "pw": self.pw})
 
     def router_up(self, what):
@@ -589,7 +602,9 @@ def go_back(run, b, version):
 def main():
     pair = lambda t: tuple(t.split("=", 1))
     a = argparse.ArgumentParser()
-    a.add_argument("--router", required=True)
+    a.add_argument("--router")
+    a.add_argument("--install-only", action="store_true")
+    a.add_argument("--back", type=pair, action="append", default=[])
     a.add_argument("--brain", type=pair, action="append", required=True)
     a.add_argument("--image", type=pair, action="append", default=[])
     a.add_argument("--out", required=True)
@@ -600,38 +615,44 @@ def main():
     if set(a.cases.split(",")) - set(CASES):
         sys.exit("cases: " + ",".join(CASES))
     os.makedirs(a.out, exist_ok=True)
-    missing = [p for p in [a.router] + [p for _, p in a.brain] if not os.path.exists(p)] + [
+    if not a.router and not a.install_only:
+        sys.exit("--router is missing")
+    if a.install_only:
+        a.router = None
+    missing = [p for p in ([a.router] if a.router else []) + [p for _, p in a.brain] if not os.path.exists(p)] + [
         f for _, f in a.image if not os.path.isfile(f)]
     if missing:
         sys.exit("RESULT SETUP not there: " + ", ".join(missing))
     boards = [Board(n, p, a.out) for n, p in a.brain]
-    router = Board("router", a.router, a.out)
+    router = Board("router", a.router, a.out) if a.router else None
     run = Run(router, boards, a.out, a.scale)
     signal.signal(signal.SIGTERM, lambda *x: setattr(run, "stop", True))
-    old, trouble = {}, None
+    old, trouble = dict(a.back), None
     try:
         for b in boards:
             if b.name in dict(a.image):
                 old[b.name] = install(run, b, dict(a.image)[b.name])
-        run.go(cases)
+        if router:
+            run.go(cases)
     except Setup as e:
         trouble = str(e)
     except Exception as e:
         trouble = "script error %r" % (e,)
     run.stop = False
-    for b in boards + [router]:                 # in every case: their own program, their own network
+    ends = boards + ([router] if router else [])
+    for b in ends:                              # in every case: their own program, their own network
         try:
             b.reset()
         except Exception as e:
             run.note("%s: NOT restarted (%s) - power it off and on" % (b.name, e))
     for b in boards:
-        if b.name in old:
+        if b.name in old and (router or trouble):    # --install-only: the new software stays for the cases
             try:
                 go_back(run, b, old[b.name])
             except Exception as e:
                 run.check(False, "%s: NOT back on %s (%s)" % (b.name, old[b.name], e))
     res = run.verdict(trouble)
-    for b in boards + [router]:
+    for b in ends:
         b.close()
     sys.exit(0 if res == "RESULT PASS" else 1)
 
