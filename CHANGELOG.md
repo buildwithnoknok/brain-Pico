@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Bench tools (no brain change) - 2026-12-27
+
+- DEV-444 - **`tools/image/bench_flash_image.sh` flashes one named Pico.** It took the first console and the first RP2350
+  drive it found. Now `PICO_SERIAL` names the board, with two Picos and no name it stops before touching either, and drive and
+  console come from that board's own USB connection. Host test `tools/test_dev444_flash_board.py`. Breaking: only on a host
+  with two Picos, and the script needs the repo's `tools/` folder around it.
+
 ## Image check (no brain change) - 2026-12-26
 
 - DEV-449 - the issue of a red image check says in its first words what happened: "A PUBLISHED IMAGE DIFFERS" (release, file,
