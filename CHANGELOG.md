@@ -4,6 +4,11 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## noknok_signed 1.0.3 - 2026-12-28
+
+- DEV-422 - the three public keys that noknok products and releases are signed with. Nothing changes on a brain yet: checking stays
+  off (`NOKNOK_REQUIRE_SIGNED = 0`). Breaking: no.
+
 ## Bench tools (no brain change) - 2026-12-27
 
 - DEV-444 - **`tools/image/bench_flash_image.sh` flashes one named Pico.** It took the first console and the first RP2350
