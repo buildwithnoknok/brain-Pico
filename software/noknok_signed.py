@@ -18,13 +18,12 @@
 import json
 import noknok as nk
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 
-# The three public keys, 64 hex digits each. EMPTY until the key session (DEV-401): with the switch
-# on and no key, every signature is refused. ROOT signs only keys.json, which replaces the other two.
-ROOT = ""
-PRODUCT = ""
-RELEASE = ""
+# The three public keys, 64 hex digits each, made in the key session (DEV-422). ROOT signs only keys.json, which replaces the other two.
+ROOT = "3ac8590896a9c39aaa7231c6921d2bce327db84c3762d71034f98267afd52463"
+PRODUCT = "0a4288f92eac581a062c44a95972566e719acdc0bfe344e9cdf7c4a8b3404421"
+RELEASE = "76a98e37062fcf734ce189440cde330691289d69b88340a6470f4d89c6b12839"
 
 KEYS_URL = "https://raw.githubusercontent.com/buildwithnoknok/Ecosystem/main/software/keys.json"
 KEYS_STORE = "sigkeys"          # {"seq", "product", "release"}; a factory reset keeps it
