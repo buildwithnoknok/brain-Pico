@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.62.0"   # 1.62.0 = DEV-470: set_event_hook() and Conductor.save_roles() removed, nothing used them; 1.61.1 = DEV-384: docstrings only; 1.61.0 = DEV-210: lost settings stay "lost" until a restore or a reset; keys touched since are remembered and a restore leaves them alone; 1.60.1 = DEV-359: asked again before a repeated 0xB0; DEV-210: no settings declared = "none", never "lost"; 1.60.0 = DEV-359: flash_protection(); a stage-1 is sent only to a module that says it is not read-protected; 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.63.0"   # 1.63.0 = DEV-479: Conductor.orphans(), may_reset: setup mode repairs addresses before the hotspot and keeps an accepted request; 1.62.0 = DEV-470: set_event_hook() and Conductor.save_roles() removed, nothing used them; 1.61.1 = DEV-384: docstrings only; 1.61.0 = DEV-210: lost settings stay "lost" until a restore or a reset; keys touched since are remembered and a restore leaves them alone; 1.60.1 = DEV-359: asked again before a repeated 0xB0; DEV-210: no settings declared = "none", never "lost"; 1.60.0 = DEV-359: flash_protection(); a stage-1 is sent only to a module that says it is not read-protected; 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -327,6 +327,7 @@ def set_service_hook(fn):
     _service_hook = fn
 
 search_hook = None      # DEV-398: called between the steps of an I2C search (setup mode serves the app)
+may_reset = None        # DEV-479: fn() -> False = the search must not hard-reset now (setup data accepted, the join ends with a reset)
 
 def _service():
     if _service_hook is not None:
@@ -2010,6 +2011,15 @@ class Conductor:
         finally:
             bus.unlock()
 
+    def orphans(self):
+        """DEV-479: True when a noknok module sits on an address although the brain knows no module at
+        all (brain wiped, modules still powered). enumerate() then restarts it, and with a PicoHub ends
+        in a hard reset. Quick: one scan per bus, 0xB1 only where something answers."""
+        if self._state_map() or not self._init_i2c():
+            return False
+        return any(self.read_version(a, bus)[0] == self.PROTOCOL_VERSION
+                   for _, bus in self._buses() for a in self._scan(bus) if 0x08 <= a <= 0x77)
+
     def _write(self, addr, data, i2c=None):
         bus = i2c if i2c is not None else self.i2c
         if bus is None:
@@ -3185,7 +3195,7 @@ class Conductor:
                     # uses (DEV-119), send it through the bootloader round trip; its
                     # app restarts at 0x7F and the sweep below adopts it with UID +
                     # type. Only on a brain with NO saved modules (wiped / new): there
-                    # a foreign board gets at most ONE 0xB1 probe per boot (a register
+                    # a foreign board gets at most TWO 0xB1 probes per boot (setup mode: orphans() too; a register
                     # pointer write; it never answers 0x01 so it gets nothing else).
                     # A brain with saved modules never writes to unknown addresses.
                     if (not known and self.read_version(a, bus)[0] == self.PROTOCOL_VERSION
@@ -3355,9 +3365,13 @@ class Conductor:
                 _print("  [enum] address repair did not restart the PicoHub (reset cause "
                        "power_on): USB stayed powered, no hard reset (DEV-407)")
             else:
-                _event("[MODULE] the PicoHub restarted during enumeration - hard reset for a "
-                       "fresh USB host")
-                hard_reset()
+                if may_reset is not None and not may_reset():
+                    _event("[MODULE] the PicoHub restarted during enumeration - setup data is "
+                           "waiting, the hard reset comes after the WiFi join")
+                else:
+                    _event("[MODULE] the PicoHub restarted during enumeration - hard reset for a "
+                           "fresh USB host")
+                    hard_reset()
         self._roundtrips = 0
 
         # ── Summary ───────────────────────────────────────────────────────────

@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.131, noknok 1.63.0 - 2026-12-28
+
+- DEV-479 - after a wipe with modules that stayed powered, the setup hotspot opened, closed again after 10 to 15 s (the brain restarted for its
+  PicoHub) and opened a second time. The addresses are now repaired, and the restart done, before the hotspot opens. Setup data once accepted
+  is kept: no restart of the brain's own before the WiFi join, and `reboot` answers `setup_running` in that time. Breaking: no.
+
 ## code.py 0.130, noknok_signed 1.0.3 - 2026-12-28
 
 - DEV-422 - the three public keys that noknok products and releases are signed with. Nothing changes on a brain yet: checking stays

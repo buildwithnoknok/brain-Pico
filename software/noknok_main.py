@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.131 (Sue): DEV-479 - a wiped brain with modules that are still powered repairs their addresses (and restarts, if a PicoHub
+#   is there) BEFORE the setup hotspot opens; setup data once accepted is never lost to a restart of our own.
 # v0.130 (Sue): test candidate - 0.129 plus the three public signing keys (DEV-422, noknok_signed 1.0.3). Checking stays off.
 # v0.129 (Sue): test candidate - DEV-465, DEV-384, DEV-470 (both packages), DEV-462. DEV-470: the old setup calls /roles/detect and
 #   /roles/save are gone (the app uses /roles/assign); more parts of CircuitPython no noknok brain uses are out of the image.
@@ -767,7 +769,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.130"
+CODE_VERSION = "0.131"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2131,6 +2133,8 @@ def _h_reboot(args, msg):
     """Reply first, reset after the response has gone out (deferred).
     args.radio_off (bool, default true): false = plain reset with the radio
     still up - only for the DEV-179 bench A/B, the app never sends it."""
+    if _in_setup() and pending["ready"]:     # DEV-479: the accepted data is not saved yet
+        return {"ok": False, "error": "setup_running", "detail": "WiFi data accepted, the join comes first"}
     radio_off = args.get("radio_off", True) is not False
     log("[rpc] reboot requested by the app" + ("" if radio_off else " (radio left on)"))
     def _reboot():
@@ -2801,16 +2805,35 @@ def _start_ble_setup():
 _search = None                   # None = not started, "searching", "done", "failed"
 _search_due = True
 
+def _repair_before_setup():
+    """DEV-479: a wiped brain whose modules kept their addresses has to restart them, and itself
+    when a PicoHub is among them. Do it before the hotspot opens: a phone that joined at once was
+    thrown off. Nothing to repair (the usual case) = one quick look. Never stops the setup."""
+    c = None
+    try:
+        c = nk.Conductor()
+        if c.orphans():
+            log("[ap] modules from before the wipe: repairing their addresses before the hotspot opens")
+            c.enumerate()                # with a PicoHub this ends in a hard reset
+    except Exception as e:
+        log(f"[ap] address check skipped ({e!r})")
+    if c is not None:
+        try:
+            c.deinit()
+        except Exception:
+            pass
+
 def _setup_search():
     global _search, _search_due
     _search_due, _search = False, "searching"
     nk.clear_active_set()                    # a full search, not only for the modules seen before
     _release_conductor()
     nk.search_hook = _serve_setup
+    nk.may_reset = lambda: not pending["ready"]      # DEV-479: accepted data must not get lost
     try:
         c = get_conductor(own_search=True)
     finally:
-        nk.search_hook = None
+        nk.search_hook = nk.may_reset = None
     _search = "failed" if c is None else "done"
 
 def _h_setup_search(args, msg):
@@ -2848,7 +2871,7 @@ def _poll_ble():
         if type(e).__name__ == "BluetoothError":
             if _ble_err_since is None:
                 _ble_err_since = now
-            elif now - _ble_err_since > BLE_DEAD_RESET_S:
+            elif now - _ble_err_since > BLE_DEAD_RESET_S and not pending["ready"]:   # DEV-479
                 event("[BLE] stack dead for %d s - reset" % BLE_DEAD_RESET_S)
                 nk.hard_reset()
 
@@ -2893,6 +2916,7 @@ def run_ap_provisioning(retry_s=None):
     """
     _free_tls_room()                     # DEV-331: TLS / product get the block
     _rewifi_off()                        # DEV-418: this is the real setup
+    _repair_before_setup()               # DEV-479: its restart comes before the hotspot
     global _hotspot_up                   # DEV-324 (after the line above: test_dev331 checks it is first)
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
@@ -2937,7 +2961,7 @@ def run_ap_provisioning(retry_s=None):
             if now - last_beat > 5:
                 log("[ap] waiting for setup… (server alive)")
                 last_beat = now
-            if retry_s and now - max(opened, rpc.last_request()) > retry_s \
+            if retry_s and not pending["ready"] and now - max(opened, rpc.last_request()) > retry_s \
                     and not wifi.radio.stations_ap:
                 log("[ap] nobody is setting up - restarting to try the saved WiFi again")
                 nk.hard_reset()
