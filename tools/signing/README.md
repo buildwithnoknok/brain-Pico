@@ -47,14 +47,14 @@ GitHub can serve an old copy of a file for about 5 minutes after a push. A brain
 
 `ci_verify.py` runs the brain's own check (`noknok_signed.py`) with the public keys in that file.
 
-| Found | `--mode report` (today) | `--mode required` |
+| Found | `--mode report` | `--mode required` (today) |
 |---|---|---|
 | signature missing | warning | error |
 | signature wrong, damaged, for another kind of file, or from an unknown key | error | error |
 | a listed file does not match its manifest; a `.sig` without its file | error | error |
 
-The mode is one line in the `signatures.yml` workflow of poc and of Ecosystem. It changes to `required` when every catalog
-product is signed with the real key.
+The mode is one line in the `signatures.yml` workflow of poc and of Ecosystem. It is `required` since
+28 Dec 2026, when every catalog product was signed with the real key.
 
 Host test of both tools: `python tools/test_dev401_catalog.py`.
 
