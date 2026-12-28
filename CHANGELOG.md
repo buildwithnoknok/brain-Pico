@@ -4,6 +4,11 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.130, noknok_signed 1.0.3 - 2026-12-28
+
+- DEV-422 - the three public keys that noknok products and releases are signed with. Nothing changes on a brain yet: checking stays
+  off (`NOKNOK_REQUIRE_SIGNED = 0`). Otherwise the same as 0.129. Breaking: no.
+
 ## code.py 0.129, noknok 1.62.0, noknok_install 1.6.3, noknok_fetch 1.5.1 - 2026-12-27
 
 - Test candidate: DEV-465, DEV-384, DEV-470 and DEV-462 together in one version (their entries: here and 0.126, 0.128, noknok 1.61.1).

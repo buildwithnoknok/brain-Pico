@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.130 (Sue): test candidate - 0.129 plus the three public signing keys (DEV-422, noknok_signed 1.0.3). Checking stays off.
 # v0.129 (Sue): test candidate - DEV-465, DEV-384, DEV-470 (both packages), DEV-462. DEV-470: the old setup calls /roles/detect and
 #   /roles/save are gone (the app uses /roles/assign); more parts of CircuitPython no noknok brain uses are out of the image.
 # v0.128 (Sue): DEV-470 - Pico 2 W image about 190 KB smaller: parts of CircuitPython no noknok brain uses are out. No change in this file.
@@ -766,7 +767,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.129"
+CODE_VERSION = "0.130"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
