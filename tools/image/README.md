@@ -383,8 +383,8 @@ real update over WiFi).
 
 ## Pico 2 W image with two slots (DEV-223)
 
-**Status: builds in CI, not yet proven on hardware. Do not publish it before the bench tests below have passed.**
-The published images above stay the ones to use until then.
+**Status: published since 0.131 (28 Dec 2026).** Proven on hardware: first setup after `-wipe`, updates over WiFi, power cuts. Not yet run on a brain:
+the recovery image over the published 0.78 image, and the way back with `flash_nuke.uf2`.
 
 Same idea as on the ESP32-S3: the noknok program is inside the image, there are two slots, and an update goes into the
 spare one. The boot ROM of the RP2350 does the fallback ("try before you buy"): a new image starts exactly once, and

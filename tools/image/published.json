@@ -1,7 +1,29 @@
 {
  "format": 1,
- "note": "Brain images of releases that belong to no noknok release record. check_images.py compares them with GitHub every day. 0.78: from our own build. 0.73 and 0.56: read from GitHub on 24 Dec 2026 (files unchanged since they were published).",
+ "note": "Brain images of releases that belong to no noknok release record. check_images.py compares them with GitHub every day. 0.131: from CI run 52310558886. 0.78: from our own build. 0.73 and 0.56: read from GitHub on 24 Dec 2026 (files unchanged since they were published).",
  "downloads": [
+  {
+   "platform": "pico2w",
+   "version": "0.131",
+   "tag": "brain-0.131",
+   "files": [
+    "noknok-brain-pico2w-0.131-wipe.uf2",
+    "noknok-brain-wipe.uf2"
+   ],
+   "size": 2574848,
+   "sha256": "3d1b900d8506a878a81f40e4973fda0b82a916e5a8a730f2998ccc9b2c3203c4"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.131",
+   "tag": "brain-0.131",
+   "files": [
+    "noknok-brain-pico2w-0.131.uf2",
+    "noknok-brain-recovery.uf2"
+   ],
+   "size": 2558464,
+   "sha256": "49f7c6f28abc994506cab4f3c6d48ed13e50111784bcb7be17976d18b11909b1"
+  },
   {
    "platform": "pico2w",
    "version": "0.78",
