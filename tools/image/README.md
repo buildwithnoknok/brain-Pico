@@ -383,8 +383,8 @@ real update over WiFi).
 
 ## Pico 2 W image with two slots (DEV-223)
 
-**Status: published since 0.131 (28 Dec 2026).** Proven on hardware: first setup after `-wipe`, updates over WiFi, power cuts. Not yet run on a brain:
-the recovery image over the published 0.78 image, and the way back with `flash_nuke.uf2`.
+**Status: published since 0.131 (28 Dec 2026).** Proven on hardware: first setup after `-wipe`, updates over WiFi, power cuts. The recovery image kept
+WiFi over 0.99.1 (same memory layout as 0.78). Not yet run on a brain: from the published 0.78 image itself, and the way back with `flash_nuke.uf2`.
 
 Same idea as on the ESP32-S3: the noknok program is inside the image, there are two slots, and an update goes into the
 spare one. The boot ROM of the RP2350 does the fallback ("try before you buy"): a new image starts exactly once, and
@@ -409,7 +409,10 @@ unless it confirms itself the next restart is the old one again.
   outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.
 - The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
 
-Image size at code.py 0.100: **1,781,268 bytes, 119,276 bytes of the slot free** (the build fails below 100 KB).
+Image size at code.py 0.129: **1,248,760 bytes, 651,784 bytes of the slot free** (the build fails below 100 KB). At 0.126 it was 1,797,284 bytes
+with 103,260 free; DEV-470 took out what no noknok brain uses (`NOKNOK_OFF` in `tools/cpbuild/boards/noknok_pico2w/mpconfigboard.mk`, and the
+`adafruit_ble` library in `freeze_set.py`). The brain's own data in RAM went from 85,100 to 71,240 bytes, so Python has about 13 KB more.
+Keep the 100 KB: CircuitPython alone grew by about 69,000 bytes within version 10, and the slot size of a sold brain never changes.
 
 ```
 tools/cpbuild/build_pico.sh WORKDIR        # CircuitPython 11.0.0 + our patches + the program; WORKDIR/out

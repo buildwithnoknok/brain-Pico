@@ -156,8 +156,8 @@ power_cut()
 check("after a power cut: not valid until internet or app", not nk.time_valid() and call("hello")["time"]["valid"] is False)
 
 src = open(os.path.join(HERE, "..", "software", "noknok_main.py"), encoding="utf-8").read()
-fn = src.split("def sync_time_ntp", 1)[1].split("\ndef ", 1)[0]
-check("sync_time_ntp marks the date valid (source ntp)", 'nk.set_time_source("ntp")' in fn)
+fn = src.split("def _ntp_result", 1)[1].split("\ndef ", 1)[0]
+check("_ntp_result marks the date valid (source ntp)", 'nk.set_time_source("ntp")' in fn)
 
 print("update orders wait for a valid date")
 restarts.clear()
@@ -246,7 +246,7 @@ radio.ipv4_address = "192.168.8.134"
 check("connected with an address is up", rpc._radio_up() is True)
 
 print("After the join: an NTP timeout does not mark the update check due")
-nm.sync_time_ntp = lambda *a, **k: None          # NTP did not answer: _rtc_synced stays as it is
+nm.ntp_start = lambda done, force=False: done(nm._rtc_synced)     # DEV-465: the lookup ends at once, here
 nm._mdns_wanted = lambda: False
 class _Pool:
     def SocketPool(self, *a): return None

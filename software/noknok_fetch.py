@@ -18,27 +18,8 @@ import json
 import os
 import noknok as nk
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"   # 1.5.1 = DEV-470: largest_free_block() moved to tools/bench/dev324_mem_probe.py
 
-
-def largest_free_block(limit=65536):
-    """Size of the largest bytearray the heap can hand out right now (binary search,
-    every probe freed again). Diagnostics only (DEV-205: a 16 KB `resp.content`
-    failed on a fragmented heap although gc.mem_free() was far larger). Bench tools only:
-    never call it while a network connection is open (DEV-382, CircuitPython 11 grows
-    the heap for the probes and the WiFi/TLS stack stalls)."""
-    import gc
-    gc.collect()
-    lo, hi = 0, min(limit, gc.mem_free())
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        try:
-            b = bytearray(mid)
-            del b
-            lo = mid
-        except MemoryError:
-            hi = mid - 1
-    return lo
 
 def _crc32_update(data, crc=0):
     """Running zlib CRC32 (same value as module_flasher.crc32 over the whole image)."""

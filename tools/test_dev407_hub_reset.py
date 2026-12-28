@@ -8,6 +8,8 @@
 #   hub shared - LED Button + PicoHub share an address: both restart -> hard reset.
 #   unreadable - PicoHub status read fails after a repair: hard reset (safe side).
 #   blank      - an all-zero status (passes the CRC) after a repair: hard reset (safe side).
+#   waiting    - setup data was accepted (may_reset says no): no hard reset (DEV-479).
+#   wiped      - modules kept their addresses, brain knows none: orphans() says so beforehand (DEV-479).
 #   normal     - no repair: no hard reset.
 # Harness: the DEV-388 bus simulator (test_dev388_shared_address.py).
 # Run from the repo root:   python -I tools/test_dev407_hub_reset.py
@@ -202,5 +204,32 @@ for learned in (False, True):
     s, r = run("blank: all-zero status after a repair", ("led", "buz", "hub"), ["shared"], learned)
     BLANK[:] = []
     check("hard reset (safe side)", r == 1, r)
+    noknok.may_reset = lambda: False
+    s, r = run("waiting: setup data accepted, hub shared", ("led", "hub", "buz"), ["shared"], learned)
+    noknok.may_reset = None
+    check("PicoHub restarted, no hard reset", s[2] > 0 and r == 0, (s, r))
+
+print("wiped brain, modules still powered")
+c = C()
+check("known modules: no orphans", c.orphans() is False)
+c.deinit()
+mc.nvm[:] = bytearray(4096)
+noknok._store = noknok._handover = None
+RESETS[:] = []
+c = C()
+check("orphans() sees them, changes nothing", c.orphans() is True and not RESETS and all(m.addr for m in MODS))
+c.enumerate()
+check("the repair ends in one hard reset", len(RESETS) == 1, RESETS)
+c.deinit()
+noknok._store = None
+RESETS[:] = []
+c = C()
+check("next start: no orphans, no second reset", c.orphans() is False and c.enumerate() == 3 and not RESETS, RESETS)
+c.deinit()
+mc.nvm[:] = bytearray(4096)
+noknok._store = None
+for m in MODS:
+    m.addr = None
+check("new modules (no address yet): no orphans", C().orphans() is False)
 print("\n%s" % ("ALL PASS" if not fails else "%d FAILED" % fails))
 sys.exit(1 if fails else 0)

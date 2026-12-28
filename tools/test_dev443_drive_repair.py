@@ -258,7 +258,7 @@ nk.env = lambda k, default=None: fs.getenv(k, default)
 BOOT = compile(open(os.path.join(SW, "boot.py"), encoding="utf-8").read(), "boot.py", "exec")
 log = []
 env.update(log=log.append, event=log.append, _release_conductor=lambda: None, time=types.SimpleNamespace(sleep=lambda s: None),
-           os=fs, open=fs.open, sec=types.SimpleNamespace(opened=lambda s: s, is_plain=lambda s: False))
+           os=fs, open=fs.open, sec=types.SimpleNamespace(seal=lambda t: t, unseal=lambda t: t, opened=lambda s: s, is_plain=lambda s: False))
 for m in (nk, ni):
     m.os, m.open = fs, fs.open
 

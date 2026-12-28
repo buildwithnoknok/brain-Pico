@@ -53,6 +53,13 @@ class ADS1115(ThirdPartyModule):
                 and conf[1] == self.CONF_LO)
 
     def read(self):
+        """The four inputs in volts: {"a0": 1.2345, "a1": ..., "a2": ..., "a3": ...}, or None if the board does not
+        answer. Each call collects one input and starts the next, so a new value of all four takes four calls or
+        more; an input not measured yet is None. Call it in every loop pass.
+
+            v = c.ads1115[0].read()
+            if v is not None and v["a0"] is not None:
+                print(v["a0"])"""
         if not self._check():
             return None
         conf = self._read_reg(self.REG_CONF, 2)
@@ -71,6 +78,9 @@ class ADS1115(ThirdPartyModule):
         return {"a%d" % i: v for i, v in enumerate(self.values)}
 
     def voltage(self, ch):
+        """Last measured voltage of one input in volts, `ch` = 0 to 3. Does one read() first, which measures the
+        inputs in turn: the value is up to four calls old. None if this input was not measured yet or the board does
+        not answer. Another `ch` raises IndexError."""
         self.read()
         return self.values[ch] if not self._lost else None
 

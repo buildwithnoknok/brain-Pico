@@ -16,6 +16,8 @@
 #   other  safe mode asked for by the program                -> the same (the marks of other reasons still work)
 #   That no mark is saved in the first second is proven without hardware (tools/test_safe_mode_mark.py + the check of
 #   the finished image in the workflow), with real resets by "hand".
+#   dip (and the 2 minutes of watching after it) needs CircuitPython's memorymap. ESP32-S3 images from code.py 0.129 on do not have it
+#   (DEV-470): there the script runs plain and other, and says that dip did not run. For dip use an image up to 0.128, for example 0.125.
 # hand = a person makes the resets, the script says when and reads the result. Also for a Pico 2 W.
 #
 # How the second reset is made: no program runs in the first second, so nothing on the serial line can reset
@@ -50,8 +52,11 @@ STORE0, STORE6 = 0x60008050, 0x600080C8     # RTC_CNTL_STORE0_REG, RTC_CNTL_STOR
 ASK = """import sys, supervisor, microcontroller, struct
 w = "-"
 if sys.platform == "Espressif":
-    import memorymap
-    w = "%%08x" %% struct.unpack("<I", memorymap.AddressRange(start=%d, length=4)[0:4])[0]
+    try:
+        import memorymap
+        w = "%%08x" %% struct.unpack("<I", memorymap.AddressRange(start=%d, length=4)[0:4])[0]
+    except ImportError:
+        w = "unreadable"
 print("ST", supervisor.runtime.safe_mode_reason, microcontroller.cpu.reset_reason, w, microcontroller.nvm[6])
 """ % STORE0
 
@@ -141,6 +146,12 @@ def main():
         cases[1] = ("other", "import microcontroller\nmicrocontroller.on_next_reset(microcontroller.RunMode.SAFE_MODE)\n")
     p = Pico()
     print("found:", state(p))
+    can_poke = "MAP yes" in run(p, "try:\n    import memorymap\n    print('MAP yes')\nexcept ImportError:\n    print('MAP no')\n")
+    if not can_poke:
+        if not fixed:
+            raise SystemExit("RESULT SETUP: this image has no memorymap (ESP32-S3 from 0.129 on). Without 'fixed' the script needs an older image.")
+        cases = [c for c in cases if c[0] != "dip"]
+        print("no memorymap in this image: dip and dark are NOT RUN")
     nvm = re.search(r"NVM ([0-9a-f]+)", run(p, "import microcontroller, binascii\n"
                     "print('NVM', binascii.hexlify(microcontroller.nvm[0:64]).decode())\n")).group(1)
     count = {}
@@ -163,13 +174,14 @@ def main():
                 sm_text[case] = sm_text.get(case, 0) + (1 if ran else 0)
                 if got[0] != "NONE":                       # out of safe mode the same way a person would
                     reset(p, "", 4)
-        reset(p, "import microcontroller\nmicrocontroller.nvm[6] = 0xA0\n"
-              + mark + poke(STORE6, DIP), 0.1)
-        text = listen(p, 126)
-        back = re.search(r"code\.py output|noknok_main|Connect", text)
-        got = state(p)
-        print("dark: 120 s after one dip: %s, still %s" % ("came back" if back else "nothing started", got[0]))
-        count["dark"] = {got[0]: 1}
+        if can_poke:
+            reset(p, "import microcontroller\nmicrocontroller.nvm[6] = 0xA0\n"
+                  + mark + poke(STORE6, DIP), 0.1)
+            text = listen(p, 126)
+            back = re.search(r"code\.py output|noknok_main|Connect", text)
+            got = state(p)
+            print("dark: 120 s after one dip: %s, still %s" % ("came back" if back else "nothing started", got[0]))
+            count["dark"] = {got[0]: 1}
     finally:
         try:
             state(p)
@@ -180,11 +192,13 @@ def main():
         except Exception as e:                             # noqa: BLE001
             print("RESTORE FAILED: %r - nvm[0:64] was %s" % (e, nvm))
     if fixed:
-        good = (all(set(count.get(c, {})) == {"NONE"} for c in ("plain", "dip", "other", "dark")) and back
-                and sm_text.get("dip") == tries and sm_text.get("other") == tries and sm_text.get("plain") == 0)
-        print("VERDICT", "PASS" if good else "FAIL")
+        names = [c for c, _ in cases] + (["dark"] if can_poke else [])
+        good = (all(set(count.get(c, {})) == {"NONE"} for c in names) and (back or not can_poke)
+                and all(sm_text.get(c) == (0 if c == "plain" else tries) for c in names if c != "dark"))
+        print("VERDICT", "PASS" if good else "FAIL", "" if can_poke else "for plain and other only; NOT RUN: dip, dark (no memorymap in this image)")
     print("RESULT", "; ".join("%s: %s" % (c, ", ".join("%s %d" % kv for kv in v.items()))
                               for c, v in count.items()), "| safemode.py ran in tries:", sm_text)
 
 
-main()
+if __name__ == "__main__":
+    main()

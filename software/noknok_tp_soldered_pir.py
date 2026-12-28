@@ -41,12 +41,18 @@ class SolderedPIR(ThirdPartyModule):
 
     @property
     def motion(self):
+        """True while the sensor reports movement and for the hold time after it (set_hold()), else False. None if the
+        board does not answer (`if` treats that like no movement).
+
+            if c.soldered_pir[0].motion:
+                c.buzzer[0].play(880, 100)"""
         if not self._check():
             return None
         b = bytearray(1)
         return bool(b[0]) if self._xfer(None, b) else None
 
     def read(self):
+        """{"motion": True or False}, or None if the board does not answer."""
         m = self.motion
         return None if m is None else {"motion": m}
 

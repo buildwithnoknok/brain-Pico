@@ -1,6 +1,36 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.131 (Sue): DEV-479 - a wiped brain with modules that are still powered repairs their addresses (and restarts, if a PicoHub
+#   is there) BEFORE the setup hotspot opens; setup data once accepted is never lost to a restart of our own.
+# v0.130 (Sue): test candidate - 0.129 plus the three public signing keys (DEV-422, noknok_signed 1.0.3). Checking stays off.
+# v0.129 (Sue): test candidate - DEV-465, DEV-384, DEV-470 (both packages), DEV-462. DEV-470: the old setup calls /roles/detect and
+#   /roles/save are gone (the app uses /roles/assign); more parts of CircuitPython no noknok brain uses are out of the image.
+# v0.128 (Sue): DEV-470 - Pico 2 W image about 190 KB smaller: parts of CircuitPython no noknok brain uses are out. No change in this file.
+# v0.126 (Sue): DEV-465 - the product no longer stands still (27 s) while the brain looks for internet time: noknok_ntp asks
+#   in small steps (ntp_start / _ntp_tick), again every 5 min until it has the time. The boot waits 6 s at most.
+# v0.125 (Sue): test candidate - 0.113 to 0.124 together on main; no other change.
+# v0.124 (Sam): DEV-458 - brain update: a download that breaks off goes on in the same start, up to 3 tries, with a new WiFi
+#   join when the router is silent; the reason in words (noknok_image_step 1.2.0).
+# v0.123.1 (Sue): DEV-457 review - the copy of the paired phones is made before the start markers are written.
+# v0.123 (Sue): DEV-457 - the paired phones have a second, encrypted copy in wifi.json: a power cut that empties the Store no longer unpairs them.
+# v0.122 (Sue): DEV-454 - no product and three failed joins, but the saved WiFi is in range: up to 5 more joins before the hotspot opens.
+# v0.121 (Sue): DEV-210 - lost settings stay lost until a restore or a reset; a restore leaves keys touched since alone (`kept`).
+# v0.120 (Sue): review DEV-210 - a restore before the product declared its settings is "rejected" (try again), not "not_lost".
+# v0.119 (Sue): DEV-210 / DEV-217 - settings.get / set / reset also reply origin, epoch, gen; settings.set `restore: true`
+#   is applied only while the settings are lost.
+# v0.118 (Sue): DEV-359 - a read-protected module that needs a newer bootloader raises alert E11 (once per version).
+# v0.117 (Sue): DEV-359 - a bootloader (stage-1) update goes only to a module whose app says that its flash is
+#   not read-protected (0xB5, noknok 1.60). Protected or unknown = not sent; app updates as before.
+# v0.116 (Sue): DEV-452 - the crash record names missing third-party boards too, and a type once per missing piece.
+# v0.115 (Sue): DEV-210 - `settings` {origin, epoch, gen, seq} in hello and status: the app sees when a power cut during a
+#   save wiped the settings (noknok 1.59).
+# v0.114 (Sue): DEV-453 - ESP32-S3: after a failed setup try the hotspot gives the phone an address again (_stop_ap() stops
+#   the address service by hand only on the Pico).
+# v0.113 (Sue): DEV-387 review (Bob) - an NTP answer counts as a working link (rpc.link_alive), so do the product's fetches
+#   (noknok_feeds 0.3.2); a router that does not answer pings costs no lost work after a join and no endless rejoins.
+# v0.112 (Sue): DEV-387 / DEV-238 - a WiFi link that says "connected" but passes no traffic is noticed by the router pings,
+#   left and joined again (noknok_rpc 0.10.0 _check_deaf); a [WIFI] event says so, `link.dead` counts it.
 # v0.112 (Sam): DEV-447 - ESP32-S3 image: a wrong WiFi password is reported as such again when the join's time limit ends
 #   during a retry (patch espressif/0001); no change in this file.
 # v0.111 (Sam): DEV-448 - Pico 2 W image: CircuitPython's own fix for joins that fail after a wrong password (patches
@@ -739,7 +769,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.112"
+CODE_VERSION = "0.131"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -902,33 +932,77 @@ def events():
     """The audit history, oldest first (what DEV-36 shows the customer)."""
     return list(nk.store().get(EVENTS_KEY) or [])
 
-def sync_time_ntp(pool, timeout=None, force=False):
-    """One-time NTP sync to set the RTC so logs get wall-clock timestamps.
-    Best-effort: any failure (no adafruit_ntp.mpy, no internet, DNS) is swallowed
-    and we simply keep uptime-only logging. Call this AFTER a WiFi connect.
-    `pool` is a socketpool from the radio (reuse the existing one). `timeout`
-    (s) bounds the wait for the reply when a product is already running.
-    `force` re-syncs a clock that is already set (DEV-296: noknok_clock's periodic
-    re-sync). Returns True when the RTC is set."""
+def _ntp_lookup():
+    import noknok_ntp
+    return noknok_ntp.Lookup(socketpool.SocketPool(wifi.radio), wifi.radio.ipv4_dns)
+
+def _ntp_result(utc, look):
+    """Set the RTC from a finished lookup (`utc` False = no time). Returns True when it is set."""
     global _rtc_synced, _rtc_synced_at
-    if _rtc_synced and not force:
-        return True
-    try:
-        import rtc
-        import adafruit_ntp
-        # tz_offset stays 0 -> UTC. Keeps it simple; uptime gives relative timing.
-        kw = {"socket_timeout": timeout} if timeout else {}
-        ntp = adafruit_ntp.NTP(pool, tz_offset=0, cache_seconds=3600, **kw)
-        rtc.RTC().datetime = ntp.datetime
-        _rtc_synced_at = time.monotonic()
-        nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
-        if not _rtc_synced:
-            log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
-        _rtc_synced = True
-        return True
-    except Exception as e:
-        log(f"[ntp] sync skipped ({e}) — keeping the clock as it is")
+    sys.modules.pop("noknok_ntp", None)      # ADR-016: loaded only while it is used
+    if not utc:
+        log("[ntp] sync skipped (%s) — keeping the clock as it is" % (look.why if look else "no lookup"))
         return False
+    import rtc
+    rtc.RTC().datetime = time.localtime(utc)     # UTC; uptime gives relative timing
+    _rtc_synced_at = time.monotonic()
+    rpc.link_alive()                 # DEV-387
+    nk.set_time_source("ntp")        # DEV-399: the date is valid on every brain
+    if not _rtc_synced:
+        log("[ntp] RTC synced (UTC) — wall-clock timestamps now enabled")
+    _rtc_synced = True
+    return True
+
+def sync_time_ntp(timeout=6):
+    """Internet time, waiting for it: only for the boot, while no product runs. Best-effort: at most
+    `timeout` seconds, any failure keeps uptime-only logging. Returns True when the RTC is set."""
+    if _rtc_synced:
+        return True
+    look, utc = None, None
+    try:
+        look = _ntp_lookup()
+        end = time.monotonic() + timeout
+        while utc is None and time.monotonic() < end:
+            utc = look.step()
+            time.sleep(0.02)
+        look.close()
+        return _ntp_result(utc, look)
+    except Exception as e:
+        log(f"[ntp] sync skipped ({e!r}) — keeping the clock as it is")
+        return False
+
+NTP_RETRY_S = 300       # a running product without the time: ask again this often while the WiFi is up
+_ntp_job = None         # [lookup, [done, ...]] while one runs
+_ntp_retry_at = None
+
+def ntp_start(done, force=False):
+    """DEV-465: internet time while a product runs. Returns at once; _service() does the steps and
+    calls done(True / False) at the end. `force` asks again although the clock is set (noknok_clock)."""
+    global _ntp_job
+    if _rtc_synced and not force:
+        done(True)
+    elif _ntp_job is not None:
+        _ntp_job[1].append(done)
+    else:
+        _ntp_job = [_ntp_lookup(), [done]]
+
+def _ntp_tick():
+    """One step of a running lookup, or the next one when its time has come. Never waits."""
+    global _ntp_job, _ntp_retry_at
+    if _ntp_job is None:
+        if _ntp_retry_at is not None and time.monotonic() >= _ntp_retry_at:
+            _ntp_retry_at = None
+            if wifi.radio.connected:         # else _after_join() asks at the next join
+                ntp_start(_after_ntp)
+        return
+    look, dones = _ntp_job
+    utc = look.step()
+    if utc is None:
+        return
+    _ntp_job = None
+    ok = _ntp_result(utc, look)
+    for done in dones:
+        done(ok)
 
 LOG_MAX_BYTES = 32000  # cap so the log can't fill the Pico flash (~32 KB)
 
@@ -1309,17 +1383,21 @@ def load_wifi_credentials():
     If only the Store copy survived a bad power cut, the file is rewritten
     from it so the next boot is normal — a setup-class write, once.
     DEV-398: saved with the password encrypted (noknok_secret), returned readable. A plain
-    one (older brain software) is converted here."""
+    one (older brain software) is converted here.
+    DEV-457: the file also holds a copy of the paired phones, see _pair_back()."""
     global _seal_tried, _legacy_checked
     if not _legacy_checked:                  # a power cut between saving and the delete below
         _legacy_checked = True
         new = nk.read_json(WIFI_CREDENTIALS_FILE)
         if isinstance(new, dict) and new.get("ssid") and nk.read_json(_LEGACY_WIFI_FILE):
             nk.remove(_LEGACY_WIFI_FILE)
+    _pair_back()
     for path in (WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE, None):
         saved = nk.read_json(path) if path else nk.store().get(WIFI_STORE_KEY)
         if not isinstance(saved, dict) or not saved.get("ssid"):
             continue
+        saved = dict(saved)
+        saved.pop(PAIR_FIELD, None)          # stays in the file, see _pair_back()
         creds = sec.opened(saved)
         if creds is None:
             log("[storage] saved WiFi password is damaged or from another brain - not used")
@@ -1330,13 +1408,70 @@ def load_wifi_credentials():
                 _save_sealed(creds)
         elif path is None:
             log("[storage] wifi.json missing — restored from the Store copy")
-            nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
+            _write_creds(saved)
         else:                                # DEV-196: back-fill a missing copy (no-op if equal)
             _store_creds(saved)
         return creds
     return None
 
-_seal_tried = _legacy_checked = False
+_seal_tried = _legacy_checked = _pair_checked = False
+
+# DEV-457: the paired phones live in the Store, and on a Pico a power cut during any save empties the
+# whole Store. So wifi.json carries a second copy, encrypted like the password. In the SAME file on
+# purpose: the WiFi data and the phones then stay together or go together (a factory reset deletes the
+# file), and a brain that is back on the WiFi always knows its phones. The Store wins when both exist.
+PAIR_STORE_KEY = "pair"                      # = noknok_pair.STORE_KEY
+PAIR_FIELD     = "phones"                    # in wifi.json only, never in the Store's WiFi copy
+
+def _open_phones(sealed):
+    """The paired phones from the file's copy, or None (no copy, damaged, from another brain)."""
+    if not sealed:
+        return None
+    try:
+        rec = json.loads(sec.unseal(sealed))
+        return rec if isinstance(rec, dict) and rec.get("p") else None
+    except (ValueError, TypeError):
+        return None
+
+def _write_creds(saved):
+    """wifi.json: the WiFi data plus the phones the Store has now."""
+    out = dict(saved)
+    out.pop(PAIR_FIELD, None)
+    rec = nk.store().get(PAIR_STORE_KEY)
+    if rec:
+        out[PAIR_FIELD] = sec.seal(json.dumps(rec))
+    if not nk.write_json_atomic(WIFI_CREDENTIALS_FILE, out):
+        return False
+    nk.remove(_LEGACY_WIFI_FILE)             # it may still hold the password in plain text
+    return True
+
+def _pair_back():
+    """Once per start, before anything asks "is this brain paired?" and before any other write:
+    phones only in wifi.json = the Store was lost, put them back; phones only (or newer) in the Store
+    = a brain set up before DEV-457, make the copy. File first, then the Store may be written: a
+    power cut in either write leaves the other copy."""
+    global _pair_checked
+    if _pair_checked:
+        return
+    _pair_checked = True
+    saved = nk.read_json(WIFI_CREDENTIALS_FILE) or nk.read_json(_LEGACY_WIFI_FILE)
+    if not isinstance(saved, dict) or not saved.get("ssid"):
+        return
+    phones = _open_phones(saved.get(PAIR_FIELD))
+    now = nk.store().get(PAIR_STORE_KEY)
+    if now:
+        if now != phones:
+            _write_creds(saved)              # refused (drive read-only): again at the next start
+    elif phones:
+        nk.store().set(PAIR_STORE_KEY, phones)   # refused by the flash: valid until the next start
+        event("[PAIR] the saved phones were lost - restored from wifi.json (%d)" % len(phones["p"]))
+
+def _pair_saved():
+    """A phone was paired (setup mode). A brain that already has WiFi data gets the copy now, a new
+    one with its first save_wifi_credentials()."""
+    saved = nk.read_json(WIFI_CREDENTIALS_FILE)
+    if isinstance(saved, dict) and saved.get("ssid"):
+        _write_creds(saved)
 
 def _store_creds(saved):
     """The Store copy. Replacing a plain one also clears what is left of it behind the record."""
@@ -1356,10 +1491,7 @@ def _save_sealed(creds):
     same = isinstance(st, dict) and not sec.is_plain(st) and sec.opened(st) == creds
     saved = st if same else sec.sealed(creds)
     in_store = _store_creds(saved)
-    in_file = nk.write_json_atomic(WIFI_CREDENTIALS_FILE, saved)
-    if in_file:
-        nk.remove(_LEGACY_WIFI_FILE)         # it may still hold the password in plain text
-    return in_store, in_file
+    return in_store, _write_creds(saved)
 
 def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
                           product_id=None, manifest_url=None):
@@ -1379,11 +1511,6 @@ def save_wifi_credentials(ssid, password, script_url=None, module_firmware=None,
         "[storage] CANNOT save credentials — filesystem read-only and no Store "
         "(drive visible to a PC? set NOKNOK_USB_DRIVE = 0 in settings.toml)")
     return in_store or in_file
-
-def delete_wifi_credentials():
-    nk.store().delete(WIFI_STORE_KEY)
-    if nk.remove(WIFI_CREDENTIALS_FILE, _LEGACY_WIFI_FILE):
-        log("[storage] Deleted wifi.json")
 
 def _url_decode(s):
     """Percent-decode an application/x-www-form-urlencoded value.
@@ -1544,10 +1671,12 @@ def _rogue_lease():
 def _stop_ap():
     """Stop the setup hotspot AND its DHCP server. DEV-113: CircuitPython's
     hotspot DHCP server listens on every interface; if it outlives the hotspot,
-    the brain hands 192.168.4.x addresses to devices on the home network."""
+    the brain hands 192.168.4.x addresses to devices on the home network.
+    DEV-453: Pico only. On the ESP32-S3 the server ends with the hotspot by itself, and one stopped by hand stays
+    off: the next hotspot of this start gave the phone no address."""
     wifi.radio.stop_ap()
     stop = getattr(wifi.radio, "stop_dhcp_ap", None)
-    if stop is not None:
+    if stop is not None and _is_pico():
         try:
             stop()
         except Exception as e:
@@ -1571,6 +1700,31 @@ def _join_reason(err):
 # DEV-411: weakest signal (dBm) at which a join that only times out is taken as
 # a wrong password. Below it, a weak link is as likely as a typo.
 AUTH_GUESS_RSSI = -75
+
+JOIN_AGAIN = 5              # DEV-454: more joins without a product, before the hotspot opens
+
+def _join_again(creds):
+    """DEV-454: no product to run and the first joins failed. At a weak signal every third join fails
+    ("Unknown failure 205", 35 starts at -70 dBm), so three in a row happen while the WiFi is there, and the
+    hotspot then costs the customer 5 minutes. So look (the scan the hotspot needs anyway) and, if the saved
+    network is in range, try on. A wrong password (auth; on the Pico only time-outs, DEV-411) goes to the
+    hotspot at once. True = joined."""
+    def no_use():
+        return _join_reason(_wifi_error) in ("auth", "timeout")
+    if no_use():
+        return False
+    _scan_before_ap()
+    if not any(n["ssid"] == creds["ssid"] for n in _scan_cache or ()):
+        return False
+    for attempt in range(1, JOIN_AGAIN + 1):
+        log(f"[boot] the saved WiFi is in range - join attempt {attempt}/{JOIN_AGAIN} before the hotspot")
+        if connect_wifi(creds["ssid"], creds["password"]):
+            return True
+        if no_use():
+            break
+        if attempt < JOIN_AGAIN:
+            time.sleep(3)
+    return False
 
 def _timeout_means_auth(ssid, reasons):
     """DEV-411: True when every join attempt timed out on a network the boot
@@ -1698,6 +1852,12 @@ def _device_state():
         return "halted"                  # DEV-389: a needed module cannot run the product
     return "provisioned"
 
+def _settings_state():
+    """DEV-210 (ADR-008 D4): where the product's settings come from, so the app can put lost ones back."""
+    if not load_wifi_credentials() or not product_script_exists():
+        return {"origin": "none", "epoch": None, "gen": 0, "seq": 0}
+    return nk.settings().state()
+
 def _release():
     """DEV-395: the noknok release this brain was brought to, "unknown" before the first one.
     Key and writer: noknok_release (not imported here, ADR-016)."""
@@ -1726,6 +1886,7 @@ def _h_hello(args, msg):
         "device": "".join("%02x" % b for b in microcontroller.cpu.uid),
         "name": rpc.device_name(),
         "state": _device_state(),
+        "settings": _settings_state(),    # DEV-210: origin, epoch, gen, seq
         "product": {"id": creds.get("product_id"),
                     "script": url.rsplit("/", 1)[-1] if url else None,
                     "script_url": url or None,
@@ -1862,6 +2023,8 @@ def _h_status(args, msg):
     if live:
         out["live"] = True               # DEV-412: the app knows `modules` is the live list
     if args.get("since") is None:
+        if not full:                     # the full reply needs its room for the diagnostics; hello has it too
+            out["settings"] = _settings_state()      # DEV-210
         # DEV-389: only when there is something to say, so a healthy reply stays as it was
         if _fit.get("missing"):
             out["modules_missing"] = [{"type": t, "count": n}
@@ -1970,6 +2133,8 @@ def _h_reboot(args, msg):
     """Reply first, reset after the response has gone out (deferred).
     args.radio_off (bool, default true): false = plain reset with the radio
     still up - only for the DEV-179 bench A/B, the app never sends it."""
+    if _in_setup() and pending["ready"]:     # DEV-479: the accepted data is not saved yet
+        return {"ok": False, "error": "setup_running", "detail": "WiFi data accepted, the join comes first"}
     radio_off = args.get("radio_off", True) is not False
     log("[rpc] reboot requested by the app" + ("" if radio_off else " (radio left on)"))
     def _reboot():
@@ -2040,13 +2205,21 @@ def _settings_for(args):
         raise rpc.RpcError("bad scope", scope)
     return scope, nk.settings(scope)
 
+def _with_origin(scope, out):
+    """DEV-217: origin / epoch / gen next to `seq`, so a client that only polls the settings sees a loss."""
+    if scope == "product":
+        st = _settings_state()
+        for k in ("origin", "epoch", "gen"):
+            out[k] = st[k]
+    return out
+
 def _h_settings_get(args, msg):
     """Current values (+ defaults + seq) — the app calls this before rendering
     its page and polls it to pick up knob-driven changes (compare `seq`)."""
     scope, s = _settings_for(args)
     out = s.snapshot()
     out["scope"] = scope
-    return out
+    return _with_origin(scope, out)
 
 def _h_settings_set(args, msg):
     """Merge values from the app. The product's on_change callback runs at
@@ -2055,20 +2228,28 @@ def _h_settings_set(args, msg):
     values = args.get("values")
     if not isinstance(values, dict):
         raise rpc.RpcError("values must be an object")
-    changed, rejected = s.apply_remote(values)
+    restore = bool(args.get("restore"))
+    if restore and (scope != "product" or (s.all() and _settings_state()["origin"] != "lost")):
+        # DEV-217: another phone was first, or nothing was lost: nothing is overwritten
+        return _with_origin(scope, {"ok": False, "error": "not_lost", "scope": scope, "changed": {},
+                                    "rejected": {}, "values": s.all(), "seq": s.seq})
+    kept = [k for k in s.touched() if k in values] if restore else []
+    changed, rejected = s.apply_remote(values, restore)
     log("[rpc] settings.set %s: changed=%s rejected=%s" % (scope, changed, rejected))
     out = {"scope": scope, "changed": changed, "rejected": rejected,
            "values": s.all(), "seq": s.seq}
-    if rejected and not changed:
+    if restore:
+        out["kept"] = kept                  # touched since the loss, not put back
+    if rejected and not changed and not (restore and s.state()["origin"] == "stored"):
         out["ok"] = False
         out["error"] = "rejected"
-    return out
+    return _with_origin(scope, out)
 
 def _h_settings_reset(args, msg):
     scope, s = _settings_for(args)
     values = s.reset()                  # queues the differences for on_change
     log("[rpc] settings.reset %s" % scope)
-    return {"scope": scope, "values": values, "seq": s.seq}
+    return _with_origin(scope, {"scope": scope, "values": values, "seq": s.seq})
 
 # Third-party board ops (DEV-249): in noknok_tp_rpc.mpy, NOT here - code.py is compiled on the
 # Pico at every boot and at ~170 KB the brain went deaf on WiFi (DEV-283). Keep code.py small.
@@ -2381,7 +2562,8 @@ def register_ops():
     d = rpc.dispatcher()
     p = _pair()                                    # DEV-35: `pair` + signed requests, first,
     if p is not None:                              # so _controls_on() below can see "paired"
-        p.install(d, nk.store(), _in_setup, log)
+        _pair_back()                               # DEV-457
+        p.install(d, nk.store(), _in_setup, log, _pair_saved)
     d.register("hello", _h_hello)
     d.register("status", _h_status)
     d.register("setup.search", _h_setup_search)    # DEV-398
@@ -2496,68 +2678,10 @@ def register_routes(server):
     # Called by the noknok app BEFORE /connect, while the phone is on the
     # noknok-setup AP. Transport-agnostic: no AP-specific logic lives here.
 
-    @server.route("/roles/detect", POST)
-    def _roles_detect(request: Request):
-        """Ask the customer to interact with a module of a given type and return
-        the UID of the one they touched.
-        Form fields:
-          module_type : "knob", "led_button", or "buzzer"
-          exclude     : optional comma-separated uid_hex of already-assigned modules
-        Response JSON: {"uid": "<hex>", "type": "<module_type>"} on detection,
-                       or {"timeout": true} if nobody interacted in time.
-        Blocks up to ~20 s — acceptable for a single-client setup interaction."""
-        no = _legacy_refused(request)
-        if no:
-            return no
-        form = request.form_data
-        module_type = (_url_decode(form.get("module_type") or "").strip()
-                       if form else "")
-        exclude_raw = (_url_decode(form.get("exclude") or "").strip()
-                       if form else "")
-        exclude = [u.strip() for u in exclude_raw.split(",") if u.strip()] \
-            if exclude_raw else []
-
-        # Detect only (no role_id) — the legacy two-step flow.
-        res = _do_roles_assign(None, module_type, exclude)
-        res.pop("saved", None)
-        return _json(request, res)
-
-    @server.route("/roles/save", POST)
-    def _roles_save(request: Request):
-        """Persist a role_id -> UID mapping to noknok_roles.json.
-        Form fields: role_id, uid.
-        Response JSON: {"ok": true} (or {"ok": false} if the write failed)."""
-        no = _legacy_refused(request)
-        if no:
-            return no
-        form = request.form_data
-        role_id = (_url_decode(form.get("role_id") or "").strip()
-                   if form else "")
-        uid = (_url_decode(form.get("uid") or "").strip()
-               if form else "")
-
-        log(f"[roles] /roles/save role_id='{role_id}' uid={uid}")
-
-        if not role_id or not uid:
-            return Response(request, json.dumps({"ok": False}),
-                            content_type="application/json")
-
-        c = get_conductor()
-        ok = False
-        if c is not None:
-            try:
-                ok = bool(c.append_role(role_id, uid))
-            except Exception as e:
-                log(f"[roles] append_role error: {e}")
-                ok = False
-
-        return Response(request, json.dumps({"ok": ok}),
-                        content_type="application/json")
-
     @server.route("/roles/assign", POST)
     def _roles_assign(request: Request):
         """Detect which module the customer touches AND save the role in ONE
-        round-trip. Avoids a fragile second request (the old /roles/save) right
+        round-trip. Avoids a fragile second request (the old /roles/save, gone since 0.129) right
         after the long blocking detect, which could fail against a single-client
         server that just came out of a multi-second block.
         Form fields:
@@ -2681,16 +2805,35 @@ def _start_ble_setup():
 _search = None                   # None = not started, "searching", "done", "failed"
 _search_due = True
 
+def _repair_before_setup():
+    """DEV-479: a wiped brain whose modules kept their addresses has to restart them, and itself
+    when a PicoHub is among them. Do it before the hotspot opens: a phone that joined at once was
+    thrown off. Nothing to repair (the usual case) = one quick look. Never stops the setup."""
+    c = None
+    try:
+        c = nk.Conductor()
+        if c.orphans():
+            log("[ap] modules from before the wipe: repairing their addresses before the hotspot opens")
+            c.enumerate()                # with a PicoHub this ends in a hard reset
+    except Exception as e:
+        log(f"[ap] address check skipped ({e!r})")
+    if c is not None:
+        try:
+            c.deinit()
+        except Exception:
+            pass
+
 def _setup_search():
     global _search, _search_due
     _search_due, _search = False, "searching"
     nk.clear_active_set()                    # a full search, not only for the modules seen before
     _release_conductor()
     nk.search_hook = _serve_setup
+    nk.may_reset = lambda: not pending["ready"]      # DEV-479: accepted data must not get lost
     try:
         c = get_conductor(own_search=True)
     finally:
-        nk.search_hook = None
+        nk.search_hook = nk.may_reset = None
     _search = "failed" if c is None else "done"
 
 def _h_setup_search(args, msg):
@@ -2728,7 +2871,7 @@ def _poll_ble():
         if type(e).__name__ == "BluetoothError":
             if _ble_err_since is None:
                 _ble_err_since = now
-            elif now - _ble_err_since > BLE_DEAD_RESET_S:
+            elif now - _ble_err_since > BLE_DEAD_RESET_S and not pending["ready"]:   # DEV-479
                 event("[BLE] stack dead for %d s - reset" % BLE_DEAD_RESET_S)
                 nk.hard_reset()
 
@@ -2773,6 +2916,7 @@ def run_ap_provisioning(retry_s=None):
     """
     _free_tls_room()                     # DEV-331: TLS / product get the block
     _rewifi_off()                        # DEV-418: this is the real setup
+    _repair_before_setup()               # DEV-479: its restart comes before the hotspot
     global _hotspot_up                   # DEV-324 (after the line above: test_dev331 checks it is first)
     while True:  # outer loop lets us rebuild the AP after a failed WiFi attempt
         _scan_before_ap()
@@ -2817,7 +2961,7 @@ def run_ap_provisioning(retry_s=None):
             if now - last_beat > 5:
                 log("[ap] waiting for setup… (server alive)")
                 last_beat = now
-            if retry_s and now - max(opened, rpc.last_request()) > retry_s \
+            if retry_s and not pending["ready"] and now - max(opened, rpc.last_request()) > retry_s \
                     and not wifi.radio.stations_ap:
                 log("[ap] nobody is setting up - restarting to try the saved WiFi again")
                 nk.hard_reset()
@@ -3187,6 +3331,44 @@ def _s1_slot(layout):
     return "stage1_%d" % layout
 
 
+def _last_fw_line(uid):
+    """The newest [FW] event of a module: the one that decides its alert (noknok_alerts)."""
+    for l in reversed(events()):
+        if "[FW]" in l and "uid=" + uid in l:
+            return l
+    return ""
+
+
+def _stage1_allowed(c, entry, have, version):
+    """DEV-359: True only when the module says that its flash is NOT read-protected.
+
+    On a protected chip a new stage-1 leaves the module dead until it gets a clamp.
+    Unknown (module firmware too old to say) counts as protected.
+    Protected = alert E11 in the app, and buzzer / red flash once per published version.
+    Unknown = log only: every module is unknown until its firmware answers 0xB5, and
+    nobody at home could do anything about it."""
+    mtype, uid = entry["type"], entry["uid"]
+    state = c.flash_protection(entry)
+    if state == "off":
+        return True
+    if state != "on":
+        log(f"[bl] {mtype} {uid}: stage-1 {'.'.join(map(str, have))} -> {version} NOT SENT "
+            f"(read protection unknown)")
+        return False
+    line = f"[FW] E11 {mtype:<11} uid={uid} refused: bootloader {version}, flash is read-protected"
+    if not any(line in l for l in events()):
+        _field_alerts.append("read-protected %s" % uid)
+    if line not in _last_fw_line(uid):       # an app update since then took the alert away
+        event(line)
+    return False
+
+
+def _stage1_current(mtype, uid, have):
+    """The module has the published stage-1: take an E11 for its read protection back."""
+    if uid and "flash is read-protected" in _last_fw_line(uid):
+        event(f"[FW]    {mtype:<11} uid={uid}  bootloader {'.'.join(map(str, have))} is current")
+
+
 def _stage1_pass(c, s1_by_layout):
     """Bring every I2C module's stage-1 bootloader up to the published version.
 
@@ -3204,7 +3386,8 @@ def _stage1_pass(c, s1_by_layout):
         module's CURRENT app image must be in the cache, for the SAME layout;
       - a cross-layout stage-1 is refused by the module itself (error 8), so
         it is never offered here;
-      - a legacy monolithic bootloader (no 0xB1) cannot self-update — SWD only.
+      - a legacy monolithic bootloader (no 0xB1) cannot self-update — SWD only;
+      - only a module that says its flash is not read-protected (DEV-359).
     Reading a module's stage-1 version costs a bootloader round-trip and a
     re-enumeration, so it is done once per module and remembered as "bl" in
     the Conductor's saved state (the Store, not a file); after that a newer
@@ -3261,7 +3444,10 @@ def _stage1_pass(c, s1_by_layout):
         if s1 is None:
             continue              # no published stage-1 for this layout: not ours
         want = _semver3(s1["version"])
-        if want is None or have >= want:
+        if want is None:
+            continue
+        if have >= want:
+            _stage1_current(mf_key, uid, have)
             continue
         got = s1_for(layout)
         if got is None:
@@ -3286,6 +3472,8 @@ def _stage1_pass(c, s1_by_layout):
         m = c.by_uid(uid)
         entry = {"bus": "i2c", "address": m.address, "uid": uid, "type": mf_key,
                  "i2c_bus": getattr(m, "i2c_bus", "A")}      # DEV-316: bus B modules
+        if not _stage1_allowed(c, entry, have, s1["version"]):
+            continue
         log(f"[bl] {mf_key} {uid}: stage-1 {'.'.join(map(str, have))} -> {s1['version']}, "
             f"then restoring app {app_meta.get('version')}")
         try:
@@ -3321,7 +3509,8 @@ def _usb_stage1_plan(c, s1_by_layout, report):
         free) -> one "read" visit, once per module lifetime;
       - 1.x bootloader (no 0xB1) -> never offered a stage-1;
       - stage-1 older than the published one for ITS layout, the image and the
-        module's app in the cache -> a stage-1 visit (it pushes the app back).
+        module's app in the cache, and the module says that its flash is not
+        read-protected (DEV-359) -> a stage-1 visit (it pushes the app back).
     Only while the registry publishes a USB stage-1 at all; an I2C-only brain
     or an older registry costs nothing."""
     usb_s1 = {lay: s1 for lay, s1 in (s1_by_layout or {}).items()
@@ -3352,7 +3541,10 @@ def _usb_stage1_plan(c, s1_by_layout, report):
                 lay = c.layout_of(bl)
                 s1 = usb_s1.get(lay)
                 want = _semver3(s1["version"]) if s1 else None
-                if want is None or (bl[1], bl[2], bl[3]) >= want:
+                if want is None:
+                    continue
+                if (bl[1], bl[2], bl[3]) >= want:
+                    _stage1_current(mf_key, serial, bl[1:4])
                     continue
                 meta = _cache_meta(_s1_slot(lay)) or {}
                 if meta.get("version") != s1["version"]:
@@ -3365,6 +3557,9 @@ def _usb_stage1_plan(c, s1_by_layout, report):
                     _field_alerts.append("stage-1 no app %s" % serial)
                     continue
                 purpose = s1["version"]
+                if not _stage1_allowed(c, {"bus": "usb", "uid": serial, "type": mf_key},
+                                       bl[1:4], purpose):
+                    continue
                 log(f"[bl] {mf_key} {serial}: stage-1 {bl[1]}.{bl[2]}.{bl[3]} -> "
                     f"{purpose} - asking it into its bootloader")
             try:
@@ -3724,6 +3919,12 @@ def _add_strike(n, reason, usb):
 
 CRASH_KEY = "crash"             # Store: the last crash, for the app's report
 
+def _missing_parts():
+    """DEV-452: every part of the product that was not there at this start, a type once per missing piece: noknok
+    modules first, then third-party boards. ["knob", "knob", "msa311"]"""
+    return [t for t, n in sorted((_fit.get("missing") or {}).items()) for _ in range(n)] \
+        + sorted(b["type"] for b in _fit.get("boards") or [])
+
 def _crash_event(stage, e, n, folder):
     """The [CRASH] event with file:line, and the crash record, in one Store write."""
     at = ""
@@ -3736,7 +3937,7 @@ def _crash_event(stage, e, n, folder):
         nk.store().stage(CRASH_KEY, {
             "stage": stage, "type": type(e).__name__, "message": str(e)[:100], "at": at,
             "count": n, "uptime": int(time.monotonic()), "mem_free": gc.mem_free(),
-            "missing": sorted(_fit.get("missing") or {}), "boot": _boot_reason()})
+            "missing": _missing_parts(), "boot": _boot_reason()})
     except Exception:
         pass
     event("[CRASH] E32 %s %s: %s  strike %d/%d" % (
@@ -4501,6 +4702,10 @@ def _service():
             _set_crash_count(0)
             event("[CRASH] product ran %d s - strike count %d back to 0" % (CRASH_STABLE_S, n))
     _orders_tick()                       # DEV-409
+    try:
+        _ntp_tick()                      # DEV-465
+    except Exception as e:
+        log(f"[ntp] step failed ({e!r})")
     if not _h6_done and time.monotonic() >= H6_AFTER_S:
         _h6_newcomers()                  # DEV-399
     for f in service_tasks:              # DEV-296: library checks (noknok_clock's re-sync), last
@@ -4851,10 +5056,10 @@ def _boot_hold_reset_check(given=None):
 
 # DEV-344: libraries the boot path imports but the running product never needs from the brain.
 # Only modules WITHOUT module-level state are listed (a re-import must give the same behaviour):
-# adafruit_ntp (NTP sync), module_flasher (module OTA), noknok_install (product install / switch),
+# noknok_ntp (internet time), module_flasher (module OTA), noknok_install (product install / switch),
 # noknok_fetch (firmware cache, OTA downloads), traceback (boot-path crash prints). A product that
 # imports one of them itself (or a later NTP / OTA step) gets it again from the file.
-BOOT_ONLY_MODULES = ("adafruit_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "noknok_image_step", "traceback")
+BOOT_ONLY_MODULES = ("noknok_ntp", "module_flasher", "noknok_install", "noknok_release", "noknok_signed", "noknok_sigverify", "noknok_fetch", "noknok_fit", "noknok_orders", "noknok_update", "noknok_image_step", "traceback")
 
 def _unload_boot_only():
     """Drop BOOT_ONLY_MODULES from sys.modules and collect, then log the heap (DEV-344).
@@ -4965,23 +5170,30 @@ def _h_bench_wifi_drop(args, msg):
 def _after_join():
     """DEV-79: post-join work when the brain gets online while a product runs
     (it booted offline, or the router came back). Runs from rpc.defer(), outside
-    any module transaction. Bounded: NTP waits at most 2 s, and only once."""
+    any module transaction. The time comes in the background (DEV-465)."""
     log("[wifi] online while the product runs — post-join work")
     try:
-        sync_time_ntp(socketpool.SocketPool(wifi.radio), timeout=2)
+        ntp_start(_after_ntp)
     except Exception as e:
         log(f"[ntp] after join skipped ({e!r})")
+    if _mdns_wanted() and getattr(rpc, "_mdns", None) is None:
+        rpc.start_mdns(80, log)
+
+def _after_ntp(ok):
+    """The lookup after a join has ended: ask again later, or see if the daily update check is due."""
+    global _ntp_retry_at
+    if not _rtc_synced:
+        _ntp_retry_at = time.monotonic() + NTP_RETRY_S
+        return
     try:                                 # DEV-388: the daily check runs on the next boot
         # DEV-399: only with the clock from NTP. Without it _ota_check_due() is always True, so one
         # NTP timeout sent the next boot down the full path (S3 bench: 2 of 30 starts 11.5 s, not 3.4 s)
         # although the check was not due; that full path then found "not due" itself.
-        if _rtc_synced and _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
+        if _ota_check_due() and not nk.store().get(OTA_DUE_KEY):
             nk.store().set(OTA_DUE_KEY, 1)
             log("[fw] update check due - the next boot takes the full path (DEV-388)")
     except Exception as e:
         log(f"[fw] ota_due not set ({e!r})")
-    if _mdns_wanted() and getattr(rpc, "_mdns", None) is None:
-        rpc.start_mdns(80, log)
 
 def _mdns_wanted():
     """DEV-70: mDNS is on unless settings.toml says NOKNOK_MDNS = 0."""
@@ -5002,6 +5214,7 @@ def start_app_channel():
             # bounded, never inside a module read.
             rpc.set_wifi_credentials(creds["ssid"], creds.get("password") or "", 80,
                                      on_up=_after_join)
+            rpc.on_event = event             # DEV-238: a dead link shows in the event history
         if str(nk.env("NOKNOK_WATCHDOG", "0")) == "1":
             rpc.arm_watchdog(8, log)
             rpc.dispatcher().register("bench.wifi_drop", _h_bench_wifi_drop)
@@ -5362,6 +5575,8 @@ def _main():
     # power-on run we do the fresh-start bookkeeping and reload once; the
     # second run joins. Costs ~3 s per power-on. Real fix = no boot-time
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
+    if _is_fresh_start():                # DEV-457: the start markers below are in the Store's flash sector
+        _pair_back()                     # not after a reload: the TLS block comes before the Store (DEV-331)
     _rewifi_boot(_is_fresh_start())      # DEV-418: plugged in? Before the reload below
     if _is_fresh_start():
         # DEV-303 / DEV-212: our own hard reset keeps the strikes
@@ -5455,6 +5670,8 @@ def _main():
             break
         if attempt < 3:
             time.sleep(3)
+    if not connected and not product_script_exists():
+        connected = _join_again(creds)
     log(f"[boot] connect_wifi result: {'CONNECTED' if connected else 'FAILED'}")
     if connected:
         _rewifi_off()
@@ -5481,7 +5698,7 @@ def _main():
 
     if connected:
         try:
-            sync_time_ntp(socketpool.SocketPool(wifi.radio))
+            sync_time_ntp()
         except Exception as e:
             log(f"[ntp] setup error (ignored): {e}")
 

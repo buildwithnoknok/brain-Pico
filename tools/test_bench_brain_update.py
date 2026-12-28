@@ -127,13 +127,15 @@ class Brain:
             part, f = self.web.at
             self.web.at = None
             self.later(t * part, f)
-        if self.web.drop is not None:
-            part, self.web.drop = self.web.drop, None
-            return self.later(t * part, self.lost)
-        self.later(t, lambda: self.got(rec["v"]))
+        tries = min(3, len(self.web.drops) + self.web.silent // 2)
+        self.web.asked = [None] * (1 + len(self.web.drops) + self.web.silent)
+        self.web.drops, self.web.silent = (), 0
+        if tries == 3 or tries and self.fault.get("one_try"):
+            return self.later(t * 0.5, self.lost)
+        self.later(t + 30 * tries, lambda: self.got(rec["v"]))
 
     def lost(self):
-        self.store["img"] = {"st": "refused", "why": "download: stopped"}
+        self.store["img"] = {"st": "refused", "why": "download: ENOMEM" if self.fault.get("no_words") else "download: the internet connection broke off"}
         self.store["orders"]["release"].pop("due")
         self.reset()
 
@@ -220,7 +222,8 @@ class Power:
 
 
 class Web:
-    rate = at = drop = None
+    rate = at = None
+    drops, silent, asked = (), 0, ()
 
     def __init__(self, folder, port):
         BRAIN.web = self
@@ -329,6 +332,8 @@ for what, c, fault, want, word in (
         ("the cut was no cut", "dark", {"no_cut": 1}, 2, "NOT off"),
         ("WiFi data lost in the update", "p12", {"wifi_lost": 1}, 1, "'wifi' changed"),
         ("a new image without confirm stays", "p3", {"no_rollback": 1}, 1, "9.0.1"),
+        ("a broken download is not tried again", "p11", {"one_try": 1}, 1, "0.99 runs"),
+        ("the reason of a failed download is a code word", "p11", {"no_words": 1}, 1, "not in words"),
         ("signatures are not checked", "p7", {"no_signatures": 1}, 1, "downloaded")):
     if ONLY and "faults" not in ONLY:
         continue

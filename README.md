@@ -24,11 +24,12 @@ over I2C.
 | `module_flasher.py` | I2C OTA flasher — streams a module application `.bin` to the CH32V003 bootloader (`ModuleFlasher`). Shared by the bench tool and (later) the provisioning flow. |
 | `noknok_thirdparty.py` + `noknok_tp_*.py` | Third-party Qwiic / Stemma QT boards (DEV-248): core + one small driver per chip, imported only by products that use them. See [Third-party boards](#third-party-qwiic--stemma-qt-boards-dev-248). Ships as `.mpy`. |
 | `noknok_clock.py` | **Wall clock for products** (DEV-296): time zones, EU / US summer time and the periodic NTP re-sync. Imported only by products (and `noknok_feeds`) that use it, never by `noknok.py` or code.py; ships as `.mpy` (2.5 KB). See [Wall clock](#wall-clock-noknok_clock-codepy-072-dev-296). |
+| `noknok_ntp.py` | Loaded only while the brain asks for internet time (DEV-465): one name question and one time question over a UDP socket that never waits, so the product goes on. Ships as `.mpy`. |
 | `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers (wrappers around `noknok_clock`). Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (6.6 KB). See [Data feeds](#data-feeds-noknok_feeds). |
 | `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Since 1.1.0 also `same_as_file()`: a parked brain compares the published `product.py` with the one on disk, read-only (DEV-199). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
 | `noknok_install.py` | Setup/switch-time only (DEV-120): installs a product's manifest `files[]` into the free slot `/data/p0` or `/data/p1` (size and sha256 required in the manifest since 1.2.0 / DEV-365, compile / .mpy header checked), then flips the Store key `pslot`; reviewed sources only (poc main, `NOKNOK_DEV_SOURCES`). Imported only when a product is installed. |
 | `noknok_release.py` | Install-time only (DEV-395): reads a [release record](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md), lists the parts that differ from it, stores the release number last, and checks a product's `noknok` field. Installs nothing itself. Ships as `.mpy`. |
-| `noknok_signed.py` | Install-time only (DEV-397): is this product manifest or release record signed by noknok? Holds the public keys (empty until the real keys are made). Used only with `NOKNOK_REQUIRE_SIGNED = 1`. Ships as `.mpy`. |
+| `noknok_signed.py` | Install-time only (DEV-397): is this product manifest or release record signed by noknok? Holds noknok's three public keys (DEV-422). Used only with `NOKNOK_REQUIRE_SIGNED = 1`. Ships as `.mpy`. |
 | `noknok_orders.py` | Loaded only when needed (DEV-409): when an update is installed. Orders with a time, the automatic-updates switch, the 6-month check. Ships as `.mpy`. |
 | `noknok_rewifi.py` | Loaded only when needed (DEV-418): the hotspot of a set-up brain that lost its WiFi, for changing the WiFi only. See [New WiFi without a button](#new-wifi-without-a-button-dev-418). Ships as `.mpy`. |
 | `noknok_update.py` | Loaded only for an install (DEV-396): counts the attempts, gets a release and installs it. Ships as `.mpy`. |
@@ -157,8 +158,9 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
    one record at a fixed offset. It never touches the FAT, so a power cut can never damage
    the filesystem, but **a cut during a Store write loses the record**: the brain comes back
    with module state re-enumerated, the event history empty and **product settings back to
-   their defaults**. Every key is deliberately self-healing for that reason; credentials
-   also live in `/data/wifi.json`. Bench-measured write: ~79 ms.
+   their defaults** (the app can see it: `settings.origin` = `lost`, DEV-210). Every key is
+   deliberately self-healing for that reason; the WiFi credentials and the paired phones
+   (code.py 0.123, DEV-457) also live in `/data/wifi.json` and survive. The ESP32-S3 image keeps the old record at such a cut (code.py 0.108). Bench-measured write: ~79 ms.
    **Memory (DEV-302, noknok.py 1.33):** the Store takes ONE 4 KB record buffer at its first
    use (early in boot) and every write encodes into it piece by piece, so a write never needs
    a new record-sized block. (Before, each write built the ~4 KB record 4-6 times and failed
@@ -181,7 +183,7 @@ the [Pico 2 W one](tools/image/README.md#pico-2-w-image-with-two-slots-dev-223) 
 3. **Stable module addresses.** Enumeration gives a known module its previous address, so
    the state record only changes when hardware changes — it used to be rewritten on most
    power-ons because modules were numbered in arrival order.
-4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password encrypted
+4. **Filesystem writes only at setup and OTA**, into `/data/`: `wifi.json` (password and paired phones encrypted
    since code.py 0.94, `noknok_secret.py`: hidden, but not safe from someone with USB access), `product.py`
    (compiled before it replaces the running copy), the firmware cache, and a copy of the
    roles. Those are moments the customer is holding the phone and the app says *keep it
@@ -345,6 +347,10 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   monolithic bootloader is logged once and left for SWD. Each module's stage-1 version is
   read **once** (a bootloader round-trip) and remembered with the module state in the Store
   (`"bl"`), so later checks and the layout gate are a free comparison.
+  **Only to a module that says its flash is not read-protected (DEV-359, code.py 0.117):** a new stage-1 on a read-protected
+  chip leaves the module dead until it gets a clamp, so the brain asks the app first (`0xB5` -> `[0xB5, state, state ^ 0xFF]`,
+  `0x01` = not protected, `0x02` = protected). Protected (alert E11) or no clear answer (log only) = not sent, app updates go on. No released module
+  firmware answers `0xB5` yet, so today no module gets a stage-1 update. The same rule holds for USB modules below.
   The `0xB0` goes out on the module's own I²C bus (A or B, `i2c_bus`) and is asked twice if 0x7E does not answer (DEV-316, code.py 0.56).
 - **USB bootloader updates (DEV-298, code.py 0.54).** A CH32V203 USB module on bootloader
   2.0.0 (flash layout 4: frozen stage-0 + self-updating stage-1; registry
@@ -392,7 +398,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   network and the product short of memory (DEV-335 / DEV-334). ESP32-S3 brains take no block
   (their TLS memory is outside the Python heap).
 - **Boot-only libraries out before the product (DEV-344, code.py 0.76):** right before the product
-  starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `adafruit_ntp`,
+  starts, the brain drops the libraries only its boot uses (`BOOT_ONLY_MODULES`: `noknok_ntp`,
   `module_flasher`, `noknok_install`, `noknok_fetch`, `traceback`) from `sys.modules`, collects, and
   logs `[mem] product start: free A -> B (+D), in use U, dropped ...` plus `[mem] loaded: ...` lines
   (what stays resident). Gain on rig3 with Button Light: +6000 B (104080 -> 110080 free). Most of
@@ -402,7 +408,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   rewrites 4 KB at a time, so a power cut during any write can damage files next to it. At every start the installed product
   files are compared with the checksum saved at the install (damaged = downloaded again), `boot.py` replaces a damaged
   `settings.toml` by the default (yours is kept as `settings.old`), a drive that fails its own test in two starts is made new once (never while the installed product is in order),
-  and a brain without its product tries the saved WiFi again every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
+  and a brain without its product tries the saved WiFi 3 times, 5 more times if it is in range, then every 5 minutes (after a failed download: 1 hour, later once a day). All of it needs WiFi for the download. A brain that runs the
   program from the drive has no such protection: a cut during an install can damage the program itself.
   From code.py 0.107 (DEV-443) a brain that has to download its product again first reads the whole drive. Damaged tables (a file
   that cannot be read, files on top of each other), seen in two starts, also make the drive new. WiFi, pairing, app settings and your own
@@ -467,12 +473,12 @@ Earlier features:
 - **URL-decodes** the form fields (the app sends `application/x-www-form-urlencoded`).
 - **Retries the WiFi join 3×** on both the provisioning and direct-boot paths — the Pico W
   radio often fails the first join after AP mode with "Unknown failure 205", then succeeds.
-- **Timestamped logging** (uptime, plus UTC wall-clock once `adafruit_ntp` syncs) to the serial
+- **Timestamped logging** (uptime, plus UTC wall-clock once internet time is there) to the serial
   console and a RAM ring; to `log.txt` only with the `/debug_log` marker (see above).
 - **Role assignment over the AP** (PoC v1 Step 3): `POST /roles/assign` (form `role_id`,
   `module_type`, `exclude`) detects which module the customer touches **and** saves the
-  `role → UID` in one request → `{"uid","saved":true}` or `{"timeout":true}`. (Older
-  `/roles/detect` + `/roles/save` endpoints are kept too.) A `Conductor` is created and
+  `role → UID` in one request → `{"uid","saved":true}` or `{"timeout":true}`. (The older
+  `/roles/detect` + `/roles/save` were removed in code.py 0.129.) A `Conductor` is created and
   enumerated lazily on first use and cached. Handlers are transport-agnostic (reusable for a
   future home-WiFi settings page).
 - **Module firmware OTA.** A manifest declares only a **floor** per module type
@@ -819,9 +825,14 @@ clk.offset(epoch, "cet")                # seconds to add to UTC (zone + summer t
 
 Zones (`Clock.ZONES`, same ids as the products' `timezone` setting): `utc`, `uk`, `cet`, `eet` (EU summer time), `us_e`,
 `us_c`, `us_m`, `us_p` (US summer time), `jp`. **Periodic re-sync:** while a product that uses the clock runs, the brain re-syncs NTP
-every 6 h after the boot sync (a failed or missing sync is retried every 15 min, the first try 15 min after the product started), bounded
-to 2 s, from the app channel's deferred slot (outside any module transaction). It never runs within 30 s of a `noknok_feeds` fetch.
-Log line: `[ntp] re-sync done in x.x s (ok n, failed m)`. Needs `adafruit_ntp.mpy`; without it the clock stays as it is.
+every 6 h after the boot sync (a failed or missing sync is retried every 15 min, the first try 15 min after the product started), in the
+background (see below). It never starts within 30 s of a `noknok_feeds` fetch.
+Log line: `[ntp] re-sync done in x.x s (ok n, failed m)`. 
+**Without internet the product goes on (DEV-465, code.py 0.126).** After joining a WiFi the brain asks for the time in small steps that never
+wait (`noknok_ntp`: four servers, 2 s for each answer). Without an answer it asks again every 5 min until it has the time. Before, the product
+stood still for about 27 s: CircuitPython's name lookup blocks for about 7 s per name and `adafruit_ntp` looks up four. Only the boot, before the
+product, waits for the time: 6 s at most.
+
 **Rules learned on a real Pico 2 W (bench 20 + 23 Nov 2026; design record in the private architecture repo `flows/data-feeds.md`, decision ADR-013; probe scripts: `tools/bench/feeds_probes/`):** the first connect to an HTTPS server
 takes 4-13 s and keeps the app channel dead meanwhile; every server costs 33-70 KB of heap: use ONE server per product, TWO at most; a reconnect
 stalls the app ~4 s every minute or two (worst seen 24 s); keep `every` >= 20 s; never close and reopen connections. Host test: `python tools/test_feeds.py`
@@ -832,7 +843,6 @@ also swept with random network failures in poc `tools/sim/test_fuzz_products.py`
 - `adafruit_httpserver/`
 - `adafruit_requests.mpy`
 - `adafruit_connection_manager.mpy`
-- `adafruit_ntp.mpy` (optional — enables wall-clock timestamps)
 
 ### Precompiled libraries (.mpy)
 

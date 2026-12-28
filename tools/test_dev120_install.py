@@ -237,9 +237,6 @@ check("first install -> slot p0, record points at it", ok and rec["n"] == 0 and 
       (why, rec))
 check("  ...all three files in p0", slot_files(0) == ["helper.py", "product.py", "stops.json"],
       slot_files(0))
-check("  ...product_path(src) = p0/product.py",
-      ni.product_path(SRC_A) == (True, ni.SLOTS[0] + "/product.py"))
-check("  ...another product's src -> no product", ni.product_path(SRC_B) == (True, None))
 check("  ...fingerprint stored", rec["fp"] == ni.fingerprint(plan))
 
 PRODUCT2 = PRODUCT + b"# v2\n"

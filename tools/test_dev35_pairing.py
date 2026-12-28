@@ -252,7 +252,7 @@ setup_mode(True)
 check("... allowed in setup mode", b.ns["_legacy_refused"](Req()) is None)
 setup_mode(False)
 src = open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read()
-check("all four POST form routes call the guard", src.count("no = _legacy_refused(request)") == 4)
+check("both POST form routes call the guard", src.count("no = _legacy_refused(request)") == 2 and "/roles/detect\", POST" not in src)
 
 print("secrets")
 st = b.store

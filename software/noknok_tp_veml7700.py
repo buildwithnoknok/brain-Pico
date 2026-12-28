@@ -115,9 +115,12 @@ class VEML7700(ThirdPartyModule):
 
     @property
     def white(self):
+        """Raw count of the second, broader light channel, 0 to 65535, or None if the board does not answer. No unit: it
+        depends on the range lux chooses, so use lux for brightness."""
         return self._raw(self.REG_WHITE) if self._check() else None
 
     def read(self):
+        """{"lux": lux, "white": raw count or None}, or None while there is no lux value (see lux)."""
         lx = self.lux
         return None if lx is None else {"lux": lx, "white": self.white}
 

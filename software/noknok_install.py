@@ -33,7 +33,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.6.2"   # 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.6.3"   # 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -322,23 +322,6 @@ def record():
     """The active slot record {"n", "src", "fp", maybe "boards"} or None (no slot install ever happened)."""
     v = nk.store().get(SLOT_KEY)
     return v if isinstance(v, dict) and v.get("n") in (0, 1) else None
-
-
-def product_path(src):
-    """(has_record, path): path of product.py in the active slot when that slot holds the
-    product `src` (the manifest_url or script_url in the credentials), else None. With
-    has_record False the brain predates DEV-120 and the legacy /data/product.py applies."""
-    rec = record()
-    if rec is None:
-        return False, None
-    if not src or rec.get("src") != src:
-        return True, None
-    path = SLOTS[rec["n"]] + "/" + PRODUCT
-    try:
-        os.stat(path)
-        return True, path
-    except OSError:
-        return True, None
 
 
 DRIVE = "drive fault"            # start of the reason when the drive itself is broken or full (DEV-437)

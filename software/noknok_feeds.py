@@ -42,7 +42,9 @@ except Exception:                       # pragma: no cover - running without nok
     def _service():
         pass
 
-__version__ = "0.3.1"   # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
+__version__ = "0.3.3"   # 0.3.3 = DEV-384: docstrings only.
+                        # 0.3.2 = DEV-387: an answer from the internet tells the link watch that the WiFi works.
+                        # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
                         # a 57-year price list), a body read is cut after 3 x TIMEOUT_S in total, a half-read socket is closed.
                         # 0.3.0 = DEV-296 redo: time zone / summer time / clock_ok come from noknok_clock (own module, loaded
                         # on first use); fetches hold its NTP re-sync off. 0.2.1 = DEV-337: back to the 0.1.1 code (0.2.0 used c.clock, reverted with DEV-296). 0.1.1: heap guard (a fetch with too little free heap hung for 153 s on a real Pico, bench 20 Nov 2026)
@@ -55,6 +57,9 @@ MIN_FREE = 51200          # refuse to start a request with less free heap: a new
 
 
 class FeedError(Exception):
+    """A fetch that did not work. str(e) is a short reason: "wifi down", "low memory ...", "http 404", "net ...",
+    "bad data", "no departures", "unknown place", "no clock". Feeds catches it (see Feeds.error()); a product only
+    meets it when it calls a provider such as departures() itself."""
     pass
 
 
@@ -100,6 +105,9 @@ def _real_get(url, timeout, max_bytes):
         raise FeedError("net %s" % (e,))
     except RuntimeError as e:
         raise FeedError("tls %s" % (e,))
+    rpc = sys.modules.get("noknok_rpc")
+    if rpc is not None:
+        rpc.link_alive()                # DEV-387
     done = False
     try:
         if r.status_code != 200:
@@ -403,6 +411,9 @@ class Feed:
 
 
 class Feeds:
+    """The feeds of one product; attach() makes it. add() each feed once, call poll() in every loop pass, read the
+    data with get(). Fetches happen only inside poll()."""
+
     def __init__(self, clock=None):
         self._clock = clock or time.monotonic
         self.feeds = {}
@@ -410,6 +421,13 @@ class Feeds:
         self._rr = 0
 
     def add(self, name, provider, every=60, **params):
+        """Register a feed. Nothing is fetched yet: the next poll() calls do that, one feed per call.
+        `name` = your own name for it, used with get() and the others. `provider` = departures, weather or
+        power_price of this library. `every` = seconds between fetches, less than 10 counts as 10; keep it at 20
+        or more. `params` = the provider's arguments. A name that exists already is replaced and loses its data.
+
+            feeds.add("deps", nf.departures, every=30, station="Zuerich, Bellevue", limit=8)
+            feeds.add("sky", nf.weather, every=900, place="Basel")"""
         f = Feed(name, provider, max(10, every), params)
         self.feeds[name] = f
         if name not in self._order:
@@ -425,19 +443,35 @@ class Feeds:
             f.fails = 0
 
     def refresh(self, name):
+        """Make a feed due now instead of after its `every` seconds, for example after a button press. It does not
+        fetch: a following poll() does. The old data stays until then. An unknown name is ignored."""
         f = self.feeds.get(name)
         if f is not None:
             f.next_at = 0.0
 
     def get(self, name):
+        """The last good result of a feed: the dict its provider returns (see departures, weather, power_price).
+        None before the first success and for an unknown name. After a failed fetch it is still the old data:
+        check age() before you show it as current.
+
+            d = feeds.get("deps")
+            if d is not None:
+                first = d["rows"][0]"""
         f = self.feeds.get(name)
         return None if f is None else f.data
 
     def error(self, name):
+        """Why the last fetch failed, as a short text such as "wifi down" or "http 503" (see FeedError). A text that
+        starts with "bug" means a wrong argument in add(), or a fault in the provider. None after a good fetch, before the
+        first one, and for an unknown name."""
         f = self.feeds.get(name)
         return None if f is None else f.error
 
     def age(self, name):
+        """Seconds since the last good fetch (float). None before the first success and for an unknown name.
+
+            age = feeds.age("deps")
+            old = age is None or age > 300      # then show "no data" instead of old departures"""
         f = self.feeds.get(name)
         return None if f is None else f.age(self._clock())
 

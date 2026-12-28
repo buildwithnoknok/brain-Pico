@@ -4,10 +4,188 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
-## noknok_signed 1.0.3 - 2026-12-28
+## code.py 0.131, noknok 1.63.0 - 2026-12-28
+
+- DEV-479 - after a wipe with modules that stayed powered, the setup hotspot opened, closed again after 10 to 15 s (the brain restarted for its
+  PicoHub) and opened a second time. The addresses are now repaired, and the restart done, before the hotspot opens. Setup data once accepted
+  is kept: no restart of the brain's own before the WiFi join, and `reboot` answers `setup_running` in that time. Breaking: no.
+
+## code.py 0.130, noknok_signed 1.0.3 - 2026-12-28
 
 - DEV-422 - the three public keys that noknok products and releases are signed with. Nothing changes on a brain yet: checking stays
-  off (`NOKNOK_REQUIRE_SIGNED = 0`). Breaking: no.
+  off (`NOKNOK_REQUIRE_SIGNED = 0`). Otherwise the same as 0.129. Breaking: no.
+
+## code.py 0.129, noknok 1.62.0, noknok_install 1.6.3, noknok_fetch 1.5.1 - 2026-12-27
+
+- Test candidate: DEV-465, DEV-384, DEV-470 and DEV-462 together in one version (their entries: here and 0.126, 0.128, noknok 1.61.1).
+- DEV-470 - **more parts of CircuitPython no noknok brain uses are out of the Pico 2 W image** (about 360 KB on top of 0.128). **A speaker or an
+  Adafruit screen wired directly to the brain does not work.** Sound comes from the noknok Buzzer, a screen is the noknok Display
+  or a supported Qwiic / Stemma QT display board. Out: all `audio...` modules, `synthio`, `displayio` with `terminalio`, `vectorio`,
+  `bitmaptools`, `gifio`, `jpegio`, `framebufferio` and the other display modules, `ulab`, and small leftovers: `aesio`, `i2ctarget`,
+  `bitops`, `msgpack`, `codeop`, `getpass`, `locale`, `atexit`, `warnings`, native code in `.mpy` files. The pin modules (`keypad`, `touchio`,
+  `rotaryio` ...), `usb_hid`, `usb_midi` and `alarm` stay in. ESP32-S3: `hardwarekey`, `cryptography`, `memorymap`, the same small
+  Python modules and three unused Bluetooth files are out.
+- DEV-470 - functions nothing used are gone: the setup calls `POST /roles/detect` and `POST /roles/save` (use `/roles/assign`),
+  `noknok.set_event_hook()`, `Conductor.save_roles()`, `noknok_install.product_path()`; `largest_free_block()` moved to its bench script.
+  Breaking: only for an own product or script that uses one of these; no noknok product and not the noknok app does.
+- DEV-462 - ESP32-S3: several Ctrl-C in a row on the console no longer crash the brain (CircuitPython patch 0008). Breaking: no.
+- Bench: two scripts for crashes of the ESP32-S3 brain, `bench_s3_ctrlc.py` (bursts of Ctrl-C, also to an official CircuitPython) and
+  `bench_s3_hardfault.py` (compares two images with the product running), host test `test_bench_s3_hardfault.py`; `bench_dev387_router.py`
+  also takes a Pico as the router, new `bench_home_wifi.py` (a night on the usual WiFi).
+- Bench: `bench_dev415_two_resets.py` also runs on ESP32-S3 images without `memorymap`: normal restart and safe mode asked for by the program;
+  it says that the simulated power dip did not run. New host test `test_bench_dev415.py`.
+
+## code.py 0.128 - 2026-12-27
+
+- DEV-470 - **the Pico 2 W brain image is about 190 KB smaller**, so that brains can still get new features and security fixes: an image must
+  fit its fixed place in the flash. Out, because no noknok brain uses it: the web workflow (`circuitpython.local`), Bluetooth over an extra
+  chip (`_bleio`) with the `adafruit_ble` library, `picodvi`, `picogame`, `_eve`, `rgbmatrix`, `imagecapture`, `qrio`, `usb_video`,
+  `usb_audio`, `floppyio`. Audio, `ulab`, displays and the pin modules stay in on the Pico; the ESP32-S3 has never had them. The program
+  itself is unchanged, and so is the ESP32-S3 image apart from the version. New test: `tools/test_dev470_image_parts.py`.
+  Breaking: only for an own product on a Pico 2 W that imports one of these modules; no noknok product does.
+
+## code.py 0.126, noknok_ntp 1.0.0 (new), noknok_clock 1.3.0 - 2026-12-27
+
+- DEV-465 - **the product no longer stands still when the WiFi has no internet.** After joining, the brain asked for the time and the product
+  waited about 27 s: `adafruit_ntp` looks up four server names one after the other, and CircuitPython's name lookup blocks for about 7 s per
+  name without a time limit. Products with a clock had the same pause every 15 min. Now `noknok_ntp` asks in small steps that never wait
+  (Pico 2 W and ESP32-S3 the same). New: without an answer the brain asks again every 5 min; before, it asked only at the next join.
+  The boot, before the product, waits for the time 6 s at most (was about 27 s). Answers that do not fit the question are refused.
+  `adafruit_ntp` is no longer part of the brain image (the image's size limit; no noknok product uses it). Breaking: only for an own
+  product that imports `adafruit_ntp`: put the library next to it, or better read the brain's clock (`noknok_clock`).
+
+## noknok 1.61.1, noknok_feeds 0.3.3, noknok_thirdparty 0.4.1 - 2026-12-27
+
+- DEV-384 - the maker agent guide explains more calls: `Settings.get/update/all`, `Feeds`, `FeedError` and the readings of the third-party
+  boards (values, units, when None, an example). Wrong argument name in the guide fixed: `attach(c, assign_map=...)`. Docstrings only,
+  the brain runs the same code. Breaking: no.
+
+## code.py 0.125 - 2026-12-27
+
+- Test candidate: 0.113 to 0.124 together in one version (DEV-387, DEV-238, DEV-453, DEV-210, DEV-217, DEV-452, DEV-359, DEV-454, DEV-457,
+  DEV-458). No other change. Breaking: no.
+
+## code.py 0.124, noknok_image_step 1.2.0 - 2026-12-26
+
+- DEV-458 - **a short WiFi dropout no longer ends the update of the brain software.** The download goes on where it
+  stopped, in the same start: up to 3 tries, inside the same time limit of 7 minutes. When the router does not answer, the
+  brain joins the WiFi again first. Before, one dropout meant waiting an hour. A refused file (wrong size, version or
+  sha256) is not tried again. `hello.image.last.why` says what happened ("the server did not answer") instead of
+  "ENOMEM". A file whose size is wrong is now refused before anything is written. Pico: the memory kept for HTTPS is free
+  when this download starts (it was not; a handshake without it can take 19 s). Breaking: no.
+- Bench: `bench_brain_update.py` p11 breaks the line once, twice and three times and leaves one request without an answer.
+
+## code.py 0.123.1 - 2026-12-26
+
+- DEV-457 (review) - the second copy of the paired phones is now the first thing a fresh start writes. The start markers (failed starts, new
+  WiFi, repair) are in the same flash sector as the Store and were written before it, so a power cut in the first start after the update could
+  still lose the pairing. Test: the same file, now with the real start code. Breaking: no.
+
+## code.py 0.123, noknok_pair 1.1.0 - 2026-12-26
+
+- DEV-457 - **a power cut during a save no longer unpairs the phones on a Pico 2 W.** The paired phones have a second copy in
+  `/data/wifi.json`, encrypted like the WiFi password. If the Store is lost, the brain takes them from there at the next start, before it
+  answers any request: the same phone works on without a new setup, and requests without a signature stay refused. The copy is made at the
+  setup, when a further phone is paired, and once at the next start of a brain that was set up before. A factory reset deletes both
+  copies. Test: `tools/test_dev457_pair_copy.py` (a power cut at every single write). Not yet on a brain. Breaking: no.
+
+## code.py 0.122 - 2026-12-26
+
+- DEV-454 - **the product is back sooner after a power cut that damaged it.** When the first three WiFi joins failed, a brain without its
+  product opened the setup hotspot and waited 5 minutes, also with the WiFi in range. At a weak signal (-70 dBm) every third or fourth join
+  fails by chance, so this hit 3 of 30 cuts. Now the brain looks for networks first, as it did anyway, and tries up to 5 more joins if the
+  saved one is there (at most about 35 s) before it opens the hotspot. Unchanged: network not in range, wrong password, a product that
+  is there, and the hotspot itself, which is never interrupted for this. Test: `tools/test_dev437_power_cut.py` part 4.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.121, noknok 1.61.0 - 2026-12-26
+
+- DEV-210 - **one press on the device no longer costs the customer the rest of the lost settings.** After a power cut wiped the
+  settings, `origin` now stays `lost` until a restore or a reset. The brain remembers which settings were touched since, on the device or in
+  the app, also when the chosen value equals the default, and a restore (`settings.set` with `restore: true`) puts back only the
+  others; the reply names the ones it left alone in `kept`. The list is part of the settings record and saved with the values.
+  A restore ends `lost` also when nothing was left to put back. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (`lost` is not on any released brain yet).
+
+## code.py 0.120, noknok 1.60.1 - 2026-12-26
+
+- DEV-359 - a USB module that comes back as its app instead of in its bootloader is asked for its read protection again before the visit
+  is repeated. Before, one protected in between still got the bootloader update. Test: `tools/test_usb_stage1.py`.
+- DEV-210 - a product without settings says `origin: none` after a loss, not `lost` for ever. A product with settings says `lost` from
+  the moment it has declared them (`none` for the first seconds of a start); a `restore` before that is `rejected`, try again.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.119 - 2026-12-26
+
+- DEV-210 / DEV-217 - **an app can put lost settings back safely.** `settings.get`, `settings.set` and `settings.reset` (scope `product`) also
+  reply `origin`, `epoch` and `gen`, so the settings page sees a loss without another request. `settings.set` takes `restore: true`:
+  applied only while `origin` is `lost`, else nothing changes and the reply is `ok:false, error:"not_lost"`, so a knob turned after the
+  loss or a second phone is never overwritten. Test: `tools/test_dev210_settings_state.py`. Not yet on a brain.
+  Breaking: no (new fields and a new option only).
+
+## code.py 0.118 - 2026-12-26
+
+- DEV-359 - **a read-protected module that needs a newer bootloader raises alert E11** ("a module needs a service update" in the app;
+  buzzer / red flash once per published version). It goes away when the module has the published bootloader. A module that cannot
+  say whether it is protected is only noted in the log: today that is every module. Test: `tools/test_stage1_bus.py`.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.117, noknok 1.60.0 - 2026-12-26
+
+- DEV-359 - **a bootloader update goes only to a module that says its flash is not read-protected.** On a read-protected module a
+  new stage-1 leaves it dead until it gets a programming clamp. The brain now asks the module's app right before the update
+  (`0xB5`, 3 bytes `[0xB5, state, state ^ 0xFF]`, `0x01` = not protected, `0x02` = protected). Protected, no answer or an unclear
+  answer = no bootloader update, I2C and USB alike; the module keeps running and still gets app updates.
+  **No released module firmware answers `0xB5` yet, so until it does no module gets a bootloader update.** The bench scripts
+  `bench_conductor_stage1.py` and `bench_stage1_rollout.py` need such a module too. New: `Conductor.flash_protection()`.
+  Tests: `tools/test_stage1_bus.py`, `tools/test_usb_stage1.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.116 - 2026-12-26
+
+- DEV-452 - **the crash record names every missing part.** `report.crash.missing` (saved when a product stops) now lists
+  third-party boards too, and a type once per missing piece: two LED Buttons gone = `["led_button", "led_button"]`. Before, a missing
+  board was not named and two modules of a type looked like one. Same field, still a list of types, so an app that does not
+  know the change names each part as before (a type twice when two are gone). Test: `tools/test_dev212_alerts.py`.
+  Not yet on a brain. Breaking: no.
+
+## code.py 0.115, noknok 1.59.0 - 2026-12-26
+
+- DEV-210 - **the app can see that a power cut wiped the settings.** On a Pico 2 W a cut during a save loses everything saved in nvm,
+  and the product silently went back to its defaults. `hello` and the default `status` now carry `settings` `{origin, epoch, gen, seq}`:
+  `origin` is `installed`, `stored`, `lost` or `none`. `lost` stays until somebody changes a value or an app puts them back, and
+  costs no extra write. The ESP32-S3 image keeps the old settings at such a cut since 0.108. Rules:
+  [docs/provisioning-http-api.md](docs/provisioning-http-api.md#settings-state-hellosettings).
+- Also fixed: after a failed save the next try reported success without writing.
+  Test: `tools/test_dev210_settings_state.py`. Not yet on a brain. Breaking: no (new fields only).
+
+## code.py 0.114 - 2026-12-26
+
+- DEV-453 - **ESP32-S3: after a failed setup try the phone gets back on the setup hotspot.** The hotspot came back, but gave no
+  address, so neither the setup page nor the app reached the brain until a restart. Since 0.32 we stopped the hotspot's address
+  service by hand; the Pico needs that, but on the ESP32-S3 the service ends with the hotspot by itself, and one stopped by hand
+  stays off. Now only the Pico does it. The hotspot for a new WiFi uses the same code. Test: `tools/test_setup_join.py`,
+  `tools/test_dev418_rewifi.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.113, noknok_rpc 0.10.1, noknok_feeds 0.3.2 - 2026-12-26
+
+- DEV-387, DEV-238 - two faults of 0.112 with routers that do not answer pings, found in the review before it was merged.
+  **The work after a join is no longer lost:** after a router restart the brain was online, but never fetched the time and never marked
+  the daily update check. **No endless rejoins on a good link:** when a router stopped answering pings, the brain left the WiFi
+  for about 4 s every 15 minutes, 98 times a day; now 5 times in the first half hour, then once every 6 hours. Answers to a
+  product's fetches and from the time server now also count as a working link, not only requests from the app.
+  Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain. Breaking: no.
+
+## code.py 0.112, noknok_rpc 0.10.0 - 2026-12-26
+
+- DEV-387, DEV-238 - **a brain whose WiFi says "connected" but passes no traffic recovers by itself.** Until now it looked dead in
+  the app until someone unplugged it: the link watch only asked the radio, and `connect()` does nothing while the radio says
+  "connected". Now 8 missed router pings in a row (one every 30 s, after a miss every 5 s) count as a dead link: the brain leaves the
+  network, joins again in the background and restarts the app channel, on the computer about 40 s after the link died. Pauses between
+  such rejoins grow from 1 to 15 minutes. No endless rejoins on a router that does not answer pings: a request from the app counts as a
+  working link, and a router that never answered gets 2 rejoins at most. New: `link.dead`, a `[WIFI]` line in the event history.
+  Likely cause on the Pico: the WiFi driver can keep saying "connected" after the router ended the connection
+  (georgerobotics/cyw43-driver pull request 180, not merged yet). Test: `tools/test_dev387_deaf_link.py`. Not yet on a brain.
+  Breaking: no.
 
 ## Bench tools (no brain change) - 2026-12-27
 
@@ -61,6 +239,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
   rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
   also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
+
 
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 

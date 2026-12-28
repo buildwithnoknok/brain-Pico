@@ -263,7 +263,7 @@ class Mode:
 class Stop(BaseException):
     pass
 
-def setup_run(b, during=None):
+def setup_run(b, during=None, orphans=False, resets=False):
     """run_ap_provisioning() until the module search is over. Returns start_ap's arguments."""
     seen = {}
     radio = sys.modules["wifi"].radio
@@ -272,6 +272,7 @@ def setup_run(b, during=None):
     radio.ipv4_address_ap = "192.168.4.1"
     def start_ap(**k):
         seen.update(k)
+        b.order.append("hotspot")
         radio.ap_active = True
     radio.start_ap = start_ap
     radio.stop_ap = radio.stop_station = lambda *a: None
@@ -280,7 +281,7 @@ def setup_run(b, during=None):
     b.ns["register_routes"] = lambda s: None
     b.ns["_free_tls_room"] = lambda *a: None
     b.ns["_wifi_scan_cache"] = {}
-    b.passes = []
+    b.passes, b.order = [], []
     b.rpc.service = lambda force=False: b.passes.append(b.ns["_search"])
     b.searches = []
     class Conductor:
@@ -293,7 +294,11 @@ def setup_run(b, during=None):
                 b.nk.search_hook()
             if during: during(b)
             return 2
-        def deinit(self): pass
+        def orphans(self): return orphans
+        def enumerate(self):
+            b.order.append("repair")
+            if resets: raise Stop()              # with a PicoHub it ends in a hard reset
+        def deinit(self): b.order.append("deinit")
     b.nk.Conductor = Conductor
     def sleep(s):
         if b.ns["_search"] in ("done", "failed") and not b.ns["_search_due"]:
@@ -327,6 +332,27 @@ check("during a search: no second Conductor, no second search", b2.inner is None
 b2.nk.Conductor = None
 b2.ns["_setup_search"]()
 check("a search that fails says failed", b2.ns["_search"] == "failed" and b2.nk.search_hook is None)
+
+print("restart before the hotspot, accepted data kept (DEV-479)")
+b4 = brain()
+setup_run(b4)
+check("nothing to repair: hotspot opens, no repair", b4.order[:2] == ["deinit", "hotspot"], b4.order)
+setup_run(b4, orphans=True)
+check("modules from before the wipe: repaired, buses freed, then the hotspot",
+      b4.order[:3] == ["repair", "deinit", "hotspot"], b4.order)
+setup_run(b4, orphans=True, resets=True)
+check("with a PicoHub: the restart comes before any hotspot", b4.order == ["repair"], b4.order)
+b5 = brain()
+seen_may = []
+def accepted(b):
+    seen_may.append(b.nk.may_reset())
+    b.ns["pending"]["ready"] = True
+    seen_may.append(b.nk.may_reset())
+    b.reboot = b.call("reboot")
+setup_run(b5, accepted)
+check("the search may restart until setup data is accepted, not after", seen_may == [True, False], seen_may)
+check("reboot is refused while accepted data waits", b5.reboot.get("error") == "setup_running", b5.reboot)
+check("after the search the rule is gone", b5.nk.may_reset is None)
 b3 = brain()
 check("outside setup mode: refused", b3.call("setup.search").get("ok") is False, b3.call("setup.search"))
 
