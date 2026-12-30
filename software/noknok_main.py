@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.133 (Sue): DEV-402 - noknok_rpc 0.10.2: a broken request is no longer shown in `status` and the log, very long id / op not echoed.
 # v0.132 (Sue): DEV-484 - op `report` with part = "hardware": power, USB port and devices, expected, missing and silent
 #   modules, the last restart of the chip.
 # v0.131 (Sue): DEV-479 - a wiped brain with modules that are still powered repairs their addresses (and restarts, if a PicoHub
@@ -771,7 +772,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.132"
+CODE_VERSION = "0.133"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below

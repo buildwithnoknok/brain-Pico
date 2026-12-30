@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.10.1"   # 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.10.2"   # 0.10.2 = DEV-402: a broken request is never shown (it can hold the WiFi password), a very long id / op is not echoed; 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -105,6 +105,7 @@ SEND_BUDGET      = 0.5      # s for the whole reply; then it is cut off (status.
 MAX_REPLY        = 3000     # bytes: keep replies under this. Bench 30 Oct (Pi4RFID, code.py
                             # loaded): 3165 B went out in 0.15 s, a 3663 B reply stalled
                             # ~6 s with the network stack stopped (no ping) - see DEV-169
+MAX_ID           = 64       # characters of a request's id / unknown op that a reply repeats (DEV-402)
 KEEPALIVE_IDLE   = 20.0     # s a kept-alive /rpc connection may sit idle (DEV-198). Longer
                             # than the phone's HTTP client idle time (Dart: 15 s), so the
                             # PHONE closes first and the closed connection's TIME_WAIT
@@ -483,6 +484,19 @@ class RpcError(Exception):
         self.code, self.detail = code, detail
 
 
+def _short_id(v):
+    """The request id to send back; None if it is very long. The reply to any stranger's request
+    must stay small: one over about 3.6 KB stalled the network stack (MAX_REPLY, DEV-402)."""
+    if v is None or (isinstance(v, int) and -(1 << 53) < v < (1 << 53)):
+        return v
+    if isinstance(v, str):
+        return v if len(v) <= MAX_ID else None
+    try:
+        return v if len(json.dumps(v)) <= MAX_ID else None
+    except Exception:
+        return None
+
+
 class Dispatcher:
     """op name → handler(args: dict, msg: dict) -> dict | None."""
 
@@ -509,11 +523,11 @@ class Dispatcher:
         """Never raises. Always returns a reply dict echoing the request id."""
         if not isinstance(msg, dict):
             return {"id": None, "ok": False, "error": "bad message"}
-        mid, op = msg.get("id"), msg.get("op")
+        mid, op = _short_id(msg.get("id")), msg.get("op")
         # A list or object as op is unhashable: .get() raised TypeError and the client got no reply.
         fn = self._ops.get(op) if isinstance(op, str) else None
         if fn is None:
-            return {"id": mid, "ok": False, "error": "unknown op: %s" % (op if isinstance(op, str) else type(op).__name__,)}
+            return {"id": mid, "ok": False, "error": "unknown op: %s" % (op[:MAX_ID] if isinstance(op, str) else type(op).__name__,)}
         global _last_req
         _last_req = time.monotonic()
         if self.authorize is not None:
@@ -582,13 +596,15 @@ class HttpCarrier:
             except BodyTooLarge as e:
                 reply = {"id": None, "ok": False, "error": "body too large", "limit": MAX_BODY}
             except Exception as e:
-                snippet = body[:100] if isinstance(body, (str, bytes)) else body
-                self.log("[rpc] bad json (%r): %r len=%s ct=%r cl=%r" % (
-                    e, snippet, len(body) if body else 0,
+                # DEV-402: never the text itself, not even a part: a setup request that arrives
+                # cut off holds a WiFi password the log filter does not know yet.
+                why = repr(e) if isinstance(e, OSError) else type(e).__name__
+                self.log("[rpc] bad json (%s): len=%s ct=%r cl=%r" % (
+                    why, len(body) if body else 0,
                     request.headers.get("Content-Type"),
                     request.headers.get("Content-Length")))
-                _last_bad["body"] = repr(snippet)
-                _last_bad["error"] = repr(e)
+                _last_bad["len"] = len(body) if body else 0
+                _last_bad["error"] = why
                 reply = {"id": None, "ok": False, "error": "bad json"}
             else:
                 reply = d.dispatch(msg)

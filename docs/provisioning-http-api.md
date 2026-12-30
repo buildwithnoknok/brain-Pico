@@ -302,7 +302,7 @@ without a paired phone (set up before 0.91, or by an app before 1.24.0) is open 
   `{"id", "op", "argj": "<args as a JSON string>", "auth": {"p", "b", "c", "m"}}`.
 - **Reply:** `{"id": <echoed>, "ok": true, ...fields}` or
   `{"id": <echoed>, "ok": false, "error": "<code>", "detail": "..."}`. Unknown op →
-  `"error": "unknown op: x"`; malformed body → `"bad json"`, `id: null`.
+  `"error": "unknown op: x"`; malformed body → `"bad json"`, `id: null`. An `id` over 64 characters comes back as `null` (code.py 0.133+).
 - **While a product runs** it is answered between module transactions (noknok.py's
   drivers pump the channel, throttled to 50 ms; ~1 ms idle, 10–100 ms per request,
   ≤ 240 ms when a phone stalls mid-request — soak, DEV-34 comment 10829). A product
@@ -317,7 +317,8 @@ without a paired phone (set up before 0.91, or by an app before 1.24.0) is open 
   phone request answered `bad json`. Keep power management off, and keep `SOCKET_TIMEOUT` /
   `BODY_GRACE` at 1 s; anyone shortening them again must re-test from a real phone, not
   from curl (curl sends one packet and never reproduces it). `status.last_bad_request`
-  keeps the last unparseable body for exactly this diagnosis.
+  keeps the length and the kind of error of the last unparseable request for this diagnosis (since
+  code.py 0.133 not its text: it can hold a WiFi password).
 
 | op | args | reply fields | notes |
 |----|------|--------------|-------|

@@ -49,7 +49,7 @@ One JSON request and one JSON reply, independent of the carrier.
 <- {"id": 8, "ok": false, "error": "unknown op: foo"}
 ```
 
-- `id`: chosen by the client, echoed in the reply. `op`: the operation name. `args`: an
+- `id`: chosen by the client, echoed in the reply (up to 64 characters, a longer one comes back as `null`). `op`: the operation name. `args`: an
   object (default `{}`).
 - `argj` + `auth`: a signed request (DEV-35, section 5). `token` (old reserved name) is ignored.
 - A reply is `{"id", "ok": true, ...fields}` or `{"id", "ok": false, "error": "<code>", "detail"?}`.

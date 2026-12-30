@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.133, noknok_rpc 0.10.2 - 2026-12-30
+
+- DEV-402 - a request that arrives cut off or broken is no longer shown in `status` (`full`) and in the console log, only its length and the
+  kind of error. A broken setup request could show the WiFi password there. `last_bad_request` has `len` and `error`, `body` is gone.
+- DEV-402 - a request `id` longer than 64 characters is not sent back (`id: null`), and the name of an unknown op is cut at 64. Such a
+  reply could get longer than the brain's network can send without a pause. New test `tools/test_dev402_security.py`. Breaking: only for
+  a client that uses ids longer than 64 characters; the noknok app does not.
+
 ## code.py 0.132, noknok_usb 1.12 - 2026-12-30
 
 - DEV-484 - the problem report can say why a module is missing. The op `report` with `part: "hardware"` gives the PicoHub's power data,
