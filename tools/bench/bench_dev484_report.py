@@ -54,15 +54,24 @@ try:
     good = r["usb"]["devices"] or []
     check("all well: powered, detected, listed", r["usb"]["powered"] and r["usb"]["detected"] and good and not r["missing"], r)
     check("normal report as before", "power" not in a and a["versions"] and a["boot"].get("reset"), a)
-    pico("exec", PRE + "print(c.picohub.set_rail('usb', False)); noknok.hard_reset()")
-    time.sleep(8)
-    _, r = reports()
+    for _ in range(3):                      # a Ctrl-C can crash the brain (DEV-462): then the port was not switched
+        pico("exec", PRE + "print(c.picohub.set_rail('usb', False)); noknok.hard_reset()")
+        time.sleep(8)
+        n, r = reports()
+        if n["boot"]["reason"] == "safemode":
+            print("NOTE the brain went through safe mode:", [e for e in n["events"] if "[SAFE]" in e][-1:])
+        if r["usb"]["powered"] is False:
+            break
     print("usb", r["usb"], "missing", r["missing"], "warnings", r["power"].get("warnings"))
     check("no power on the USB port", r["usb"]["powered"] is False and r["missing"], r)
     pico("exec", PRE + "print(c.picohub.set_rail('usb', 'auto')); noknok.hard_reset()")
     time.sleep(8)
     _, r = reports()
     check("power back: found again", r["usb"]["powered"] and not r["missing"], r)
+    rpc_call.call(HOST, "reboot", {})       # the starts without the module parked the product: three new tries
+    time.sleep(12)
+    _, r = reports()
+    check("product runs again", r["state"] == "provisioned", r)
 finally:
     print("RESULT", "FAIL" if fails else "PASS")
 sys.exit(1 if fails else 0)
