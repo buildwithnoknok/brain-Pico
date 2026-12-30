@@ -13,12 +13,12 @@ Bench only. X035 stage-1 1.1.0 is NOT published (Ecosystem `modules.json` delibe
 | `dev317_probe.py` | Pico | READ-ONLY I2C scan of both buses after a failure |
 
 ## Test channel (agent-hq, not in git)
-`agents@192.168.1.91:~/dev317_channel/`, served by `python3 -m http.server 8317` (log `~/dev317_channel.log`):
-- `modules_test.json` = Ecosystem registry (main) + `bootloader.stage1.CH32X035` -> `http://192.168.1.91:8317/index_x035_110.json`
+`agents@192.168.1.148:~/dev317_channel/`, served by `python3 -m http.server 8317` (log `~/dev317_channel.log`):
+- `modules_test.json` = Ecosystem registry (main) + `bootloader.stage1.CH32X035` -> `http://192.168.1.148:8317/index_x035_110.json`
 - `index_x035_110.json` -> `s1_x035_110.bin` (1.1.0, 3672 B, crc32 e3aaf47c = `git show e2fae9c:firmware/bin/noknok_stage1_x035.bin` in module-I2C-bootloader)
 
 The brain gets a bench `noknok_main.mpy` (main source, `MODULE_REGISTRY_URL` replaced by
-`http://192.168.1.91:8317/modules_test.json`, mpy-cross 10.3.1). Only the rig brain under test ever gets it.
+`http://192.168.1.148:8317/modules_test.json`, mpy-cross 10.3.1). Only the rig brain under test ever gets it.
 Stop the server and delete the folder after the run.
 
 ## Final run (Pi4RFID, PicoHub + LEDs 16x, Pico fed from the PicoHub = gate topology)

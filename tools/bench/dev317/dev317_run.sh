@@ -36,7 +36,7 @@ fail_readout() {   # $1 = pass number, $2 = what failed. Read-only from here on.
 }
 
 echo "$(date '+%F %T') RUNNING since $(date +%T), $N passes (logs: $R)" > "$V"
-say "START DEV-317 final run: $N passes; channel http://192.168.1.91:8317; $(lsusb | grep -c 1a86:8010) WCH-LinkE"
+say "START DEV-317 final run: $N passes; channel http://192.168.1.148:8317; $(lsusb | grep -c 1a86:8010) WCH-LinkE"
 pass_ok=0
 for i in $(seq "$FIRST" "$N"); do
     rc=2
