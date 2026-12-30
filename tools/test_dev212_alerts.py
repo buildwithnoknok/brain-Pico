@@ -306,5 +306,64 @@ check("fits one reply", len(text) <= ns["STATUS_BUDGET"] and rep["events"] and r
 ns["_controls_on"] = lambda: False
 check("no log lines with the app controls off", ns["_h_report"]({}, {})["log"] == [])
 
+print("-- report, part hardware (DEV-484)")
+
+
+class NoknokKnob:
+    def __init__(self, a, bus): self.address, self.i2c_bus, self.firmware_version = a, bus, "2.4.0"
+
+
+class NoknokLeds16:
+    present, serial, firmware_version = True, "cdabd8f333bcd85b39e339e3", "2.3.0"
+
+
+HUB = {"format": 1, "pd_state": "contract", "contract_v": 9.0, "contract_a": 2.22, "vin": 8.833, "iin": 0.168, "v5v": 5.115,
+       "temp_c": 20.5, "rails": {"bus_a": True, "bus_b": True, "usb": True, "mezz": False, "buck": True},
+       "inputs": {"usb_device": True, "mezz_present": False, "mezz_fault": False, "min_set": False, "min_suspended": False,
+                  "fixed_set": False}, "faults": [], "warnings": [], "reset_cause": "power_on"}
+RING = {"vid": "1209", "pid": "4e4e", "serial": "cdabd8f333bcd85b39e339e3"}
+regs = {"a": NoknokKnob(0x0E, "B"), "b": NoknokKnob(0x0F, "B"), "c": NoknokLeds16()}
+hub = types.SimpleNamespace(status=lambda: dict(HUB))
+cond = types.SimpleNamespace(_registry=regs, picohub=hub, _buses=lambda: [("B", None)], _scan=lambda bus: [0x0E])
+keep = nk.conductor, ns["load_wifi_credentials"]
+nk.conductor = lambda: cond
+ns["load_wifi_credentials"] = lambda: {"ssid": "MyHome", "password": "s3cretpw",
+                                       "module_firmware": {"usb_leds_16x": {}, "knob": {}, "picohub": {}, "display": {}}}
+kv["pslot"] = {"opt": ["display"]}
+usb = stub("noknok_usb", raw_devices=lambda limit: [RING])
+hw = lambda: ns["_h_report"]({"part": "hardware"}, {})
+r = hw()
+check("power like in status", r["power"] == HUB)
+check("USB: powered, detected, device answers", r["usb"] == {"powered": True, "detected": True, "devices": [RING],
+                                                            "bootloader": []}, str(r["usb"]))
+check("a silent module is marked", r["silent"] == [{"type": "knob", "count": 1}], str(r["silent"]))
+check("expected without optional modules and the PicoHub", r["expected"] == ["knob", "usb_leds_16x"], str(r["expected"]))
+check("nothing secret", not [s for s in ("MyHome", "s3cretpw") if s in json.dumps(r)])
+CPU.reset_reason = RR.WATCHDOG
+check("chip restart named", ns["_h_report"]({}, {})["boot"]["reset"] == hw()["boot"]["reset"] == "watchdog")
+usb.raw_devices = lambda limit: [dict(RING, pid="4e42")]
+check("module in its bootloader", hw()["usb"]["bootloader"] == [RING["serial"]])
+ns["_fit"]["missing"] = {"usb_leds_16x": 1}
+usb.raw_devices = lambda limit: [dict(RING, serial="f" * 24)] * limit
+regs.update({str(i): NoknokKnob(0x0F, "B") for i in range(6)})
+check("missing named", hw()["missing"] == [{"type": "usb_leds_16x", "count": 1}])
+check("worst case stays in one TCP segment", len(json.dumps(hw())) <= ns["STATUS_BUDGET"] and hw()["usb"]["more"], str(len(json.dumps(hw()))))
+
+
+def boom(*a): raise OSError("bus")
+
+
+hub.status = usb.raw_devices = boom
+r = hw()
+check("hub and USB list do not answer: still a reply", r["power"] == {"error": "bus"} and r["usb"] == {
+    "powered": None, "detected": None, "devices": None, "bootloader": []}, str(r["usb"]))
+nk.conductor = lambda: None
+ns["load_wifi_credentials"] = lambda: None
+del sys.modules["noknok_usb"]
+r = hw()
+check("in setup before the search: expected unknown", r["expected"] is None and r["power"] is None and r["silent"] == [])
+check("without part: the reply as before", "versions" in ns["_h_report"]({}, {}) and "power" not in ns["_h_report"]({}, {}))
+nk.conductor, ns["load_wifi_credentials"] = keep
+
 print("\n%s" % ("%d FAILED" % fails if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

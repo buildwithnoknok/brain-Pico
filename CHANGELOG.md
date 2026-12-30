@@ -4,6 +4,13 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.132, noknok_usb 1.12 - 2026-12-30
+
+- DEV-484 - the problem report can say why a module is missing. The op `report` with `part: "hardware"` gives the PicoHub's power data,
+  whether the USB port has power and something plugged in, every USB device that is listed, USB modules waiting in their bootloader, and
+  expected, missing and silent modules. The normal report also names the last restart of the chip (`boot.reset`). Older brains
+  ignore `part`. Breaking: no.
+
 ## code.py 0.131, noknok 1.63.0 - 2026-12-28
 
 - DEV-479 - after a wipe with modules that stayed powered, the setup hotspot opened, closed again after 10 to 15 s (the brain restarted for its

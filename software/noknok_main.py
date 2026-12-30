@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.132 (Sue): DEV-484 - op `report` with part = "hardware": power, USB port and devices, expected, missing and silent
+#   modules, the last restart of the chip.
 # v0.131 (Sue): DEV-479 - a wiped brain with modules that are still powered repairs their addresses (and restarts, if a PicoHub
 #   is there) BEFORE the setup hotspot opens; setup data once accepted is never lost to a restart of our own.
 # v0.130 (Sue): test candidate - 0.129 plus the three public signing keys (DEV-422, noknok_signed 1.0.3). Checking stays off.
@@ -769,7 +771,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.131"
+CODE_VERSION = "0.132"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2094,11 +2096,64 @@ def _fit_status(out, newest, limit):
         size = len(json.dumps(out))             # exact again (events_since may have grown)
 
 REPORT_EVENTS = 6
+REPORT_USB = 6          # USB devices per report: the reply stays inside one TCP segment
+
+def _report_hardware():
+    """DEV-484: `report` with part = "hardware": is the charger too weak, is a USB module not detected, or detected but
+    silent? Its own reply, because it does not fit beside the versions, the crash and the log lines (STATUS_BUDGET).
+    Never raises: what cannot be read is null."""
+    c = nk.conductor()
+    power = None
+    silent = {}                                  # found at the start, do not answer now
+    if c is not None:
+        here = _answering(c)
+        for m in c._registry.values():
+            if m is not None and not _is_here(m, here):
+                t = type(m).__name__.replace("Noknok", "").lower()
+                silent[t] = silent.get(t, 0) + 1
+        hub = getattr(c, "picohub", None)
+        if hub is not None:
+            try:
+                power = hub.status()
+            except Exception as e:
+                power = {"error": str(e)}
+    nu = sys.modules.get("noknok_usb")           # not loaded = no USB module in this product
+    devs = None
+    try:
+        devs = nu.raw_devices(REPORT_USB) if nu is not None else None
+    except Exception as e:
+        log(f"[report] USB list failed: {e!r}")
+    if power and "rails" in power:
+        usb = {"powered": power["rails"]["usb"], "detected": power["inputs"]["usb_device"]}
+    else:
+        usb = {"powered": None, "detected": None}    # no PicoHub: nobody measures it
+    usb["devices"] = devs
+    usb["bootloader"] = [d["serial"] for d in devs or [] if d["pid"] == "4e42" and d["vid"] == "1209"]
+    creds = load_wifi_credentials() or {}
+    mf = creds.get("module_firmware")
+    want = None                                  # in setup only the app knows the product
+    if isinstance(mf, dict):
+        slot = nk.store().get("pslot")
+        opt = (slot.get("opt") if isinstance(slot, dict) else None) or ()
+        want = sorted(t for t in mf if t != "picohub" and t not in opt)
+    out = {"part": "hardware", "state": _device_state(), "uptime": int(time.monotonic()),
+            "boot": {"reason": _boot_reason(), "reset": _reset_name()},
+            "power": power, "usb": usb, "expected": want,
+            "silent": [{"type": t, "count": n} for t, n in sorted(silent.items())],
+            "missing": [{"type": t, "count": n} for t, n in sorted((_fit.get("missing") or {}).items())],
+            "boards_missing": _fit.get("boards") or []}
+    while devs and len(json.dumps(out)) > STATUS_BUDGET:
+        devs.pop()                               # a hub full of other devices: say that the list is cut
+        usb["more"] = True
+    return out
 
 def _h_report(args, msg):
     """What the app can share when a product stopped (DEV-212, lifecycle P6): no WiFi name,
     password, address, setup code or module ID in it. Log lines only with the app controls on
-    (same rule as log.get). Fits STATUS_BUDGET: the oldest lines go first."""
+    (same rule as log.get). Fits STATUS_BUDGET: the oldest lines go first.
+    args.part = "hardware" (DEV-484) gives power, USB and missing modules instead, see _report_hardware()."""
+    if isinstance(args, dict) and args.get("part") == "hardware":
+        return _report_hardware()
     import noknok_alerts as al
     creds = load_wifi_credentials() or {}
     secrets = _log_secrets() + [creds.get("password"), creds.get("ssid"), pending.get("ssid")]
@@ -2109,7 +2164,8 @@ def _h_report(args, msg):
         crash = dict(crash)
         crash["message"] = al.clean(crash.get("message") or "", secrets)
     out = {"state": hello["state"], "strikes": _crash_count(), "alerts": hello["alerts"],
-           "boot": hello["boot"], "uptime": hello["uptime"], "versions": hello["versions"],
+           "boot": {"reason": _boot_reason(), "reset": _reset_name()},
+           "uptime": hello["uptime"], "versions": hello["versions"],
            "board": hello["board"], "product": hello["product"]["id"], "crash": crash or None,
            "modules": [{"type": type(m).__name__.replace("Noknok", "").lower(),
                         "fw": getattr(m, "firmware_version", None)}
@@ -3952,6 +4008,11 @@ def _boot_reason():
         return "safemode"
     if not _is_fresh_start():
         return "reload"
+    return _reset_name()
+
+def _reset_name():
+    """The last restart of the chip itself: power_on, brownout, reset, watchdog. Unlike _boot_reason() it survives the
+    reloads the brain makes on its way to the product. A Pico on a PicoHub reports a power cut as "reset"."""
     try:
         name = str(microcontroller.cpu.reset_reason).rsplit(".", 1)[-1]
     except Exception:

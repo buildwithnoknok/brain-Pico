@@ -25,7 +25,7 @@
 import time
 import struct
 
-__version__ = "1.11"  # 1.11 = DEV-388: discover(expected=) stops once the active set's USB modules are found; 1.10 = DEV-385: one owned usb.core.Device per module; old ones deinit()ed on purpose
+__version__ = "1.12"  # 1.12 = DEV-484: raw_devices(), what the USB host lists; 1.11 = DEV-388: discover(expected=) stops once the active set's USB modules are found; 1.10 = DEV-385: one owned usb.core.Device per module; old ones deinit()ed on purpose
 # 1.9 = DEV-303: a stale device entry (listed, unreadable) power-cycles the USB port
 # 1.8 = DEV-303: _send() retries a failed write once (re-finds the module when it went gone)
 # 1.7 = DEV-320: the host port comes from the noknok_board shim (PIO / native)
@@ -709,6 +709,28 @@ def available():
     """True if this CircuitPython build has USB host support (usb.core + usb_host).
     Lets the Conductor skip USB enumeration cleanly on I2C-only builds."""
     return _USB_OK
+
+
+def raw_devices(limit=6):
+    """DEV-484: every device the USB host lists now, noknok or not: [{"vid", "pid", "serial"}] (hex, lower case).
+    None while the host port was never started. Reads only descriptors (about 6 ms per device on a Pico 2 W), opens no
+    endpoint, so the drivers in use are not disturbed. serial None = listed, but it does not answer (or has none)."""
+    if not _USB_OK or _host_port is None:
+        return None
+    out = []
+    for d in usb.core.find(find_all=True):
+        if len(out) >= limit:
+            break
+        try:
+            row = {"vid": "%04x" % d.idVendor, "pid": "%04x" % d.idProduct, "serial": None}
+        except Exception:
+            continue
+        try:
+            row["serial"] = (d.serial_number or "").lower()[:32] or None
+        except Exception:
+            pass
+        out.append(row)
+    return out
 
 
 def ensure_host_port(dp=None, dm=None):
