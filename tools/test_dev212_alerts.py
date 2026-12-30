@@ -324,7 +324,10 @@ HUB = {"format": 1, "pd_state": "contract", "contract_v": 9.0, "contract_a": 2.2
 RING = {"vid": "1209", "pid": "4e4e", "serial": "cdabd8f333bcd85b39e339e3"}
 regs = {"a": NoknokKnob(0x0E, "B"), "b": NoknokKnob(0x0F, "B"), "c": NoknokLeds16()}
 hub = types.SimpleNamespace(status=lambda: dict(HUB))
-cond = types.SimpleNamespace(_registry=regs, picohub=hub, _buses=lambda: [("B", None)], _scan=lambda bus: [0x0E])
+cond = types.SimpleNamespace(_registry=regs, picohub=hub, _buses=lambda: [("B", None)], _scan=lambda bus: [0x0E],
+                             _FW_GROUPS=(("knob", "knob"),), _USB_FW_GROUPS=(("leds16", "usb_leds_16x"),),
+                             _TYPE_TO_MF_KEY={}, knob=[regs["a"]], leds16=[regs["c"]])
+nk.active_set = lambda: {}
 keep = nk.conductor, ns["load_wifi_credentials"]
 nk.conductor = lambda: cond
 ns["load_wifi_credentials"] = lambda: {"ssid": "MyHome", "password": "s3cretpw",
@@ -343,7 +346,9 @@ CPU.reset_reason = RR.WATCHDOG
 check("chip restart named", ns["_h_report"]({}, {})["boot"]["reset"] == hw()["boot"]["reset"] == "watchdog")
 usb.raw_devices = lambda limit: [dict(RING, pid="4e42")]
 check("module in its bootloader", hw()["usb"]["bootloader"] == [RING["serial"]])
-ns["_fit"]["missing"] = {"usb_leds_16x": 1}
+check("nothing missing, optional display is not named", hw()["missing"] == [], str(hw()["missing"]))
+cond.leds16 = []                                    # parked: noknok_fit did not run at this start, _fit is empty
+ns["_fit"].clear()
 usb.raw_devices = lambda limit: [dict(RING, serial="f" * 24)] * limit
 regs.update({str(i): NoknokKnob(0x0F, "B") for i in range(6)})
 check("missing named", hw()["missing"] == [{"type": "usb_leds_16x", "count": 1}])

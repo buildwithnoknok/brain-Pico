@@ -2136,12 +2136,22 @@ def _report_hardware():
         slot = nk.store().get("pslot")
         opt = (slot.get("opt") if isinstance(slot, dict) else None) or ()
         want = sorted(t for t in mf if t != "picohub" and t not in opt)
+    fit = _fit
+    if c is not None and want is not None:       # compared again: a parked brain has not done it at this start
+        try:
+            loaded = "noknok_fit" in sys.modules
+            import noknok_fit
+            fit = noknok_fit.check({"nk": nk}, c, creds, _parked_module)
+            if not loaded:
+                del sys.modules["noknok_fit"]    # boot-only, see BOOT_ONLY_MODULES
+        except Exception as e:
+            log(f"[report] module check failed: {e!r}")
     out = {"part": "hardware", "state": _device_state(), "uptime": int(time.monotonic()),
             "boot": {"reason": _boot_reason(), "reset": _reset_name()},
             "power": power, "usb": usb, "expected": want,
             "silent": [{"type": t, "count": n} for t, n in sorted(silent.items())],
-            "missing": [{"type": t, "count": n} for t, n in sorted((_fit.get("missing") or {}).items())],
-            "boards_missing": _fit.get("boards") or []}
+            "missing": [{"type": t, "count": n} for t, n in sorted((fit.get("missing") or {}).items())],
+            "boards_missing": fit.get("boards") or []}
     while devs and len(json.dumps(out)) > STATUS_BUDGET:
         devs.pop()                               # a hub full of other devices: say that the list is cut
         usb["more"] = True
