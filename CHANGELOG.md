@@ -9,6 +9,11 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 - DEV-227 - the workflow `brain-release` also builds the Pico 2 W image, so its record covers both brains. New input `commit`: builds a brain
   version that is already published again from the same commit. The commit must be on main. No change on a brain. Breaking: no.
 
+## tools/image/check_release.py - 2026-12-31
+
+- DEV-223 - the check of a published release also understands the images with two slots (since 0.131): manifest, Store, and that the drive inside
+  the `.uf2` holds only our `settings.toml`. Before, it stopped at the file names. Breaking: no.
+
 ## code.py 0.133, noknok_rpc 0.10.2 - 2026-12-30
 
 - DEV-402 - a request that arrives cut off or broken is no longer shown in `status` (`full`) and in the console log, only its length and the
