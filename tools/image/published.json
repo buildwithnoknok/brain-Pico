@@ -1,7 +1,39 @@
 {
  "format": 1,
- "note": "Brain images of releases that belong to no noknok release record. check_images.py compares them with GitHub every day. 0.133: from CI run 52806327339. 0.131: from CI run 52310558886. 0.78: from our own build. 0.73 and 0.56: read from GitHub on 24 Dec 2026 (files unchanged since they were published).",
+ "note": "Brain images of releases that belong to no noknok release record. check_images.py compares them with GitHub every day. 0.134: from CI run 52947441280. 0.133: from CI run 52806327339. 0.131: from CI run 52310558886. 0.78: from our own build. 0.73 and 0.56: read from GitHub on 24 Dec 2026 (files unchanged since they were published).",
  "downloads": [
+  {
+   "platform": "pico2w",
+   "version": "0.134",
+   "tag": "brain-0.134",
+   "files": [
+    "noknok-brain-pico2w-0.134-wipe.uf2",
+    "noknok-brain-wipe.uf2"
+   ],
+   "size": 2579456,
+   "sha256": "c1ea8f76b31a6b33cb0719b05137ed9f8b84184e577b70f23c0ece60abbefd1f"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.134",
+   "tag": "brain-0.134",
+   "files": [
+    "noknok-brain-pico2w-0.134.uf2",
+    "noknok-brain-recovery.uf2"
+   ],
+   "size": 2563072,
+   "sha256": "ca68397ae6b32b0bc83660a6298442ea937b3f6b8a3d13a4867d3441a543fa89"
+  },
+  {
+   "platform": "pico2w",
+   "version": "0.134",
+   "tag": "brain-0.134",
+   "files": [
+    "noknok-brain-pico2w-0.134-app.bin"
+   ],
+   "size": 1252240,
+   "sha256": "9b8355d0b3d0ac4763d16f3799a1af16dc4356bb079a528b73d601d3e78af10d"
+  },
   {
    "platform": "pico2w",
    "version": "0.133",

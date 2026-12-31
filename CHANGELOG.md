@@ -4,6 +4,10 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Brain 0.134 published - 2026-12-31
+
+- DEV-227 - image list only: brain 0.134 is the published Pico 2 W image. No change on a brain. Breaking: no.
+
 ## code.py 0.134 - 2026-12-31
 
 - DEV-489 - **Pico 2 W: the setup hotspot is itself again after a wrong WiFi password.** The radio went on trying the failed WiFi while the
