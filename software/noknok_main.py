@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.134 (Sue): DEV-489 - Pico: after a failed setup join the radio leaves that WiFi before the hotspot comes back; it kept on trying
+#   and held the hotspot on the router's channel, slow or silent. DEV-490 - Pico: a join right after a soft reload could lose its
+#   link at once and nobody noticed: the first join waits, and one that does not hold is repeated. DEV-491 - hello names CircuitPython "11.0.0".
 # v0.133 (Sue): DEV-402 - noknok_rpc 0.10.2: a broken request is no longer shown in `status` and the log, very long id / op not echoed.
 # v0.132 (Sue): DEV-484 - op `report` with part = "hardware": power, USB port and devices, expected, missing and silent
 #   modules, the last restart of the chip.
@@ -772,7 +775,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.133"
+CODE_VERSION = "0.134"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1619,7 +1622,7 @@ def connect_wifi(ssid, password):
     try:
         rpc.fresh_join(ssid, password)       # DEV-418: a corrected password on the ESP32-S3
         for lease in range(1, ROGUE_LEASE_TRIES + 1):
-            wifi.radio.connect(ssid, password, timeout=WIFI_TIMEOUT_S)
+            _join_holding(ssid, password)
             log(f"[wifi] Connected — IP: {wifi.radio.ipv4_address}")
             _log_link()
             if not _rogue_lease():
@@ -1642,6 +1645,30 @@ def connect_wifi(ssid, password):
         return False
 
 _wifi_error = None          # text of the last failed join (connect_wifi)
+JOIN_QUIET_S = 1.5          # DEV-490: no join before this age of the VM (Pico)
+JOIN_HOLD_S  = 0.3          # ... and how long a new link is watched
+JOIN_LOST    = 2            # joins again when the link was lost at once
+
+def _join_holding(ssid, password):
+    """radio.connect(), and the link must still be there a moment later. DEV-490, bench 31 Dec 2026, Pico 2 W:
+    a soft reload leaves the WiFi, and the radio reports that about 1 s late. A join made in that time says
+    "connected" and is gone 5 to 60 ms later (5 of 9), or times out; it does not come back by itself, so every
+    download of that start failed ("no DNS server", OSError 118). Raises like connect()."""
+    pico = _is_pico()
+    if pico:
+        time.sleep(max(0, _vm_start + JOIN_QUIET_S - time.monotonic()))
+    for again in range(JOIN_LOST + 1):
+        wifi.radio.connect(ssid, password, timeout=WIFI_TIMEOUT_S)
+        if not pico:
+            return
+        end = time.monotonic() + JOIN_HOLD_S
+        while wifi.radio.connected:
+            if time.monotonic() >= end:
+                return
+            time.sleep(0.02)
+        log("[wifi] the link was lost right after the join")
+    raise ConnectionError("link lost right after the join")
+
 ROGUE_LEASE_TRIES = 3       # joins in a row before a setup-hotspot lease is accepted
 
 def _log_link():
@@ -1684,6 +1711,16 @@ def _stop_ap():
             stop()
         except Exception as e:
             log(f"[ap] stop_dhcp_ap: {e!r}")
+
+def _leave_failed_wifi():
+    """DEV-489: before the hotspot comes back after a failed join. A join goes on in the radio after connect() gave
+    up, and hotspot and WiFi share one radio: the hotspot moved to the router's channel (20 dB weaker on the bench)
+    and answered after up to 20 s or not at all. Pico only: the ESP32-S3 needs its station for the next join."""
+    if _is_pico():
+        try:
+            wifi.radio.stop_station()
+        except Exception as e:
+            log(f"[wifi] leaving the network: {e!r}")
 
 def _join_reason(err):
     """Classify a CircuitPython join error for the app (DEV-100): 'auth' (wrong
@@ -1898,7 +1935,7 @@ def _h_hello(args, msg):
                      "noknok": getattr(nk, "__version__", None),
                      "noknok_usb": usb_v,
                      "rpc": rpc.__version__,
-                     "circuitpython": sys.version.split(" on ")[0]},
+                     "circuitpython": "%d.%d.%d" % tuple(sys.implementation.version[:3])},
         "release": _release(),            # DEV-395
         "image": _image_info(),           # DEV-226: slot, version, how the last new one ended
         "online": bool(wifi.radio.connected),
@@ -3124,6 +3161,7 @@ def run_ap_provisioning(retry_s=None):
             # the CYW43 radio in a state where AP mode no longer works.
             log(f"[ap] WiFi join failed ({reason}, {attempts} attempt(s)) — "
                 "restarting hotspot for retry")
+            _leave_failed_wifi()
             _join_failed(ssid, reason, attempts, detail)
             pending["ready"] = False
             time.sleep(1)

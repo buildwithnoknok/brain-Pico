@@ -23,6 +23,7 @@
 # final main() call, so nothing boots.
 
 import os
+import re
 import sys
 import types
 
@@ -441,6 +442,60 @@ for n in (1, 2, 3):
     ns["_stop_ap"]()
     check("  ...and none once it is closed (DEV-113)", idf.dhcp != "STARTED", idf.dhcp)
 ns["wifi"].radio, ns["_is_pico"] = real_radio, real_is_pico
+
+print("\nPico: a join that loses its link at once (DEV-490)")
+clk = [100.0]
+real_time = ns["time"]
+class Clock:
+    monotonic = staticmethod(lambda: clk[0])
+    def __getattr__(self, n): return getattr(real_time, n)
+    def sleep(self, s): clk[0] += s
+class Air:
+    """connect() works; `lost` = for how many joins the link goes away 60 ms later (never by itself again)."""
+    ipv4_address, ipv4_gateway, ipv4_dns, ap_active, ap_info = "192.168.1.9", "192.168.1.1", "192.168.1.1", False, None
+    def __init__(self, lost, err=None): self.lost, self.err, self.joins, self.gone, self.stops = lost, err, [], None, 0
+    def connect(self, ssid, pw, timeout=None):
+        self.joins.append(clk[0])
+        if self.err: raise ConnectionError(self.err)
+        self.gone = clk[0] + 0.06 if len(self.joins) <= self.lost else None
+    def stop_station(self): self.stops += 1
+    @property
+    def connected(self): return bool(self.joins) and (self.gone is None or clk[0] < self.gone)
+def join(air, pico=True, age=0.4):
+    ns["wifi"].radio, ns["_is_pico"], ns["time"], ns["_vm_start"] = air, (lambda: pico), Clock(), clk[0] - age
+    t = clk[0]
+    return ns["connect_wifi"]("Home", "pw"), clk[0] - t
+a = Air(0); ok, took = join(a)
+check("just after a reload: the join waits until the VM is %.1f s old" % ns["JOIN_QUIET_S"],
+      ok and len(a.joins) == 1 and abs(took - (ns["JOIN_QUIET_S"] - 0.4) - ns["JOIN_HOLD_S"]) < 0.05, took)
+a = Air(0); ok, took = join(a, age=60)
+check("later: no wait, only the look at the link", ok and took < ns["JOIN_HOLD_S"] + 0.05, took)
+a = Air(1); ok, took = join(a, age=60)
+check("link lost 60 ms after the join: joined again, True", ok and len(a.joins) == 2 and a.connected, a.joins)
+a = Air(99); ok, took = join(a, age=60)
+check("lost every time: False after %d joins, with a reason" % (ns["JOIN_LOST"] + 1),
+      not ok and len(a.joins) == ns["JOIN_LOST"] + 1 and "link lost" in ns["_wifi_error"]
+      and ns["_join_reason"](ns["_wifi_error"]) == "other", ns["_wifi_error"])
+a = Air(0, "Unknown failure 1"); ok, took = join(a, age=60)
+check("a refused join is not repeated here", not ok and len(a.joins) == 1)
+a = Air(1); ok, took = join(a, pico=False)
+check("ESP32-S3: one join, no wait (unchanged)", ok and len(a.joins) == 1 and took == 0, took)
+
+print("\nafter a failed setup join the radio leaves that WiFi (DEV-489)")
+for pico in (True, False):
+    a = Air(0); ns["wifi"].radio, ns["_is_pico"] = a, lambda: pico
+    ns["_leave_failed_wifi"]()
+    check("%s: station %s" % ("Pico" if pico else "ESP32-S3", "stopped" if pico else "untouched"), a.stops == pico)
+body = open(CODE, encoding="utf-8").read() if "CODE" in globals() else open(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "software", "noknok_main.py"), encoding="utf-8").read()
+body = body[body.index("def run_ap_provisioning"):body.index("def _release_conductor")]
+check("the setup loop does it before the hotspot comes back",
+      0 < body.index("restarting hotspot for retry") < body.index("_leave_failed_wifi()") < body.index('_join_failed(ssid, reason'))
+ns["wifi"].radio, ns["_is_pico"], ns["time"] = real_radio, real_is_pico, real_time
+
+print("\nhello names CircuitPython as a plain number (DEV-491)")
+v = h["versions"]["circuitpython"]
+check("three numbers, nothing else", re.match(r"^\d+\.\d+\.\d+$", v), v)
 
 print("\n%s (%d failure%s)" % ("PASS" if not fails else "FAIL", fails, "" if fails == 1 else "s"))
 sys.exit(1 if fails else 0)
