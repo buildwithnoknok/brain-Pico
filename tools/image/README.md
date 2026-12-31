@@ -482,8 +482,9 @@ gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0
 image, comes from another commit, holds a password, a key, a bench setting or a personal file, or when its tag already serves other bytes.
 Every new image needs a new `code.py` version.
 
-**Today only the ESP32-S3 image is in it.** The Pico 2 W joins when its two-slot image is proven (DEV-223): one job and one
-`--images` line in `brain-release.yml`. Until then the candidate says NOT COMPLETE and the Ecosystem check refuses the record.
+Both images are in it, ESP32-S3 and Pico 2 W (since 31 Dec 2026). If the brain version is already published, add
+`-f commit=<full sha>` of that release: the build stamps the commit time into the images, so another commit gives other files.
+Then the Pico release `brain-<version>` exists already. Do not create it again; its slot image `...-app.bin` must be among its files.
 
 Publish these with `--latest=false`: the recovery links of the Pico 2 W point to the newest `brain-<version>` release.
 

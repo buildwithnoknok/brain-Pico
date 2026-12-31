@@ -4,6 +4,11 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Release pipeline - 2026-12-31
+
+- DEV-227 - the workflow `brain-release` also builds the Pico 2 W image, so its record covers both brains. New input `commit`: builds a brain
+  version that is already published again from the same commit. The commit must be on main. No change on a brain. Breaking: no.
+
 ## code.py 0.133, noknok_rpc 0.10.2 - 2026-12-30
 
 - DEV-402 - a request that arrives cut off or broken is no longer shown in `status` (`full`) and in the console log, only its length and the

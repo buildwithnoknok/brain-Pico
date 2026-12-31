@@ -4,8 +4,9 @@
 # DEV-227: a noknok release, built and assembled up to the signature. It publishes NOTHING and holds no key: the
 # result is the artifact "noknok-candidate" with the images, the unsigned release record and NEXT-STEPS.md.
 # Manual start, from main:
-#   gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0 [-f severity=security] [-f notes="..."] [-f min_app=1.31.0]
-# Pico 2 W (DEV-223): when its two-slot image is proven, add a job `pico` like `s3` and one more --images line.
+#   gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0 [-f severity=security] [-f notes="..."] [-f min_app=1.31.0] [-f commit=<full sha>]
+# commit: needed when the brain version is already published. The build stamps the commit time into the images, so only the
+# same commit gives the same files. It must be on main.
 name: brain-release
 on:
   workflow_dispatch:
@@ -24,17 +25,31 @@ on:
       min_app:
         description: oldest noknok app that can start it, e.g. 1.31.0 (empty = any)
         default: ""
+      commit:
+        description: full commit on main to build (empty = newest main)
+        default: ""
 permissions:
   contents: read
 jobs:
   s3:
     uses: ./.github/workflows/brain-s3-image.yml
+    with:
+      commit: ${{ inputs.commit }}
+  pico:
+    uses: ./.github/workflows/brain-pico-image.yml
+    with:
+      commit: ${{ inputs.commit }}
   candidate:
-    needs: s3
+    needs: [s3, pico]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+      - name: the commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: buildwithnoknok/Ecosystem
@@ -43,6 +58,10 @@ jobs:
         with:
           name: brain-s3-a
           path: _s3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: brain-pico-a
+          path: _pico
       - name: candidate
         env:                       # inputs only through the environment, never pasted into the script
           RELEASE: ${{ inputs.release }}
@@ -52,7 +71,7 @@ jobs:
         run: |
           python3 -I tools/image/release_candidate.py make --ecosystem _ecosystem --release "$RELEASE" \
             --severity "$SEVERITY" --notes "$NOTES" --min-app "$MIN_APP" \
-            --images _s3/recovery --out "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+            --images _pico/install --images _s3/recovery --out "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
