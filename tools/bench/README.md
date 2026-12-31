@@ -111,3 +111,4 @@ DEV-97 / DEV-74 bench scripts (Bob, 19 Oct 2026; all run with `pico.py run`):
 | `bench_s3_ctrlc.py` | ESP32-S3: does an image crash when several Ctrl-C arrive in a row (DEV-462)? Hundreds of bursts at the prompt in a few minutes, prints the crash address. `--guest` also takes an official CircuitPython without our patches. |
 | `bench_dev489_phone.py` | DEV-489: an Android phone on adb measures the setup hotspot (20 x `hello`, channel) before and after a wrong home WiFi password. A repeat after a fix needs the same rounds on both images. |
 | `bench_dev490_link.py` | DEV-490: is a WiFi join that is made right after a soft restart still there a moment later? Joins after several pauses, console only, nothing is changed on the brain. |
+| `bench_dev489_s3client.py` | DEV-489: the same measurement with an ESP32-S3 as the client (`pico.py run` on its console). Shows the fault more clearly than a phone. |
