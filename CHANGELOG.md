@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.134 - 2026-12-31
+
+- DEV-489 - **Pico 2 W: the setup hotspot is itself again after a wrong WiFi password.** The radio went on trying the failed WiFi while the
+  hotspot was open. Both share one radio, so the hotspot moved to the router's channel and some answers took up to 20 s or did not come. The
+  brain now leaves that WiFi before it opens the hotspot again. The ESP32-S3 is unchanged.
+- DEV-490 - **Pico 2 W: an install no longer fails because the WiFi link was lost right after a restart.** After a restart that keeps the radio on, the
+  radio reports about 1 s late that it left the WiFi. A join made in that time said "connected" and was gone 5 to 60 ms later, so all
+  three install attempts could fail ("no DNS server", OSError 118). The first join now waits until 1.5 s after the restart, and a link that
+  does not hold for 0.3 s is joined again.
+- DEV-491 - `hello` names CircuitPython as "11.0.0" instead of Python's whole version line. Breaking: no.
+
 ## Release pipeline - 2026-12-31
 
 - DEV-227 - the workflow `brain-release` also builds the Pico 2 W image, so its record covers both brains. New input `commit`: builds a brain
