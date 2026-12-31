@@ -5,7 +5,7 @@
   PICO_PORT=<console of the S3> python3 tools/pico.py run tools/bench/bench_dev489_s3client.py 540      set AP first
 
 20 x hello, then twice: a wrong password for NET, the hotspot's channel, 2 x 20 hello. About 7 minutes, run it detached. It shows the
-fault more clearly than a phone. Bench 31 Dec 2026: 0.133 12 of 80 slow after a wrong password (up to 20.2 s) and channel 1 -> 11;
+fault more clearly than a phone. Bench 31 Dec 2026: 0.133 15 of 80 slow after a wrong password (up to 20.2 s) and channel 1 -> 11;
 0.134 0 of 80, channel unchanged. No file on the S3 is changed; restart it afterwards.
 """
 import wifi, socketpool, time, json
