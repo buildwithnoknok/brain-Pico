@@ -7,7 +7,7 @@
 #   PICO_SERIAL=<serial> python3 bench_dev473_store_loss.py STEPS --plug IP --plug-id ID [--n 10] [--other MANIFEST]
 #
 # Runs on the host that has the brain's console. The brain has ONE supply, the charger on the Shelly plug (its USB cable
-# is data only), is set up with a product and runs code.py 0.135 or newer from its image. No WiFi is switched off: for
+# is data only), is set up with a product and runs code.py 0.137 or newer from its image. No WiFi is switched off: for
 # "no WiFi" the network name in /data/wifi.json is changed to one that does not exist.
 # STEPS, comma separated:
 #   install   both products installed once (--other, then --product): an older version wrote no second copy
