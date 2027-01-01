@@ -293,6 +293,8 @@ falls into a write. CircuitPython switches the watchdog off at every reload and 
 
 `NOKNOK_WATCHDOG = "off"` in `settings.toml` switches it off. The app-channel op `mem` shows its state: `guard: {state, max_s, hangs}`, where
 `max_s` is the longest break of this run.
+`NOKNOK_WATCHDOG = 1` also enables the test op `bench.wifi_drop` (WiFi off for a few seconds). On a brain with a paired phone only that
+phone can send it (DEV-35); on a brain without one, anyone on the same network can while the setting is on.
 
 `NOKNOK_MDNS` is on by default since
 code.py 0.36: the one idle hang seen while advertising (17 Sep 2026) never came back in three
