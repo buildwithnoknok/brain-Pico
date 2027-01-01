@@ -1,0 +1,46 @@
+# Setup code and label for a Pico 2 W brain
+
+`station.py` gives a brain its own setup code (the password of its setup hotspot), checks it and makes the label.
+You need Python 3.10+, `pip install pyserial pillow`, and a Pico 2 W on USB.
+
+```
+python station.py --sample --printer ADDRESS    # one TEST label: is the right roll in, does it look right?
+python station.py --printer ADDRESS             # the real thing; the address is remembered
+python station.py --picture FOLDER              # no label printer: the label as a picture
+```
+
+Printer: Brother QL-720NW in the same network, roll DK-11209 (62 x 29 mm). With another roll it should refuse to print and blink red.
+
+## One device
+
+1. Plug in one Pico. Do not press its button. (A Pico that stays silent: hold BOOTSEL while plugging it in.)
+2. Wait. The script writes the released brain software, makes the code and lets the brain confirm it (2 to 4 minutes).
+3. Two labels come out. Scan **each** with the phone camera and join the network it offers.
+4. Both joined: type `yes`. Stick one label on the underside of the product, put the other into the packaging.
+
+| What the script asks or says | Answer |
+|---|---|
+| "Does this device have its own label, and can you read it?" | `yes`: it keeps its code, nothing is printed. `no`: new code, new labels; destroy old ones |
+| "type the brain's name" | the last 4 characters it just showed. Only then are the old code and WiFi erased |
+| a label is unreadable | `print` prints both again; destroy the bad ones |
+| `STOP: ...` or the power failed halfway | start again with the same Pico |
+
+## Your own brain
+
+Use `--picture`, print the picture twice and delete the file. Or choose a code yourself: 8 to 63 letters or digits in `settings.toml`,
+`NOKNOK_SETUP_CODE = "..."`. **Without a code the setup hotspot is open**, and your WiFi password crosses it unprotected during setup.
+
+## Never use the `-wipe` image on a labelled device
+
+It erases the code: the hotspot is open again and the label is worth nothing. Updates in the app and the normal image
+(`noknok-brain-recovery.uf2`) keep the code. The station refuses every image that would touch the place where the brain keeps it,
+whatever the file is called. A file you drag onto the Pico by hand is not checked by anybody.
+
+## Where the code is
+
+In the brain, on the labels and, after the first setup, in the app. The script does not show it and writes it to no file (except
+`--picture`). `log.csv` in `noknok/setup-labels` in your home folder holds date, brain name, software version and result. The label goes
+to the printer unencrypted over your own network, and whoever has USB access to a brain can read its code.
+
+Tests: `python tools/test_dev348_station.py`; on a bench Pi `tools/bench/bench_dev348_station.py`.
+The look of the label is the block "layout" at the top of `label.py`. ESP32-S3 brains are not supported yet.

@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## Tools only - 2027-01-01
+
+- DEV-348 - new: `tools/setup_label/station.py` gives a Pico 2 W its own setup code, lets the brain confirm it and prints two labels with
+  a QR code (or makes a picture of the label). It refuses every image that would erase the code of a labelled brain. Host test
+  `tools/test_dev348_station.py`, bench script `tools/bench/bench_dev348_station.py`. No change on a brain. Breaking: no.
+
 ## code.py 0.138, noknok_rpc 0.11.0, noknok_ble 2.0.1 - 2027-01-01
 
 - DEV-493 - stricter checks on requests from the network: a size limit for replies, setup values are checked for type and length, and
