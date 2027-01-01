@@ -176,8 +176,8 @@ check("  ...no further nvm writes once it is 0", writes == [], writes)
 check("a later fault gets its restarts again", run_safemode() and NVM[6] == 0xA1)
 check("POWER_ON boot clears the count (code.py main)",
       "ResetReason.POWER_ON" in src and "_sm_clear()" in src.split("def main():")[1].split("log_new_boot()")[0])
-check("[WDT] event not repeated on the post-update reload",
-      "and not _skip_ota_once" in src)
+check("[WDT] event only at a start of the chip, never on a reload",
+      src.count("_hang_check(") == 2 and "_hang_check(plugged_in)" in src.split("def _main():")[1].split("if not fast:")[0])
 check("run_product arms the stable-run clear only when the count is not 0",
       "if _sm_count():" in src.split("def run_product(")[1].split("exec(")[0])
 check("the drivers' service hook is code.py's _service (not rpc.service directly)",

@@ -4109,12 +4109,12 @@ def _hang_check(plugged_in):
 
 def _guard_on():
     """DEV-466: the product starts. NOKNOK_WATCHDOG = "off" in settings.toml = no guard."""
-    if str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
-        return
     def waits():
         _set_crash_count(0)
         event("[WDT] the product waits longer than 8 s on purpose - not restarted for that any more")
     try:
+        if str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
+            return
         import noknok_guard as guard
         guard.start(nk.store(), _product_key(), log, waits)
         rpc.guard, nk.long_hook = guard, guard.hold
@@ -4122,7 +4122,7 @@ def _guard_on():
         log(f"[guard] not started: {e!r}")
 
 def _guard_off():
-    guard, rpc.guard, nk.long_hook = rpc.guard, None, None
+    guard, rpc.guard, nk.long_hook = getattr(rpc, "guard", None), None, None
     if guard is not None:
         guard.stop()
 
