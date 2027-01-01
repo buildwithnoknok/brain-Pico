@@ -4,6 +4,18 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.140, noknok 1.65.0, noknok_signed 1.1.0, noknok_install 1.7.1 - not released
+
+- DEV-59 - **a brain with the noknok image installs only what noknok signed** (ADR-018). Until now the check was off everywhere. It is part of the
+  software now: an update never changes `settings.toml`, so a switch there would not have reached brains that are already in use. The old line
+  `NOKNOK_REQUIRE_SIGNED = 0` no longer switches it off. `NOKNOK_ALLOW_UNSIGNED = 1` does, for benches and your own experiments. Your own
+  products (`NOKNOK_DEV_SOURCES`) install as before.
+  **A freshly installed brain knows its release:** the image carries the number of the noknok release it was built for
+  (`tools/image/release.txt`). A brain on no release takes module firmware from that signed release, no longer from `index.json` on main, and
+  stores the number once every part matches. `release_candidate.py` refuses images built for another release. Tests in
+  `tools/test_dev397_signed.py` and `tools/test_dev227_candidate.py`. Breaking: yes for benches that install unsigned products from the
+  noknok catalog or module firmware from main: add `NOKNOK_ALLOW_UNSIGNED = 1`.
+
 ## code.py 0.139, noknok 1.64.0, noknok_guard 1.0.0, noknok_rpc 0.12.0, noknok_feeds 0.3.4, noknok_image_step 1.2.1 - 2027-01-01
 
 - DEV-466 - **a product that froze restarts by itself.** Until now it stood still until somebody pulled the plug. The new `noknok_guard` uses

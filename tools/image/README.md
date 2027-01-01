@@ -421,6 +421,7 @@ python3 -I tools/image/build_brain_pico_slots.py --fw WORKDIR/out/firmware.bin
 
 The GitHub workflow `brain-pico-image` does both, twice, and fails when the two results differ. Host test:
 `tools/test_brain_pico_slots.py`. Bench test: `tools/bench/pico_slots.py` (over the USB console, no WiFi, no hands).
+`tools/image/release.txt` holds the noknok release the image is built for (DEV-59): change it before the first build of a new release.
 `*-app.bin` is what an update installs, `release-entry.json` the `brain` entry `pico2w` for a noknok release record.
 
 ## Your own program locks the brain up

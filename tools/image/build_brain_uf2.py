@@ -303,6 +303,17 @@ def code_version():
     raise RuntimeError("CODE_VERSION not found in noknok_main.py")
 
 
+def noknok_release():
+    """DEV-59: the noknok release this source is built for (tools/image/release.txt). A file and not an input of the
+    build, so that the same commit always gives the same image."""
+    with open(os.path.join(REPO, "tools", "image", "release.txt"), encoding="utf-8") as f:
+        n = f.read().strip()
+    p = n.split(".")
+    if len(p) != 3 or not all(x.isdigit() and str(int(x)) == x and len(x) <= 4 for x in p):
+        raise RuntimeError("tools/image/release.txt must hold one number like 2.1.0, not %r" % n)
+    return n
+
+
 def compile_mpy(mpy_cross, lib, tmp):
     out = os.path.join(tmp, lib + ".mpy")
     # cwd = software/ and a bare source name: no host path inside the .mpy (reproducible,

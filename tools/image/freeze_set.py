@@ -8,7 +8,7 @@
 #
 # DIR gets boot.py / code.py / safemode.py, every brain module of the drive image (same list:
 # build_brain_uf2.LIBS, on the S3 + build_brain_s3.S3_LIBS), software/lib/ and:
-#   noknok_image.py   FROZEN = True (noknok.own_image()), the version, the module names nobody may
+#   noknok_image.py   FROZEN = True (noknok.own_image()), the version, the noknok release (release.txt), the module names nobody may
 #                     shadow, and the board's default settings.toml
 #   manifest.py       what CircuitPython's build freezes (tools/cpbuild/build_s3.sh, build_pico.sh)
 # --test-version / --test-hang / --test-crash make images for the update tests. Never publish one.
@@ -71,8 +71,8 @@ def make(board, out, test_version=None, test_hang=False, test_crash=False):
     # comments stay out of the image; the full file is in the repo
     keep = [ln for ln in settings.replace("\r\n", "\n").split("\n") if ln and not ln.startswith("#")]
     write(os.path.join(out, "noknok_image.py"), (
-        "# made by tools/image/freeze_set.py (DEV-225)\nFROZEN = True\nVERSION = %r\nMODULES = %r\n"
-        "SETTINGS = %r\n" % (version, tuple(names), "\n".join(
+        "# made by tools/image/freeze_set.py (DEV-225)\nFROZEN = True\nVERSION = %r\nRELEASE = %r\nMODULES = %r\n"
+        "SETTINGS = %r\n" % (version, pico.noknok_release(), tuple(names), "\n".join(
             ["# noknok default settings, written by the brain (software/boards/)"] + keep) + "\n")).encode())
     lines.append('freeze(".", "noknok_image.py", opt=1)')
     write(os.path.join(out, "manifest.py"), ("\n".join(lines) + "\n").encode())

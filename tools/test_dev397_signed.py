@@ -189,8 +189,9 @@ check("no signing code is loaded", not {"noknok_signed", "noknok_sigverify"} & s
 check("an older version still installs", install(manifest("1.0.0"), None)[0])
 check("hello: signed_only false", nm._h_hello({}, {})["signed_only"] is False)
 with open(os.path.join(HERE, "..", "software", "settings.toml"), encoding="utf-8") as f:
-    check("the shipped settings.toml has the switch off and no test key",
-          "\nNOKNOK_REQUIRE_SIGNED = 0\n" in (t := f.read()) and "NOKNOK_TEST_KEY" not in t)
+    t = f.read()
+    check("the shipped settings.toml switches nothing off and has no test key",
+          not [ln for ln in t.split("\n") if ln.startswith(("NOKNOK_REQUIRE_SIGNED", "NOKNOK_ALLOW_UNSIGNED"))] and "NOKNOK_TEST_KEY" not in t)
 
 import noknok_signed as ns        # noqa: E402
 import noknok_release as nr       # noqa: E402
@@ -388,6 +389,76 @@ check("switch off: a record loads and says it was not checked", nr.fetch(web, "2
 web.files[nm.MODULE_REGISTRY_URL] = json.dumps({"modules": {"knob": {"index": "https://x/index.json"}}}).encode()
 web.files["https://x/index.json"] = json.dumps(evil).encode()
 check("switch off: versions come from index.json as before", nm._resolve_module_firmware(web, MF)[0]["knob"]["version"] == "9.9.9")
+
+print("DEV-59: the brain software is part of the image")
+ENV.pop("NOKNOK_REQUIRE_SIGNED")
+im = sys.modules["noknok_image"] = types.ModuleType("noknok_image")
+im.FROZEN, im.RELEASE, im.VERSION = True, "2.0.0", nm.CODE_VERSION
+for env, want in (({}, True), ({"NOKNOK_REQUIRE_SIGNED": 0}, True), ({"NOKNOK_ALLOW_UNSIGNED": 1}, False),
+                  ({"NOKNOK_ALLOW_UNSIGNED": "1"}, False), ({"NOKNOK_ALLOW_UNSIGNED": 0}, True), ({"NOKNOK_ALLOW_UNSIGNED": "yes"}, True),
+                  ({"NOKNOK_ALLOW_UNSIGNED": 1, "NOKNOK_REQUIRE_SIGNED": 1}, True)):
+    ENV.update(env)
+    check("settings.toml %r: signatures %s" % (env, "required" if want else "off"),
+          (nk.signed_only(), ns.required(), nm._signed_only(), bool(ni._signed_only(SRC)), nm._h_hello({}, {})["signed_only"]) == (want,) * 5)
+    for k in env:
+        del ENV[k]
+im.FROZEN = False
+check("without FROZEN nothing changes: off", nk.signed_only() is False)
+im.FROZEN = True
+GOOD = {URL2: R2, URL2 + ".sig": REL.sig(R2, "release")}
+got = firmware("unknown", GOOD)[0]
+check("on no release: module firmware comes from the release of the image", got and got["knob"]["version"] != "9.9.9" and got["knob"]["sha256"], got)
+check("  ...index.json on main is not read", not [u for u in web.asked if "index.json" in u or "modules.json" in u], web.asked)
+for name, files in (("not published yet", {}), ("without a signature", {URL2: R2}), ("signed with another key", {URL2: R2, URL2 + ".sig": PROD.sig(R2, "release")})):
+    got = firmware("unknown", files)
+    check("  ...record %s: no firmware at all" % name, got == ({}, None) and nm._image_record is None, got)
+im.RELEASE = None
+check("  ...an image without a number: no firmware at all", firmware("unknown", GOOD) == ({}, None))
+im.RELEASE = "2.0.0"
+ENV["NOKNOK_ALLOW_UNSIGNED"] = 1
+check("  ...bench brain (NOKNOK_ALLOW_UNSIGNED = 1): index.json on main as before", firmware("unknown", GOOD)[0]["knob"]["version"] == "9.9.9")
+del ENV["NOKNOK_ALLOW_UNSIGNED"]
+
+REC = json.loads(R2)
+ROWS, asked_c = [], []
+nm.get_conductor = lambda *a, **k: asked_c.append(1) or object()
+nr.collect = lambda c, rec, read_layout=False: ROWS
+import noknok_update as nu        # noqa: E402
+PLAT = "pico2w" if "pico2w" in REC["brain"] else sorted(REC["brain"])[0]
+nu.brain_now = lambda env: {"platform": PLAT, "version": BRAIN[0], "circuitpython": REC["circuitpython"]}
+BRAIN = [REC["brain"][PLAT]["version"]]
+
+
+def after_check(rows, files=GOOD, installed="unknown", why=None):
+    """One module check as check_and_flash_modules() does it; the number the brain has after it."""
+    ROWS[:] = rows
+    nk.store().delete("release")
+    firmware(installed, files)
+    asked_c.clear()
+    nm._hard_reset_why = why
+    nm._store_image_release()
+    nm._hard_reset_why = None
+    return nm._release()
+
+
+KNOB = {"type": "knob", "bus": "i2c", "uid": None, "installed": REC["modules"]["knob"]["version"], "needs_update": False}
+check("every part at the release: the number is stored", after_check([KNOB]) == "2.0.0")
+check("  ...also after a power cut", nk.store().get("release") == "2.0.0")
+check("no module there: the number is stored", after_check([]) == "2.0.0")
+check("a newer module is fine", after_check([dict(KNOB, installed="99.0.0")]) == "2.0.0")
+check("an older module that could not be updated: stays unknown", after_check([dict(KNOB, installed="1.0.0", blocked="legacy bootloader")]) == "unknown")
+check("a USB module waits for a restart: stays unknown, nothing is asked", after_check([KNOB], why="USB") == "unknown" and not asked_c)
+BRAIN[0] = "0.1"
+check("brain software older than the record: stays unknown", after_check([KNOB]) == "unknown")
+BRAIN[0] = REC["brain"][PLAT]["version"]
+check("no record: stays unknown, no search for modules", after_check([KNOB], {}) == "unknown" and not asked_c)
+check("already on a release: nothing is stored again", after_check([KNOB], installed="2.0.0") == "2.0.0" and not asked_c)
+nr.collect = lambda *a, **k: 1 / 0
+check("an error never stops the start", after_check([KNOB]) == "unknown")
+nk.store().delete("release")
+del sys.modules["noknok_image"]
+ENV["NOKNOK_REQUIRE_SIGNED"] = 0
+
 IMG = os.urandom(3000)
 web.files = {"https://x/i.bin": IMG}
 nk.write_atomic = lambda p, t: open(p, "w").write(t)

@@ -1,7 +1,8 @@
 # Signing products and releases (DEV-397, ADR-018)
 
-A brain with `NOKNOK_REQUIRE_SIGNED = 1` in `settings.toml` installs only products and module firmware signed by noknok.
-The default is `0`: nothing is checked and everything installs as before.
+Since code.py 0.140 (DEV-59) a brain with the noknok image installs only products and module firmware signed by noknok.
+`NOKNOK_ALLOW_UNSIGNED = 1` in `settings.toml` switches that off. Older brains, and noknok software on the drive, check only with
+`NOKNOK_REQUIRE_SIGNED = 1`.
 
 | File | Runs on | What |
 |---|---|---|
@@ -70,8 +71,7 @@ Remove both lines afterwards. A customer brain has neither.
 
 ## The real keys
 
-Paste the three public keys into `ROOT`, `PRODUCT` and `RELEASE` in `noknok_signed.py`. Nothing else changes. They are
-empty today, so a brain with the switch on and no test key refuses every signature.
+The three public keys are `ROOT`, `PRODUCT` and `RELEASE` in `noknok_signed.py` (since DEV-422).
 
 To replace a key later: `nk_sign.py keysfile` writes `keys.json` with a higher number, the root key signs it (`sign`
 with kind `keys` shows the number and both new keys with their ids first: compare them), and both
@@ -83,7 +83,7 @@ files go to the Ecosystem repo as `software/keys.json` and `software/keys.json.s
 2. Every catalog manifest has its `.sig` in poc, and the CI check is on `required` (DEV-422).
 3. The hotspot has a password (DEV-398) and the app can show the approval of an unsigned product (DEV-400).
 4. The first release record is published and signed, and a brain can be brought to a release (DEV-396).
-5. Only then a brain release with `NOKNOK_REQUIRE_SIGNED = 1`.
+5. Only then a brain release with code.py 0.140 or newer (DEV-59).
 
 A brain switched on too early refuses every catalog product and gets no module updates.
 

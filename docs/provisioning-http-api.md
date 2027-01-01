@@ -115,7 +115,7 @@ power cut that emptied the Store the product still runs without internet, if all
 
 A manifest from a maker's own source (`NOKNOK_DEV_SOURCES`) is not checked.
 
-**Signed products (DEV-397, code.py 0.90+, off by default).** Only with `NOKNOK_REQUIRE_SIGNED = 1` in `settings.toml`;
+**Signed products (DEV-397; always on in the noknok image since code.py 0.140, DEV-59).** Off with `NOKNOK_ALLOW_UNSIGNED = 1` in `settings.toml`;
 `hello.signed_only` tells which. The brain downloads `<manifest_url>.sig` and checks it before it reads the manifest.
 A refused product changes nothing: no product file is downloaded and the old product keeps running. Event:
 `[CFG] install REFUSED - the product is refused: it is not signed (sig_missing)`.

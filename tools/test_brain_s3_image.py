@@ -53,7 +53,7 @@ check("no import of a brain module that is not frozen: %s" % sorted((used & loca
       not (used & local) - set(names))
 im = types.ModuleType("noknok_image")
 exec(open(os.path.join(D, "noknok_image.py")).read(), im.__dict__)
-check("noknok_image: FROZEN, version, settings", im.FROZEN is True and im.VERSION == pico.code_version()
+check("noknok_image: FROZEN, version, settings", im.FROZEN is True and im.VERSION == pico.code_version() and im.RELEASE == pico.noknok_release()
       and 'NOKNOK_USB_DP = "IO20"' in im.SETTINGS and "PASSWORD" not in im.SETTINGS.upper())
 
 # -- boot.py -------------------------------------------------------------------------------

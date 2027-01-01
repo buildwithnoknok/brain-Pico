@@ -15,7 +15,7 @@
 #   product_problem(need, have)         can a product with this `noknok` field run here?
 #
 # Nothing here installs (noknok_update.py does, DEV-396). The signature is checked in check_signature(), and only on a brain
-# that asks for signatures (NOKNOK_REQUIRE_SIGNED, noknok_signed.py): see rec["signed"].
+# that asks for signatures (noknok.signed_only(), noknok_signed.py): see rec["signed"].
 #
 # Imported only where a product or a release is installed, never on a normal start (ADR-016).
 
@@ -85,7 +85,7 @@ def product_problem(need, have):
 
 def check_signature(data, sig):
     """DEV-397: True if `sig` (bytes of release.json.sig) is a good release signature, ReleaseError
-    if not. False = this brain does not ask for signatures (NOKNOK_REQUIRE_SIGNED = 0): not checked."""
+    if not. False = this brain does not ask for signatures (noknok.signed_only()): not checked."""
     import noknok_signed as ns
     if not ns.required():
         return False

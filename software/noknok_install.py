@@ -36,7 +36,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.7.0"   # 1.7.0 = DEV-473: second copy of the record, in the slot folder; 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.7.1"   # 1.7.1 = DEV-59: the switch for signatures is noknok.signed_only(); 1.7.0 = DEV-473: second copy of the record, in the slot folder; 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -172,8 +172,7 @@ def release_problem(need, src=None):
 
 def _signed_only(src):
     """noknok_signed when a manifest from `src` must be signed on this brain, else None (DEV-397)."""
-    if str(nk.env("NOKNOK_REQUIRE_SIGNED", "0")).strip() in ("", "0") \
-            or (isinstance(src, str) and not src.startswith(POC_MAIN)):
+    if not nk.signed_only() or (isinstance(src, str) and not src.startswith(POC_MAIN)):
         return None                              # off, or a maker's own source
     import noknok_signed
     return noknok_signed

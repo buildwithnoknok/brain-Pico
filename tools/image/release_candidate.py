@@ -177,6 +177,9 @@ def make(a):
         there = published(e["url"])
         need(there is None or pico.sha256(there) == e["sha256"],
              "%s is published with other bytes: a new image needs a new code.py version" % e["url"])
+        mine = pico.noknok_release()             # DEV-59: a brain flashed by cable looks for the record of this number
+        need(mine == a.release or there and tuple(int(x) for x in mine.split(".")) < number and mine.split(".")[0] == a.release.split(".")[0],
+             "the images are built for release %s, not %s: change tools/image/release.txt" % (mine, a.release))
         need(tag not in assets, "two images for tag %s" % tag)
         brains.append(e)
         assets[tag] = pack(name, file, files)

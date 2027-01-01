@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.140 (Sue): DEV-59 - an image with the noknok program inside takes only products and releases signed by noknok; off with
+#   NOKNOK_ALLOW_UNSIGNED = 1. A brain on no release takes module firmware from the signed release its image was built for,
+#   never from index.json on main, and stores that number once every part matches.
 # v0.139 (Sam): DEV-466 - a product that froze restarts by itself after 8 s (noknok_guard, the chip's own watchdog). Counts as
 #   a strike; event E30, park reason "hang". Off during long steps of the brain (noknok.long_step()) and for scripts that wait.
 # v0.137 (Sam): DEV-473 - a power cut that empties the Store no longer costs the product: the slot folder has its own copy of the record.
@@ -778,7 +781,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.139"
+CODE_VERSION = "0.140"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1924,8 +1927,8 @@ def _release():
     return v if isinstance(v, str) and v else "unknown"
 
 def _signed_only():
-    """DEV-397: does this brain refuse unsigned products and releases? Same rule as noknok_signed.required()."""
-    return str(nk.env("NOKNOK_REQUIRE_SIGNED", "0")).strip() not in ("", "0")
+    """DEV-397: does this brain refuse unsigned products and releases?"""
+    return nk.signed_only()
 
 def _h_hello(args, msg):
     """Who am I, what am I running, can you reach me later. Open op.
@@ -3330,23 +3333,53 @@ def _download_json(session, url, timeout=20):
         resp.close()
 
 
+_image_record = None     # DEV-59: the record of the image's release, while this brain is on no release
+
 def _firmware_from_release(session, module_firmware):
     """DEV-397: what _resolve_module_firmware() answers on a brain that takes only signed parts:
-    the module firmware and bootloaders of the INSTALLED release, from its signed record. Without a
-    known release, a record or a good signature nothing is updated."""
-    if _release() == "unknown":
+    the module firmware and bootloaders of the INSTALLED release, from its signed record. DEV-59: on no
+    release (flashed by cable) those of the release the image was built for. Without a number, a
+    record or a good signature nothing is updated."""
+    global _image_record
+    _image_record = None
+    fresh = _release() == "unknown"
+    number = nk.image_release() if fresh else _release()
+    if not number:
         log("[fw] signed parts only, and no release installed yet — no firmware will be installed")
         return {}, None
     import noknok_release as nr
     try:
-        rec = nr.fetch(session, _release())
+        rec = nr.fetch(session, number)
         if _signed_only() and not rec["signed"]:
             raise nr.ReleaseError("not signed")
     except Exception as e:
         log(f"[fw] release record not used ({e!r}) — no firmware will be installed")
         return {}, None
+    if fresh:
+        _image_record = rec
     specs = nr.module_specs(rec)
     return {t: specs[t] for t in module_firmware or {} if t in specs}, nr.stage1_specs(rec)
+
+def _store_image_release():
+    """DEV-59: after the module check of a brain on no release: when every part is at the release of its image, store
+    the number. Otherwise it stays "unknown" and the next check tries again. Never raises."""
+    global _image_record
+    rec, _image_record = _image_record, None
+    if rec is None or _hard_reset_why:           # a USB module is not done yet: the next check looks again
+        return
+    try:
+        import noknok_release as nr
+        import noknok_update as nu
+        c = get_conductor()
+        if c is None:
+            return
+        left = nr.finish(rec, nr.collect(c, rec), nu.brain_now(globals()))
+        if left:
+            log("[fw] not on release %s yet: %s" % (rec["noknok"], ", ".join(str(r["name"]) for r in left)))
+        else:
+            event("[FW] this brain is on noknok %s" % rec["noknok"])
+    except Exception as e:
+        log(f"[fw] release number not stored ({e!r})")
 
 
 def _resolve_module_firmware(session, module_firmware):
@@ -5056,6 +5089,7 @@ def check_and_flash_modules(module_firmware):
     for mtype in _refresh_cache(session, resolved, stage1):
         _field_alerts.append("fetch failed %s" % mtype)
     _flash_from_cache(resolved, stage1)
+    _store_image_release()
 
 def _refresh_cache(session, resolved, stage1, limit=None):
     """Download every image that is not in the cache yet (no Conductor may have existed before).

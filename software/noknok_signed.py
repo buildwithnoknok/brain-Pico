@@ -3,13 +3,13 @@
 #
 # noknok_signed.py - DEV-397: is this product manifest or release record signed by noknok? (ADR-018)
 #
-#   required()                         does this brain refuse unsigned files? (settings.toml)
+#   required()                         does this brain refuse unsigned files? (noknok.signed_only())
 #   check(data, sig, kind)             raises SignError unless `sig` (bytes of <file>.sig) is good
 #   fetch_and_check(session, url, data, kind)   downloads <url>.sig first
 #   update_keys(session)               takes over new public keys signed with the root key
 #
-# Switch: NOKNOK_REQUIRE_SIGNED in settings.toml. Off (0, the default) = nothing here runs and
-# everything installs as before. It goes on for customers only when every catalog product is signed.
+# Switch: noknok.signed_only(). On in every image that holds the noknok program (DEV-59), off for software on the
+# drive and with NOKNOK_ALLOW_UNSIGNED = 1 in settings.toml. Off = nothing here runs, everything installs.
 # Exempt: manifests from a maker's own source (NOKNOK_DEV_SOURCES), one manifest approved in setup or by a paired phone.
 #
 # Only PUBLIC keys are in here. A private key never goes into a repository, CI or a brain.
@@ -18,7 +18,7 @@
 import json
 import noknok as nk
 
-__version__ = "1.0.3"
+__version__ = "1.1.0"   # 1.1.0 = DEV-59: the switch is noknok.signed_only()
 
 # The three public keys, 64 hex digits each, made in the key session (DEV-422). ROOT signs only keys.json, which replaces the other two.
 ROOT = "3ac8590896a9c39aaa7231c6921d2bce327db84c3762d71034f98267afd52463"
@@ -37,8 +37,7 @@ class SignError(Exception):
 
 
 def required():
-    """Anything but 0 or nothing switches it on: a typing error must not switch it off."""
-    return str(nk.env("NOKNOK_REQUIRE_SIGNED", "0")).strip() not in ("", "0")
+    return nk.signed_only()
 
 
 def is_hex(s, n):

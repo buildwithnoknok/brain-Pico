@@ -88,7 +88,8 @@ def main():
     shutil.copy(ECO / "software/modules.json", eco / "software")
     s3, pico = images("s3"), images("pico", "pico2w")
 
-    def make(out, *imgs, release="2.0.0", more=()):
+    def make(out, *imgs, release="2.0.0", more=(), built_for=None):
+        rc.pico.noknok_release = lambda: built_for or release        # DEV-59: tools/image/release.txt
         a = ["make", "--ecosystem", eco, "--release", release, "--out", T / out] + list(more)
         for i in imgs:
             a += ["--images", i]
@@ -145,6 +146,13 @@ def main():
     check("a tag that already serves other bytes", code == 1 and "other bytes" in text, text)
     PUBLISHED[rec["brain"]["esp32s3"]["url"]] = b"\xe9 image " * 5000
     check("  the same bytes are fine (a second try)", make("tag2", s3)[0] == 0)
+    PUBLISHED.clear()
+    for n, mine, there, good in (("2.1.0", "2.0.0", False, False), ("2.1.0", "2.0.0", True, True), ("2.1.0", "2.2.0", True, False), ("3.0.0", "2.0.0", True, False)):
+        if there:
+            PUBLISHED[rec["brain"]["esp32s3"]["url"]] = b"\xe9 image " * 5000
+        code, text = make("for%s-%s-%d" % (n, mine, there), s3, release=n, built_for=mine)
+        check("images built for %s%s in release %s: %s" % (mine, ", already public," if there else "", n, "accepted" if good else "refused"),
+              (code == 0) == good and (good or "release.txt" in text), text)
     for n in ("2.0.0", "3.1.0"):
         d = eco / "software/releases" / n
         d.mkdir(parents=True)
