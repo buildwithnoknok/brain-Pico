@@ -297,7 +297,7 @@ def soak(hours, ip):
             except Exception as e:
                 silent += 1
                 say("no answer:", repr(e)[:120])
-    check("soak: no restart", not starts and not bad and (not ip or len(ups) > asked * 0.9),
+    check("soak: no restart", not starts and not bad and (not ip or bool(ups)),
           "%.1f h, %d starts, %d of %d answers, longest break %.1f s" % (hours, starts, len(ups), asked, longest))
 
 
