@@ -775,7 +775,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.134"
+CODE_VERSION = "0.136"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -3793,9 +3793,8 @@ def _ota_check_due():
         return False                     # DEV-409: switched off. None = after setup or asked for
     if not _rtc_synced:
         return True
-    if last is None:
-        return True
-    return (time.time() - last) >= OTA_CHECK_INTERVAL_S
+    # DEV-471: a time later than now was saved while the clock was wrong: no check on record.
+    return last is None or not 0 <= time.time() - last < OTA_CHECK_INTERVAL_S
 
 # ── A clean heap for the product after an online OTA pass (DEV-132) ────────────
 # The online pass (TLS session, registry/index fetches, downloads, flash

@@ -215,7 +215,7 @@ handled, because it is the first point at which the Pico has internet:
    continues. Skipped on a factory-fresh device (nothing to reset).
 1. Join home WiFi, install the product from its manifest if missing.
 2. If a firmware check completed less than 24 h ago (time kept in
-   `microcontroller.nvm`), skip to step 4 with the cache as the only image
+   `microcontroller.nvm`; one in the future counts as no check), skip to step 4 with the cache as the only image
    source — no GitHub requests this boot.
 3. Otherwise resolve `module_firmware` floors: fetch
    `Ecosystem/software/modules.json`, then each module's `firmware/index.json`

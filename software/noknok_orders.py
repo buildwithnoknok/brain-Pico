@@ -22,7 +22,7 @@
 
 import noknok as nk
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 KEY = "orders"
 AUTO_KEY = "auto_update"
@@ -83,6 +83,9 @@ def tick(now, in_use, pick):
     rec, changed, wait = load(), False, MAX_WAIT
     if not isinstance(rec.get("ok"), int) or rec["ok"] > now:
         rec["ok"], changed = now, True              # the 6 months start counting here
+    if rec.get("try", 0) > now:                     # DEV-471: saved while the clock was wrong
+        del rec["try"]
+        changed = True
     may = auto_on() and nk.own_image() and isinstance(rec.get("tz"), int)
     if may and now - rec["ok"] >= CHECK_EVERY and now - rec.get("try", 0) >= AUTO_AGAIN:
         for what in KINDS:
@@ -95,6 +98,9 @@ def tick(now, in_use, pick):
             continue
         if o.pop("wait", None):                     # the last start had no network, see later()
             o["at"], changed = now + RETRY_S, True
+        # DEV-471: a time the brain chose itself (automatic order, next attempt) while the clock was wrong
+        if (o.get("to") is None and o["at"] > now) or (o.get("n") and o["at"] > now + RETRY_S):
+            o["at"], changed = now, True
         if o.get("due"):
             due = True
         elif now < o["at"]:

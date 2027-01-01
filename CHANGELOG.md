@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.136, noknok_orders 1.1.1, noknok_ntp 1.0.1 - 2027-01-01
+
+- DEV-471 - a wrong date no longer stops the updates. The brain saves the time of its last update check; if the clock was wrong and far in
+  the future at that moment, the next check came years later. A saved time later than now now counts as "no check yet", so the check is
+  due at once. The same for the last automatic update, for an automatic update the brain planned itself and for the next attempt after
+  a failed one. A date the customer chose stays. Time servers that name a date from 2100 on are not believed. New bench script
+  `tools/bench/bench_dev471_wrong_date.py`. Breaking: no.
+
 ## Brain 0.134 published - 2026-12-31
 
 - DEV-227 - image list only: brain 0.134 is the published Pico 2 W image. No change on a brain. Breaking: no.

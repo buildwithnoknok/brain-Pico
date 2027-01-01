@@ -17,13 +17,14 @@ import os
 import struct
 import time
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 SERVERS = ("0.adafruit.pool.ntp.org", "1.adafruit.pool.ntp.org", "2.adafruit.pool.ntp.org", "3.adafruit.pool.ntp.org")
 WAIT_S = 2
 TRIES = len(SERVERS)
 NTP_TO_UNIX = 2208988800        # 1900 -> 1970
 VALID_AFTER = 1700000000        # an earlier date is not a real one (as noknok_clock)
+VALID_BEFORE = 4102444800       # 2100, nor is a later one (DEV-471, noknok_clock.MAX_UTC)
 NOTHING_YET = (11, 110, 116)    # EAGAIN, and the two numbers of "timed out"
 
 
@@ -65,7 +66,7 @@ def utc_of(buf, n, cookie, waited):
     secs, part = struct.unpack_from("!II", buf, 40)
     if secs < 0x80000000:                                       # the counter starts again in 2036
         secs += 0x100000000
-    if secs - NTP_TO_UNIX < VALID_AFTER:
+    if not VALID_AFTER <= secs - NTP_TO_UNIX < VALID_BEFORE:
         raise ValueError("not a real date")
     # Half of a short way there and back. After a long wait the answer was here long ago and only the
     # product was busy: then nearly all of the wait came after the server's time stamp.

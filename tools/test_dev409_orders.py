@@ -203,6 +203,36 @@ check("a good one starts the 6 months again", not no.tick(NIGHT + 181 * DAY, Fal
 st.delete("orders")
 no.tick(NIGHT, False, 0)
 check("a new brain counts from its first date, no update on day one", st.get("orders")["ok"] == NIGHT and get() is None)
+print("times saved while the clock was wrong (DEV-471)")
+FAR = T0 + 35 * YEAR                              # 2062
+check("last automatic try in the future: counts as none, due", auto(NIGHT, **{"try": FAR})[0] and "try" not in st.get("orders"))
+check("  ...a try two days ago still counts", not auto(NIGHT, **{"try": NIGHT - 2 * DAY})[0] and get() is None)
+check("automatic order the brain made in the future: due now", auto(NIGHT, product={"to": None, "at": FAR, "auto": 1})[0])
+check("next attempt set in the future: due now", auto(NIGHT, product={"to": "1.2.0", "at": FAR, "n": 1})[0])
+check("  ...a normal one keeps its hour", auto(NIGHT, product={"to": "1.2.0", "at": NIGHT + 3600, "n": 1}) == (False, 3600))
+check("the customer's own date stays", not auto(NIGHT, product={"to": "1.2.0", "at": FAR})[0] and get()["at"] == FAR)
+check("  ...also with auto", not auto(NIGHT, product=dict(A, at=FAR))[0] and get()["at"] == FAR)
+nm._rtc_synced = True
+CLK.now = FAR
+nm._mark_ota_checked()
+check("daily module check marked in 2062: not due there", nm._last_ota_check() == FAR and not nm._ota_check_due())
+due = []
+for days in (0, 1, 30, 3650):
+    CLK.now = T0 + days * DAY
+    due.append(nm._ota_check_due())
+check("  ...with the right clock due at once, and later", due == [True] * 4, due)
+CLK.now = T0
+nm._mark_ota_checked()
+check("  ...after that check: quiet for a day", not nm._ota_check_due())
+CLK.now = T0 + DAY - 1
+check("  ...still at 23:59:59", not nm._ota_check_due())
+CLK.now = T0 + DAY
+check("  ...due after 24 h", nm._ota_check_due())
+st.set("auto_update", 0)
+CLK.now = T0 - DAY
+check("switched off: a time in the future does not switch it on", not nm._ota_check_due())
+nm._rtc_synced = False
+nm.microcontroller.nvm[1:5] = bytes(4)
 image(False)
 st.delete("auto_update")
 

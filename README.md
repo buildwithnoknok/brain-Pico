@@ -373,7 +373,7 @@ setup-time writes into `/data`, `settings.toml` for pins and drive visibility; s
   image cache (one download per type per published version) — **before any Conductor exists**,
   the one condition under which downloads on this board are reliable — then creates the
   Conductor and flashes from the cache. It does so at most once per 24 h (last-check time in
-  `microcontroller.nvm`); other boots make no requests and still rescue a parked module from
+  `microcontroller.nvm`; one in the future counts as no check, DEV-471); other boots make no requests and still rescue a parked module from
   the cache. The gate refuses per module, not per type. Any refused/failed update or rescue
   plays the buzzer error motif and flashes the LED Buttons red before the product starts.
 - **Runs offline.** A failed WiFi join never deletes `wifi.json` any more; if `product.py`

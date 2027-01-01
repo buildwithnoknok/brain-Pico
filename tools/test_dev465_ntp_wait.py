@@ -51,6 +51,7 @@ class Net:
             return bytes([first, stratum]) + bytes(22) + cookie + bytes(8) + struct.pack("!II", secs & 0xFFFFFFFF, 0)
         return {"ok": [pkt()], "cookie": [pkt(cookie=bytes(8))], "alarm": [pkt(0xE4)], "kiss": [pkt(stratum=0)],
                 "zero": [pkt(secs=0x80000000)], "short": [pkt()[:40]], "wrong+ok": [pkt(cookie=bytes(8)), pkt()],
+                "2101": [pkt(secs=4133980800 + nn.NTP_TO_UNIX)], "2099": [pkt(secs=4070908800 + nn.NTP_TO_UNIX)],
                 "2040": [pkt(secs=2208988800 + nn.NTP_TO_UNIX)]}.get(m, [])
 
 class Sock:
@@ -83,6 +84,7 @@ check("one socket, closed again, never waits (timeout 0)", net.open == 0 and net
 check("answer with an alias in front (CNAME)", run(Net("cname"))[0] == NOW)
 check("a wrong packet first, then the right one", run(Net(ntp="wrong+ok"))[0] == NOW)
 check("after 2036 (counter started again)", run(Net(ntp="2040"))[0] == 2208988800)
+check("2099 is still a date (DEV-471)", run(Net(ntp="2099"))[0] == 4070908800)
 for dns in ("silent", "forged", "cut"):
     net = Net(dns); r, t, look = run(net)
     check("DNS %s: False after four names, about 8 s" % dns, r is False and len(set(net.names)) == 4 and 8 <= t < 10 and net.open == 0, (r, t))
@@ -91,7 +93,7 @@ r, t, look = run(Net("none"))
 check("DNS says 'no such name': False at once", r is False and t < 2, t)
 net = Net("third"); r, t, look = run(net)
 check("only the third name answers: the time", r == NOW and len(net.names) == 3, net.names)
-for ntp in ("silent", "cookie", "alarm", "kiss", "zero", "short", "stranger"):
+for ntp in ("silent", "cookie", "alarm", "kiss", "zero", "short", "stranger", "2101"):
     net = Net(ntp=ntp); r, t, look = run(net)
     check("time server %s: refused, False, closed" % ntp, r is False and net.open == 0 and t < 10, (r, t))
 net = Net("gone"); r, t, look = run(net)
