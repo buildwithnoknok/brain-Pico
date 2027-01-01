@@ -4092,11 +4092,12 @@ def _product_key():
 def _hang_check(plugged_in):
     """First thing at a start of the chip: was it noknok_guard? Then it counts as a strike, like a crash, and is
     recorded as one. The run that hung is over, so the record has no uptime and no memory figure."""
+    _keep_reset_name()
     try:
         import noknok_guard as guard
         if plugged_in:
             guard.plugged_in(nk.store(), _product_key())
-        if _reset_name() != "watchdog" or str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
+        if _reset_now() != "watchdog" or str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
             return
         step = _image_step()
         if (step is not None and step.on_trial()) or not product_script_exists():
@@ -4159,15 +4160,37 @@ def _boot_reason():
         return "reload"
     return _reset_name()
 
+RESET_NAMES = ("unknown", "power_on", "brownout", "watchdog", "reset")
+
 def _reset_name():
     """The last restart of the chip itself: power_on, brownout, reset, watchdog. Unlike _boot_reason() it survives the
-    reloads the brain makes on its way to the product. A Pico on a PicoHub reports a power cut as "reset"."""
+    reloads the brain makes on its way to the product. A Pico on a PicoHub reports a power cut as "reset".
+    DEV-466: switching the watchdog on makes a Pico say "watchdog" for a start that was none, so _hang_check() keeps the
+    first answer in the sleep memory: no flash write, and it survives a reload."""
+    try:
+        import alarm
+        kept = alarm.sleep_memory[len(alarm.sleep_memory) - 1]
+        if kept & 0xF8 == 0xA8:
+            return RESET_NAMES[kept & 7]
+    except Exception:
+        pass
+    return _reset_now()
+
+def _reset_now():
     try:
         name = str(microcontroller.cpu.reset_reason).rsplit(".", 1)[-1]
     except Exception:
         return "unknown"
     return {"POWER_ON": "power_on", "BROWNOUT": "brownout", "WATCHDOG": "watchdog",
             "SOFTWARE": "reset", "RESET_PIN": "reset"}.get(name, "unknown")
+
+def _keep_reset_name():
+    """At a start of the chip, before the watchdog is switched on."""
+    try:
+        import alarm
+        alarm.sleep_memory[len(alarm.sleep_memory) - 1] = 0xA8 | RESET_NAMES.index(_reset_now())
+    except Exception:
+        pass
 
 def _software_reset():
     """True when the brain restarted itself. Such a restart keeps the strikes; unplugging or

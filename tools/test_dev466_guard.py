@@ -96,6 +96,7 @@ def stub(name, **attrs):
 
 SRC = compile(open(os.path.join(SW, "noknok_main.py"), encoding="utf-8").read(), "noknok_main.py", "exec")
 RR = types.SimpleNamespace(SOFTWARE="R.SOFTWARE", WATCHDOG="R.WATCHDOG", POWER_ON="R.POWER_ON")
+SLEEP = bytearray(16)
 STEP = types.SimpleNamespace(on_trial=lambda: False)
 
 
@@ -107,6 +108,7 @@ def start(reason="POWER_ON", product="0:a"):
                  "adafruit_connection_manager", "mdns"):
         stub(name)
     WDT._mode, CLK.t = None, 5.0
+    stub("alarm", sleep_memory=SLEEP)
     stub("watchdog", WatchDogMode=types.SimpleNamespace(RESET="RESET"))
     stub("microcontroller", nvm=NVM, reset=lambda: None, watchdog=WDT, ResetReason=RR,
          cpu=types.SimpleNamespace(uid=b"\x01\x02\x03\x04", reset_reason="R." + reason))
@@ -236,6 +238,10 @@ ns["_guard_off"]()
 check("the product ended: off, and no feeding of a dead guard", WDT.mode is None and nk.long_hook is None and hangs(lambda: loop(nk, 30)) is None)
 
 print("4 no hang")
+ns, nk, guard = start("SOFTWARE", "1:b")
+loop(nk, 70)
+sys.modules["microcontroller"].cpu.reset_reason = "R.WATCHDOG"      # what a Pico says once the watchdog was switched on
+check("the report still says how the chip really started", ns["_reset_name"]() == "reset", ns["_reset_name"]())
 n = len(EVENTS)
 STEP.on_trial = lambda: True
 ns, nk, guard = start("WATCHDOG")

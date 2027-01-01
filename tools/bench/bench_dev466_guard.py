@@ -56,7 +56,7 @@ while True:
     elif k == "x": raise ValueError("bench")
 '''
 PUT = """
-import noknok as nk
+import noknok as nk, microcontroller as m
 d = nk.read_json('/data/wifi.json')
 if d.get('manifest_url'):
     nk.write_json_atomic('/data/wifi.keep', d)
@@ -64,22 +64,26 @@ if d.get('manifest_url'):
     nk.write_json_atomic('/data/wifi.json', d)
 nk.write_atomic('/data/product.py', %r)
 nk.store().delete('hang')
+b = bytearray(m.nvm[0:24]); b[0], b[23] = 0xC0, 0       # no strikes, not parked
+m.nvm[0:24] = bytes(b)
 print('PUT')
 """ % PRODUCT
 BACK = """
-import noknok as nk
+import noknok as nk, microcontroller as m
 d = nk.read_json('/data/wifi.keep')
 if d:
     nk.write_json_atomic('/data/wifi.json', d)
     nk.remove('/data/wifi.keep')
 nk.remove('/data/product.py')
 nk.store().delete('hang')
+b = bytearray(m.nvm[0:24]); b[0], b[23] = 0xC0, 0
+m.nvm[0:24] = bytes(b)
 print('BACK', bool(d))
 """
 STATE = """
-import noknok as nk, microcontroller as m, time
+import noknok as nk, noknok_main as nm, microcontroller as m, time
 s = nk.store()
-print('STATE', dict(strikes=m.nvm[0] & 15, hang=s.get('hang'), crash=s.get('crash'), events=[e for e in s.get('events') or []][-3:], up=int(time.monotonic()), reason=str(m.cpu.reset_reason)))
+print('STATE', dict(strikes=m.nvm[0] & 15, hang=s.get('hang'), crash=s.get('crash'), events=[e for e in s.get('events') or []][-3:], up=int(time.monotonic()), reason=nm._reset_name()))
 """
 RESET = "import microcontroller as m; m.reset()"
 
@@ -202,7 +206,7 @@ def hang(n):
         time.sleep(1)
         s = state()
         ok = t is not None and t[0] <= 8.5 and t[1] <= 30
-        ok = ok and "WATCHDOG" in s["reason"] and s["strikes"] >= 1 and (s["crash"] or {}).get("type") == "Hang" and any("E30" in str(e) for e in s["events"])
+        ok = ok and s["reason"] == "watchdog" and s["strikes"] >= 1 and (s["crash"] or {}).get("type") == "Hang" and any("E30" in str(e) for e in s["events"])
         say("hang", i + 1, "restart after %.1f s, product back after %.1f s" % t if t else t, "recorded" if ok else s)
         if not ok:
             break
@@ -236,7 +240,7 @@ def keep():
     c.close()
     time.sleep(1)
     s = state()
-    check("an exception restarts the product without the watchdog", t is not None and "WATCHDOG" not in s["reason"] and (s["crash"] or {}).get("type") == "ValueError",
+    check("an exception restarts the product without the watchdog", t is not None and s["reason"] == "reset" and not any("E30" in str(e) for e in s["events"][-1:]) and (s["crash"] or {}).get("type") == "ValueError",
           "%s s, %s" % (t and round(t, 1), s["reason"]))
 
 
