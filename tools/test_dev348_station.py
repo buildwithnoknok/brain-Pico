@@ -346,10 +346,10 @@ check("QR codes read back from the label picture", ok == 40, "%d of 40" % ok)
 check("text stays on the label", all(im.getpixel((x, y)) for y in range(label.H) for x in range(692, label.W)))
 
 plain, black = (label.draw("noknok-setup-a324", "ABCDEFGHJK", logo=x) for x in (None, logo))
-under = (0, 64, label.W, label.H)
+under = (0, label.LOGO_TOP + label.LOGO_H + 2, label.W, label.H)
 check("the logo changes nothing but its own line", plain.crop(under).tobytes() == black.crop(under).tobytes()
-      and plain.crop((0, 0, label.TEXT_X, label.H)).tobytes() == black.crop((0, 0, label.TEXT_X, label.H)).tobytes()
-      and plain.tobytes() != black.tobytes() and not black.getpixel((label.TEXT_X + 110, label.LOGO_TOP + 25)))
+      and plain.crop((0, 0, label.TEXT_X + 190, label.H)).tobytes() == black.crop((0, 0, label.TEXT_X + 190, label.H)).tobytes()
+      and plain.tobytes() != black.tobytes() and not black.getpixel((label.TEXT_X + label.TEXT_W - 110, label.LOGO_TOP + 25)))
 with contextlib.redirect_stdout(io.StringIO()):
     rcs = [S.main(a, {}, tmp) for a in (["--sample", "--picture", tmp, "--logo", logo], ["--sample", "--picture", tmp],
                                         ["--sample", "--picture", tmp, "--logo", os.path.join(tmp, "no.png")])]

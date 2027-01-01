@@ -10,16 +10,16 @@ import socket
 # ---- layout: everything about the look is here (dots, 300 per inch) -------------------------------
 W, H = 696, 271                     # printable area of a DK-11209 label (62 x 29 mm)
 QR_DOT = 6                          # dots per QR module: 33 modules = 16.8 mm
-TEXT_X, TEXT_W = 258, 434           # the text column right of the QR code
-LINES = [                           # (text, top, largest size, fixed-width letters)
-    ("{brand}", 14, 44, False),
-    ("Setup code", 72, 30, False),
-    ("{code}", 108, 72, True),
-    ("{name}", 186, 34, False),
-    ("{last}", 230, 28, False),
+TEXT_X, TEXT_W = 258, 430           # the text column right of the QR code
+LINES = [                           # (text, y, largest size, fixed-width letters, anchor: l/r side, t top / s baseline)
+    ("Setup code", 70, 32, False, "ls"),
+    ("{brand}", 70, 44, False, "rs"),
+    ("{code}", 98, 72, True, "lt"),
+    ("{name}", 176, 34, False, "lt"),
+    ("{last}", 222, 28, False, "lt"),
 ]
 BRAND = "noknok"                    # a maker's label; noknok's own labels have the logo here
-LOGO_TOP, LOGO_H = 10, 50           # the logo in place of that word, 4 mm high
+LOGO_TOP, LOGO_H = 20, 50           # the logo in place of that word: top right, 4 mm high
 LAST, LAST_TEST = "Keep this label", "TEST - not a real code"
 # ---------------------------------------------------------------------------------------------------
 
@@ -188,7 +188,7 @@ def black_logo(path):
     shape = im.getchannel("A") if "A" in im.getbands() else ImageChops.invert(im.convert("L"))
     shape = shape.crop(shape.getbbox())
     w = round(shape.width * LOGO_H / shape.height)
-    if w > TEXT_W or shape.height < LOGO_H:
+    if w > TEXT_W - 190 or shape.height < LOGO_H:
         raise ValueError("the logo does not fit the label")
     return ImageChops.invert(shape.resize((w, LOGO_H), Image.Resampling.LANCZOS))
 
@@ -208,8 +208,9 @@ def draw(name, code, test=False, logo=None):
                 d.rectangle((x, y, x + QR_DOT - 1, y + QR_DOT - 1), fill=0)
     words = {"brand": BRAND, "last": LAST_TEST if test else LAST, "name": name, "code": code[:5] + " " + code[5:]}
     if logo:
-        im.paste(black_logo(logo), (TEXT_X, LOGO_TOP))
-    for text, y, size, mono in LINES:
+        pic = black_logo(logo)
+        im.paste(pic, (TEXT_X + TEXT_W - pic.width, LOGO_TOP))
+    for text, y, size, mono, anchor in LINES:
         if logo and text == "{brand}":
             continue
         text = text.format(**words)
@@ -217,7 +218,7 @@ def draw(name, code, test=False, logo=None):
         while d.textlength(text, font=font) > TEXT_W and size > 10:
             size -= 1
             font = _font(size, mono)
-        d.text((TEXT_X, y), text, font=font, fill=0, anchor="lt")
+        d.text((TEXT_X + (TEXT_W if anchor[0] == "r" else 0), y), text, font=font, fill=0, anchor=anchor)
     return im.point(lambda v: 255 if v > 127 else 0).convert("1")
 
 
