@@ -85,6 +85,9 @@ def power_cut(off=6):
 def brain(code, after="", timeout=40):
     """Stop the program, run code, return its output. after: code that ends in a restart."""
     for _ in range(8):
+        end = time.time() + 30
+        while not port_there() and time.time() < end:
+            time.sleep(0.05)
         try:
             p = pico.Pico()
             try:
@@ -259,7 +262,7 @@ def cuts():
     for i in range(a.n):
         order(names[i % 2])
         text, hit, _ = watch(120, re.compile(r"\[install\] manifest "))
-        wait = random.uniform(1.5, 14)
+        wait = random.uniform(0.3, 9)
         if hit:
             time.sleep(wait)
         text2, hit2 = "", None
