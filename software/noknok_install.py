@@ -14,6 +14,9 @@
 #     slot to the product in the saved credentials: a slot whose src is not the product in
 #     wifi.json is not run (a new setup, a factory reset or a cut between the flip and the
 #     credentials save then downloads the product the credentials name).
+#   - DEV-473: a power cut during any save can empty the whole Store of a Pico. So the record is
+#     also in the slot folder itself (KEPT), written at an install only, after the files are checked
+#     and before the Store flips. kept() gives it back, and only when every file still matches.
 #   - DEV-365 (ADR-015, level I2): every files[] entry must have size and sha256, also from a
 #     maker's own source. An entry without them is refused before any file is downloaded. A
 #     product set up long ago with a script_url only keeps running from /data/product.py.
@@ -33,11 +36,12 @@
 import os
 import noknok as nk
 
-__version__ = "1.6.3"   # 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.7.0"   # 1.7.0 = DEV-473: second copy of the record, in the slot folder; 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
 PRODUCT = "product.py"
+KEPT = "noknok_slot.json"       # DEV-473; no product file can have this name (_RESERVED, "noknok*")
 MAX_FILES = 8
 MAX_BOARDS = 8                  # fixed board addresses kept in the Store record (~22 bytes each)
 MAX_TOTAL = 128 * 1024          # bytes over all files (the brain's flash and RAM, not a policy)
@@ -459,6 +463,43 @@ def damaged(rec):
     return None
 
 
+def _read_kept(n):
+    """(number, record) of the copy in slot `n`; (0, None) without one, or when it is damaged."""
+    import json
+    try:
+        with open(SLOTS[n] + "/" + KEPT, "rb") as fh:
+            crc, _, body = fh.read().partition(b"\n")
+        if int(crc, 16) != _crc(body):
+            return 0, None
+        seq, rec = json.loads(body.decode("utf-8"))
+        return (seq, rec) if rec["n"] == n and PRODUCT in rec["crc"] else (0, None)
+    except (OSError, ValueError, KeyError, TypeError):      # UnicodeError is a ValueError
+        return 0, None
+
+
+def _keep(seq, rec, log):
+    """Write the copy. Without it the product runs as well, so a failure only costs the copy."""
+    import json
+    body = json.dumps([seq, rec])
+    try:
+        nk.write_atomic(SLOTS[rec["n"]] + "/" + KEPT, "%08x\n%s" % (_crc(body.encode("utf-8")), body))
+    except OSError as err:
+        log("[install] no second copy of the product record: %r" % (err,))
+
+
+def kept(src):
+    """DEV-473: the Store has no slot record. The record of the last install of `src` from the drive,
+    or None when there is none or one of its files is not what was installed."""
+    last, rec = 0, None
+    for seq, r in (_read_kept(0), _read_kept(1)):
+        if r and r.get("src") == src and seq > last:
+            last, rec = seq, r
+    why = damaged(rec) if rec else None
+    if why:
+        print("[install] product on the drive not used: %s" % why)
+    return None if why else rec
+
+
 def _make_room(need, log):
     """Too little room for `need` bytes: delete the module firmware cache (it is downloaded again)."""
     try:
@@ -615,6 +656,7 @@ def install(session, plan, src, log=print, limit=None):
     rec = record()
     n = 1 if (rec is not None and rec["n"] == 0) else 0
     folder = SLOTS[n]
+    seq = 1 + max(_read_kept(0)[0], _read_kept(1)[0])      # before the wipe
     try:
         _wipe(folder)
         _make_room(sum(e["size"] for e in plan), log)
@@ -646,6 +688,7 @@ def install(session, plan, src, log=print, limit=None):
             new["opt"] = e["opt"]
         if e.get("id"):
             new["id"], new["ver"] = e["id"], e["ver"]
+    _keep(seq, new, log)                          # DEV-473: first, a cut in the next line can empty the Store
     nk.store().set(SLOT_KEY, new)
     log("[install] product %s now runs from %s" % (src.rsplit("/", 1)[-1], folder))
     return True, None

@@ -96,7 +96,8 @@ the reviewed poc repo (`https://raw.githubusercontent.com/buildwithnoknok/poc/ma
 source is added in the brain's `settings.toml` (`NOKNOK_DEV_SOURCES = "https://raw.githubusercontent.com/<you>/"`,
 comma separated), and its manifest needs hashes like every other. Anything else: `provision` / `/connect` answer `accepted: false`,
 `reason: "source_not_allowed"`, `url`, and nothing changes. Installed products live in `/data/p0` or
-`/data/p1` (Store `pslot` = `{n, src, fp}`).
+`/data/p1` (Store `pslot` = `{n, src, fp}`, and since code.py 0.137 a copy in the folder itself, `noknok_slot.json`: after a
+power cut that emptied the Store the product still runs without internet, if all its files are unchanged).
 
 **The release a product needs (DEV-395, code.py 0.89+).** A manifest may carry `noknok`, the oldest
 [noknok release](https://github.com/buildwithnoknok/Ecosystem/blob/main/software/release-record.md) the product runs on.

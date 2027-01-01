@@ -162,7 +162,7 @@ def refused(m, why):
 
 def slot_files(n):
     try:
-        return sorted(os.listdir(ni.SLOTS[n]))
+        return sorted(f for f in os.listdir(ni.SLOTS[n]) if f != ni.KEPT)     # DEV-473: test_dev473_slot_copy.py
     except OSError:
         return []
 

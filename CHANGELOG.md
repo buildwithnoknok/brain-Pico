@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.137, noknok 1.63.1, noknok_install 1.7.0 - 2027-01-01
+
+- DEV-473 - **a power cut during a save no longer costs the installed product.** On a Pico such a cut can empty the whole Store, and with it
+  the record of which folder holds the product. The product was then downloaded again, and without internet it did not run at all. Each
+  install now writes the record a second time, into the product's own folder (`noknok_slot.json`). It is used only when the Store has none,
+  and only if every file still has the checksum from the install; otherwise the product is downloaded as before. Written at an install only:
+  a product installed by an older version gets its copy with its next install. A factory reset deletes it. New test
+  `tools/test_dev473_slot_copy.py`. Breaking: no.
+
 ## code.py 0.136, noknok_orders 1.1.1, noknok_ntp 1.0.1 - 2027-01-01
 
 - DEV-471 - a wrong date no longer stops the updates. The brain saves the time of its last update check; if the clock was wrong and far in

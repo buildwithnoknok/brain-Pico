@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.137 (Sam): DEV-473 - a power cut that empties the Store no longer costs the product: the slot folder has its own copy of the record.
 # v0.134 (Sue): DEV-489 - Pico: after a failed setup join the radio leaves that WiFi before the hotspot comes back; it kept on trying
 #   and held the hotspot on the router's channel, slow or silent. DEV-490 - Pico: a join right after a soft reload could lose its
 #   link at once and nobody noticed: the first join waits, and one that does not hold is repeated. DEV-491 - hello names CircuitPython "11.0.0".
@@ -775,7 +776,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.136"
+CODE_VERSION = "0.137"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1551,7 +1552,7 @@ def product_script_path(creds=None):
         creds = load_wifi_credentials() or {}
     murl = creds.get("manifest_url")
     if murl:
-        rec = nk.store().get(PRODUCT_SLOT_KEY)
+        rec = nk.store().get(PRODUCT_SLOT_KEY) or _slot_back(murl)
         if isinstance(rec, dict) and rec.get("n") in (0, 1) and rec.get("src") == murl:
             path = "%s/p%d/product.py" % (nk.DATA_DIR, rec["n"])
             if _slot_damaged(rec):
@@ -1579,6 +1580,22 @@ def _ask_install(name, *args):
     finally:
         if not loaded:
             sys.modules.pop("noknok_install", None)
+
+_slot_asked = None                   # DEV-473: the product this start already looked for on the drive
+
+def _slot_back(murl):
+    """DEV-473: a product is set up, but the Store does not know its folder: a power cut during a save
+    emptied the Store (Pico). The folder itself says what was installed in it; put that back, so the
+    product runs without internet. None on a new brain, or when a file is damaged (then: download)."""
+    global _slot_asked
+    if _slot_asked == murl:
+        return None
+    _slot_asked = murl
+    rec = _ask_install("kept", murl)
+    if rec:
+        nk.store().set(PRODUCT_SLOT_KEY, rec)    # refused by the flash: valid until the next start
+        event("[CFG] the record of the installed product was lost - restored from the drive")
+    return rec
 
 _slot_seen = None                    # DEV-437: (slot, checksum, damaged) of this start's check
 
