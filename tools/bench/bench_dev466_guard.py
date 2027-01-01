@@ -13,6 +13,8 @@
 #   hang    n times: freeze the product, measure the time to the restart and until the product runs again
 #   keep    what must not restart: the brain's long steps (20 s), 40 saves, Ctrl-C, an exception
 #   wait    a script that waits 12 s at a time: two restarts, then given up, also after the next start
+#   soak    --hours with the INSTALLED product: every start of the brain is listed, --ip: asks `mem` every 5 minutes
+#           (the brain must not be paired, or this host is its phone: tools/rpc_call.py)
 #   hold    only put the test product in and leave it    /    back: only put the installed product back
 # It writes to the brain's drive and Store. Prints no WiFi name or password. Ends with one RESULT line.
 import argparse
@@ -264,11 +266,52 @@ def wait():
     check("no strikes left", s["strikes"] == 0, s["strikes"])
 
 
+def soak(hours, ip):
+    """Never touches the running product: reads the console and asks over WiFi."""
+    import rpc_call
+    c, starts, ups, longest, silent, asked = Console(), 0, [], 0, 0, 0
+    end, ask = time.time() + hours * 3600, time.time() + 120
+    log = open("soak_console.log", "a")
+    while time.time() < end:
+        c.read()
+        if "\n" in c.text:
+            new, c.text = c.text.rsplit("\n", 1)
+            for ln in new.splitlines():
+                log.write(time.strftime("%H:%M:%S ") + ln + "\n")
+                if "noknok boot" in ln or "[WDT]" in ln or "[CRASH]" in ln or "[guard]" in ln:
+                    starts += "noknok boot" in ln
+                    say("console:", ln[:200])
+            log.flush()
+        if ip and time.time() > ask:
+            ask, asked = time.time() + 300, asked + 1
+            try:
+                r = rpc_call.call(ip, "mem")
+                g = r.get("guard") or {}
+                say("mem", {k: r.get(k) for k in ("uptime", "strikes", "mem_free")}, g)
+                if ups and r["uptime"] < ups[-1]:
+                    bad.append("the brain restarted")
+                ups.append(r["uptime"])
+                longest = max(longest, g.get("max_s", 0))
+                if r["uptime"] > 300 and g.get("state") != "on":
+                    bad.append("not guarded: %s" % g)
+            except Exception as e:
+                silent += 1
+                say("no answer:", repr(e)[:120])
+    check("soak: no restart", not starts and not bad and (not ip or len(ups) > asked * 0.9),
+          "%.1f h, %d starts, %d of %d answers, longest break %.1f s" % (hours, starts, len(ups), asked, longest))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("steps")
     ap.add_argument("--n", type=int, default=3)
+    ap.add_argument("--hours", type=float, default=8)
+    ap.add_argument("--ip", help="soak: the brain's address")
     a = ap.parse_args()
+    if a.steps == "soak":
+        soak(a.hours, a.ip)
+        print("RESULT %s" % ("FAIL: " + "; ".join(sorted(set(bad))) if bad else "PASS"), flush=True)
+        sys.exit(1 if bad else 0)
     say(brain("import noknok, noknok_guard as g, sys\nprint('noknok', noknok.__version__, 'guard', g.__version__, sys.platform, sys.implementation.version)").strip())
     for s in a.steps.split(","):
         {"hang": lambda: hang(a.n), "keep": keep, "wait": wait, "hold": lambda: fresh().close(), "back": lambda: None}[s]()
