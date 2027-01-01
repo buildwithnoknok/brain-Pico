@@ -278,8 +278,8 @@ def soak(hours, ip):
             new, c.text = c.text.rsplit("\n", 1)
             for ln in new.splitlines():
                 log.write(time.strftime("%H:%M:%S ") + ln + "\n")
-                if "noknok boot" in ln or "[WDT]" in ln or "[CRASH]" in ln or "[guard]" in ln:
-                    starts += "noknok boot" in ln
+                if "product.py present" in ln or "[WDT]" in ln or "[CRASH]" in ln or "[guard]" in ln:
+                    starts += "product.py present" in ln
                     say("console:", ln[:200])
             log.flush()
         if ip and time.time() > ask:
