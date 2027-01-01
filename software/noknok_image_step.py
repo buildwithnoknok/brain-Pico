@@ -28,7 +28,7 @@
 import time
 import noknok as nk
 
-__version__ = "1.2.0"   # 1.2.0 = DEV-458: a broken download goes on in the same start; 1.1.0 = DEV-223: images for the Pico 2 W
+__version__ = "1.2.1"   # 1.2.1 = DEV-466: on_trial(); 1.2.0 = DEV-458: a broken download goes on in the same start; 1.1.0 = DEV-223: images for the Pico 2 W
 
 KEY = "img"         # Store: {"st": "get" / "test" / "ok" / "back" / "refused", "to", "why", "mods"}
 BLOCK = 4096
@@ -330,6 +330,13 @@ def check(env, creds):
             _save("ok", r["to"])
         else:
             _came_back(env, me, r)
+
+
+def on_trial():
+    """True while new software is being tried out, or just fell back. The boot loader uses the watchdog for that, so
+    the chip reports a watchdog restart although nothing hung (DEV-466)."""
+    bank = _bank()
+    return bank is not None and (bank.info()[0][2] == "pending" or _load().get("st") == "test")
 
 
 def _trial(env, bank, me, r, creds):

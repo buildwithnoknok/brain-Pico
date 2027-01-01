@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.139 (Sam): DEV-466 - a product that froze restarts by itself after 8 s (noknok_guard, the chip's own watchdog). Counts as
+#   a strike; event E30, park reason "hang". Off during long steps of the brain (noknok.long_step()) and for scripts that wait.
 # v0.137 (Sam): DEV-473 - a power cut that empties the Store no longer costs the product: the slot folder has its own copy of the record.
 # v0.134 (Sue): DEV-489 - Pico: after a failed setup join the radio leaves that WiFi before the hotspot comes back; it kept on trying
 #   and held the hotspot on the router's channel, slow or silent. DEV-490 - Pico: a join right after a soft reload could lose its
@@ -776,7 +778,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.138"
+CODE_VERSION = "0.139"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1990,6 +1992,7 @@ def _h_mem(args, msg):
     import gc
     return {"mem_free": gc.mem_free(), "mem_alloc": gc.mem_alloc(),
             "uptime": int(time.monotonic()), "strikes": _crash_count(),
+            "guard": rpc.guard.report() if rpc.guard is not None else None,      # DEV-466
             "link": rpc.link_stats()}           # DEV-286: moved out of the default `status`
 
 def _answering(c):
@@ -4038,7 +4041,8 @@ PARK_NVM_INDEX = 23
 PARK_MAGIC     = 0xA0
 PARK_PENDING   = 0x10
 PARK_HEALED    = 0x08
-PARK_REASONS   = {1: "power", 2: "module_missing", 3: "script", 4: "start"}   # 1 = DEV-211
+PARK_REASONS   = {1: "power", 2: "module_missing", 3: "script", 4: "start",
+                  5: "hang"}     # 1 = DEV-211, 5 = DEV-466
 
 def _park_byte():
     try:
@@ -4072,6 +4076,55 @@ def _missing_parts():
     modules first, then third-party boards. ["knob", "knob", "msa311"]"""
     return [t for t, n in sorted((_fit.get("missing") or {}).items()) for _ in range(n)] \
         + sorted(b["type"] for b in _fit.get("boards") or [])
+
+class Hang(Exception):
+    """The product stopped answering and the watchdog restarted the brain (DEV-466)."""
+
+def _product_key():
+    """Names the installed version of the product, for noknok_guard."""
+    rec = nk.store().get(PRODUCT_SLOT_KEY)
+    return "%s:%s" % (rec.get("n"), rec.get("fp")) if isinstance(rec, dict) else "-"
+
+def _hang_check(plugged_in):
+    """First thing at a start of the chip: was it noknok_guard? Then it counts as a strike, like a crash, and is
+    recorded as one. The run that hung is over, so the record has no uptime and no memory figure."""
+    try:
+        import noknok_guard as guard
+        if plugged_in:
+            guard.plugged_in(nk.store(), _product_key())
+        if _reset_name() != "watchdog" or str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
+            return
+        step = _image_step()
+        if (step is not None and step.on_trial()) or not product_script_exists():
+            return
+        n = guard.note_restart(nk.store(), _product_key())
+        strikes = min(_crash_count() + 1, CRASH_MAX)
+        _add_strike(strikes, 5, False)
+        nk.store().stage(CRASH_KEY, {
+            "stage": "product", "type": "Hang", "message": "no answer for %d s" % guard.LIMIT_S, "at": "",
+            "count": strikes, "boot": "watchdog"})
+        event("[WDT] E30 the product hung and was restarted (%d since the plug-in)  strike %d/%d" % (n, strikes, CRASH_MAX))
+    except Exception as e:
+        log(f"[guard] check skipped: {e!r}")
+
+def _guard_on():
+    """DEV-466: the product starts. NOKNOK_WATCHDOG = "off" in settings.toml = no guard."""
+    if str(nk.env("NOKNOK_WATCHDOG", "1")).strip() == "off":
+        return
+    def waits():
+        _set_crash_count(0)
+        event("[WDT] the product waits longer than 8 s on purpose - not restarted for that any more")
+    try:
+        import noknok_guard as guard
+        guard.start(nk.store(), _product_key(), log, waits)
+        rpc.guard, nk.long_hook = guard, guard.hold
+    except Exception as e:
+        log(f"[guard] not started: {e!r}")
+
+def _guard_off():
+    guard, rpc.guard, nk.long_hook = rpc.guard, None, None
+    if guard is not None:
+        guard.stop()
 
 def _crash_event(stage, e, n, folder):
     """The [CRASH] event with file:line, and the crash record, in one Store write."""
@@ -5273,13 +5326,16 @@ def run_product(connected):
     except Exception as e:
         log(f"[mem] unload skipped: {e!r}")
     try:
+        _guard_on()
         _start_product(product_script_path())
         # A product that returns is a product that stopped: treat like a crash
         # so a script that falls off the end gets the same three tries.
         raise RuntimeError("product.py returned")
     except KeyboardInterrupt:
+        _guard_off()
         raise                                   # bench Ctrl-C: not a crash
     except (Exception, SystemExit) as e:
+        _guard_off()                     # the pause before the restart can be longer than its limit
         strikes = _crash_count() + 1     # re-read: a stable run may have cleared it (DEV-282)
         usb = _usb_configured() and _is_usb_error(e)
         _add_strike(strikes, 2 if _fit.get("missing") or _fit.get("boards") else 3, usb)
@@ -5314,7 +5370,6 @@ def _h_bench_wifi_drop(args, msg):
         wifi.radio.enabled = False
         end = time.monotonic() + secs
         while time.monotonic() < end:
-            rpc._feed()                  # keep the bench watchdog quiet meanwhile
             time.sleep(0.5)
         wifi.radio.enabled = True
     rpc.defer(_drop)
@@ -5369,7 +5424,6 @@ def start_app_channel():
                                      on_up=_after_join)
             rpc.on_event = event             # DEV-238: a dead link shows in the event history
         if str(nk.env("NOKNOK_WATCHDOG", "0")) == "1":
-            rpc.arm_watchdog(8, log)
             rpc.dispatcher().register("bench.wifi_drop", _h_bench_wifi_drop)
         if creds.get("ssid") and (_rewifi_armed or _wifi_restart_due()):
             rpc.link_hook = _rewifi_tick     # DEV-418 / DEV-427
@@ -5733,8 +5787,10 @@ def _main():
     _rewifi_boot(_is_fresh_start())      # DEV-418: plugged in? Before the reload below
     if _is_fresh_start():
         # DEV-303 / DEV-212: our own hard reset keeps the strikes
-        if not _take_usbcrash_marker() and not _software_reset():
+        plugged_in = not _take_usbcrash_marker() and not _software_reset()
+        if plugged_in:
             _set_crash_count(0)          # a power cycle always grants three fresh tries
+        _hang_check(plugged_in)          # DEV-466
         try:                             # DEV-154: a real replug grants fresh safe-mode restarts
             if microcontroller.cpu.reset_reason == microcontroller.ResetReason.POWER_ON:
                 _sm_clear()
@@ -5759,13 +5815,6 @@ def _main():
     set_signal(None)                     # DEV-390: a colour LED keeps its last state over a restart
     global _skip_ota_once
     _skip_ota_once = _take_post_ota_marker()     # DEV-132: read + clear every run
-    try:
-        # reset_reason survives a reload: not again on the reload after an update pass
-        if (microcontroller.cpu.reset_reason == microcontroller.ResetReason.WATCHDOG
-                and not _skip_ota_once):
-            event("[WDT] E30 watchdog reset — the previous run hung (bench watchdog)")
-    except Exception:
-        pass
     _sm_report()                         # DEV-154: a restart made by safemode.py
     # DEV-18: say which filesystem mode boot.py chose, and sweep any .tmp left
     # by a write that a power cut interrupted (the real file is untouched).

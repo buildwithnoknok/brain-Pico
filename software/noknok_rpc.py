@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.11.0"   # 0.11.0 = DEV-493: no reply over REPLY_LIMIT, short() for values sent back, requests of a web page refused; 0.10.2 = DEV-402: a broken request is never shown (it can hold the WiFi password), a very long id / op is not echoed; 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.12.0"   # 0.12.0 = DEV-466: feeds the guard against a frozen product (arm_watchdog() is gone); 0.11.0 = DEV-493: no reply over REPLY_LIMIT, short() for values sent back, requests of a web page refused; 0.10.2 = DEV-402: a broken request is never shown (it can hold the WiFi password), a very long id / op is not echoed; 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -955,6 +955,7 @@ def fresh_join(ssid, password):
 
 def kick(ssid, password, timeout=LINK_KICK_S):
     """Start a join; the radio finishes it in the background. Returns the error text or None."""
+    _hold(True)
     try:
         import gc, wifi
         gc.collect()
@@ -963,16 +964,19 @@ def kick(ssid, password, timeout=LINK_KICK_S):
         err = None
     except Exception as e:
         err = "%s: %s" % (type(e).__name__, e)
+    _hold(False)
     _link["last_err"], _link["kicked"] = err, time.monotonic()
     return err
 
 def _run_link_hook():
     global link_hook
+    _hold(True)
     try:
         more = link_hook()
     except Exception as e:
         _logfn("[rpc] link hook failed: %r" % (e,))
         more = False
+    _hold(False)
     if not more:
         link_hook = None
 
@@ -1052,9 +1056,10 @@ def service(force=False):
     no-op when no carrier is up (offline product) — so it is always safe to
     call, from a driver, a sleep, or a loop."""
     global _next, _busy, _err_next
+    if guard is not None:
+        guard.feed()                         # DEV-466: the product is alive
     if _busy:
         return
-    _feed()                                  # bench watchdog, if armed
     now = time.monotonic()
     if not force and now < _next:
         return
@@ -1093,39 +1098,22 @@ def service(force=False):
         _busy = False
     while _deferred:
         fn = _deferred.pop(0)
+        _hold(True)
         try:
             fn()
         except Exception as e:
             _logfn("[rpc] deferred call failed: %r" % (e,))
+        _hold(False)
 
 
-# ── Bench watchdog ───────────────────────────────────────────────────────────
+# ── Guard against a frozen product (DEV-466) ─────────────────────────────────
 
-_wdt = None
+guard = None                             # noknok_guard while a product runs, set by noknok_main
 
-def arm_watchdog(seconds=8, logfn=print):
-    """Hardware watchdog fed by service(). Once armed it cannot be disarmed on
-    RP2 — a hang (or a product that never services for `seconds`) resets the
-    board. Bench diagnostics only; see code.py start_app_channel()."""
-    global _wdt
-    try:
-        import microcontroller
-        from watchdog import WatchDogMode
-        w = microcontroller.watchdog
-        w.timeout = seconds
-        w.mode = WatchDogMode.RESET
-        w.feed()
-        _wdt = w
-        logfn("[wdt] armed: %d s RESET (bench)" % seconds)
-    except Exception as e:
-        logfn("[wdt] unavailable (%r)" % (e,))
-
-def _feed():
-    if _wdt is not None:
-        try:
-            _wdt.feed()
-        except Exception:
-            pass
+def _hold(on):
+    """A step that may take long begins (True) or ended (False): a job, a WiFi join."""
+    if guard is not None:
+        guard.hold(on)
 
 
 # ── mDNS ─────────────────────────────────────────────────────────────────────

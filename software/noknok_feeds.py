@@ -37,12 +37,17 @@ import sys
 import time
 
 try:                                    # keep the app answered between requests (DEV-34)
-    from noknok import _service
+    from noknok import _service, long_step
 except Exception:                       # pragma: no cover - running without noknok
     def _service():
         pass
 
-__version__ = "0.3.3"   # 0.3.3 = DEV-384: docstrings only.
+    class long_step:
+        def __enter__(self): pass
+        def __exit__(self, *exc): return False
+
+__version__ = "0.3.4"   # 0.3.4 = DEV-466: a fetch is a long step, not a frozen product.
+                        # 0.3.3 = DEV-384: docstrings only.
                         # 0.3.2 = DEV-387: an answer from the internet tells the link watch that the WiFi works.
                         # 0.3.1 = DEV-281 review: every malformed answer is FeedError("bad data") (null temperatures, odd shapes,
                         # a 57-year price list), a body read is cut after 3 x TIMEOUT_S in total, a half-read socket is closed.
@@ -486,7 +491,8 @@ class Feeds:
             if now < f.next_at:
                 continue
             try:
-                f.data = f.provider(**f.params)
+                with long_step():                       # DEV-466: a slow server is not a frozen product
+                    f.data = f.provider(**f.params)
                 f.ok_at = self._clock()
                 f.error = None
                 f.fails = 0
