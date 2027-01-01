@@ -4083,7 +4083,11 @@ class Hang(Exception):
 def _product_key():
     """Names the installed version of the product, for noknok_guard."""
     rec = nk.store().get(PRODUCT_SLOT_KEY)
-    return "%s:%s" % (rec.get("n"), rec.get("fp")) if isinstance(rec, dict) else "-"
+    try:
+        size = os.stat(product_script_path())[6]     # a maker who edits the script gets the guard back
+    except Exception:
+        size = 0
+    return "%s:%s:%d" % (rec.get("n"), rec.get("fp"), size) if isinstance(rec, dict) else str(size)
 
 def _hang_check(plugged_in):
     """First thing at a start of the chip: was it noknok_guard? Then it counts as a strike, like a crash, and is
