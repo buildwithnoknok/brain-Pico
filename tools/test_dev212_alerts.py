@@ -212,10 +212,14 @@ check("boot reason reload", ns["_boot_reason"]() == "reload")
 Nvm.writes = 0
 ns["_set_crash_count"](0)
 check("clearing nothing writes nothing", Nvm.writes == 0)
-for reason, want in ((RR.RESET_PIN, 0), (RR.WATCHDOG, 2)):
+# DEV-466: a watchdog restart = the product froze = one more strike. Without a product nothing can have frozen.
+has_product = ns["product_script_exists"]
+for reason, product, want in ((RR.RESET_PIN, True, 0), (RR.WATCHDOG, True, 3), (RR.WATCHDOG, False, 2)):
     nvm[CI] = 0xC2
+    ns["product_script_exists"] = lambda product=product: product
     start(reason)
-    check("%s -> %d" % (reason, want), ns["_crash_count"]() == want)
+    check("%s, product %s -> %d" % (reason, product, want), ns["_crash_count"]() == want)
+ns["product_script_exists"] = has_product
 
 print("-- parked: silence and self-heal")
 served = []
