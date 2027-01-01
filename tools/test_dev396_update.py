@@ -209,12 +209,26 @@ MODS = {}                         # uid -> {"type", "bus", "ver"}; survives ever
 
 
 class Conductor:
+    """A module with "gone" does not answer. "blocked" = it cannot take new firmware."""
+    _FW_GROUPS, _USB_FW_GROUPS = nk.Conductor._FW_GROUPS, nk.Conductor._USB_FW_GROUPS
+    _TYPE_TO_MF_KEY = nk.Conductor._TYPE_TO_MF_KEY
+
+    def __getattr__(self, name):        # c.knob, c.leds16 ...: what noknok_fit looks at
+        key = dict(self._FW_GROUPS + self._USB_FW_GROUPS).get(name)
+        if key is None:
+            raise AttributeError(name)
+        return [self.by_uid(u) for u, m in MODS.items() if m["type"] == key and not m.get("gone")]
+
     def by_uid(self, uid):
-        return types.SimpleNamespace(bootloader=(1, 1, 2, 0, 2) if MODS[uid]["bus"] == "i2c" else None)
+        m = MODS.get(uid)
+        return None if m is None or m.get("gone") else types.SimpleNamespace(
+            _uid_hex=uid, firmware_version=m["ver"], bootloader=(1, 1, 2, 0, 2) if m["bus"] == "i2c" else None)
 
     def firmware_report(self, specs, read_layout=False, strict_layout=False):
         out = []
         for uid, m in MODS.items():
+            if m.get("gone"):
+                continue
             want = (specs.get(m["type"]) or {}).get("version")
             out.append({"uid": uid, "type": m["type"], "bus": m["bus"], "installed": m["ver"], "required": want,
                         "needs_update": bool(want) and nr.vtuple(m["ver"]) < nr.vtuple(want), "blocked": m.get("blocked"),
@@ -473,7 +487,7 @@ cold()
 MODS["k1"]["blocked"] = "bootloader too old"
 order()
 run()
-check("  ...the next attempt downloads again", "got" not in now("orders")["release"], now("orders"))
+check("a module that can never be updated: no second attempt (DEV-505)", "release" not in now("orders"), now("orders"))
 check("a module that cannot be updated: the number is not stored", now("release") == "2.0.0" and "bootloader too old" in now("orders")["last"][2], now("orders"))
 cold()
 MODS["u1"] = {"type": "usb_leds_16x", "bus": "usb", "ver": "2.3.0"}

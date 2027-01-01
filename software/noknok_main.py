@@ -1,6 +1,9 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.141 (Sue): DEV-505 - a module that cannot be updated no longer keeps the brain on its old software (noknok_update 1.3.0). The release
+#   number is not stored then; `updates.get` names the module (`behind`), `report` has each module's bootloader (`bl`), and the
+#   module check is due at once when that module was flashed or replaced.
 # v0.140 (Sue): DEV-59 - an image with the noknok program inside takes only products and releases signed by noknok; off with
 #   NOKNOK_ALLOW_UNSIGNED = 1. A brain on no release takes module firmware from the signed release its image was built for,
 #   never from index.json on main, and stores that number once every part matches.
@@ -781,7 +784,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.140"
+CODE_VERSION = "0.141"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -1266,6 +1269,7 @@ def _rescue_parked(c, get_image):
         _field_alerts.append("rescue %s %s" % (res.get("action"), res.get("uid")))
         global _parked_module
         _parked_module = res             # DEV-389: noknok_fit halts if the product needs it
+        _stuck_modules.append(res)
 
 
 # ── USB modules: everything around a hard reset (DEV-133 / DEV-134) ────────────
@@ -1332,6 +1336,8 @@ def _usb_fw(c):
               f"detail={r.get('detail')}")
         if r.get("action") in ("failed", "gave_up", "unknown", "stage1_failed"):
             _field_alerts.append("usb %s %s" % (r.get("action"), r.get("uid")))
+            if r["action"] != "stage1_failed":       # then its firmware runs
+                _stuck_modules.append(r)
     if getattr(c, "usb_needs_reset", False):
         _need_hard_reset_for_usb("a USB module was flashed or asked into its bootloader")
 
@@ -2239,7 +2245,8 @@ def _h_report(args, msg):
            "uptime": hello["uptime"], "versions": hello["versions"],
            "board": hello["board"], "product": hello["product"]["id"], "crash": crash or None,
            "modules": [{"type": type(m).__name__.replace("Noknok", "").lower(),
-                        "fw": getattr(m, "firmware_version", None)}
+                        "fw": getattr(m, "firmware_version", None),
+                        "bl": c.bootloader_state(m)}              # DEV-505
                        for m in (c._registry.values() if c is not None else ()) if m is not None],
            "mem_free": gc.mem_free(), "events": [], "log": []}
     if out["state"] == "parked":
@@ -3333,7 +3340,7 @@ def _download_json(session, url, timeout=20):
         resp.close()
 
 
-_image_record = None     # DEV-59: the record of the image's release, while this brain is on no release
+_image_record = None     # DEV-59: the record of the release to reach: the image's, or the one a module stayed behind (DEV-505)
 
 def _firmware_from_release(session, module_firmware):
     """DEV-397: what _resolve_module_firmware() answers on a brain that takes only signed parts:
@@ -3342,12 +3349,15 @@ def _firmware_from_release(session, module_firmware):
     record or a good signature nothing is updated."""
     global _image_record
     _image_record = None
-    fresh = _release() == "unknown"
-    number = nk.image_release() if fresh else _release()
+    behind = nk.release_behind()         # DEV-505: a module stayed behind: that release is the one to reach
+    fresh = behind or _release() == "unknown"
+    number = behind["to"] if behind else nk.image_release() if fresh else _release()
     if not number:
         log("[fw] signed parts only, and no release installed yet — no firmware will be installed")
         return {}, None
     import noknok_release as nr
+    if behind and (nr.vtuple(nk.image_release(), 3) or ()) > (nr.vtuple(number, 3) or ()):
+        number = nk.image_release()      # a newer image was put on by cable since
     try:
         rec = nr.fetch(session, number)
         if _signed_only() and not rec["signed"]:
@@ -3362,7 +3372,8 @@ def _firmware_from_release(session, module_firmware):
 
 def _store_image_release():
     """DEV-59: after the module check of a brain on no release: when every part is at the release of its image, store
-    the number. Otherwise it stays "unknown" and the next check tries again. Never raises."""
+    the number. Otherwise it stays "unknown", the modules are noted (DEV-505) and the next check tries again.
+    The same for a release that a module stayed behind. Never raises."""
     global _image_record
     rec, _image_record = _image_record, None
     if rec is None or _hard_reset_why:           # a USB module is not done yet: the next check looks again
@@ -3373,7 +3384,8 @@ def _store_image_release():
         c = get_conductor()
         if c is None:
             return
-        left = nr.finish(rec, nr.collect(c, rec), nu.brain_now(globals()))
+        rows = nr.collect(c, rec)
+        left = nr.settle(rec, rows, nu.brain_now(globals()), nu._lost(globals(), (), rows))
         if left:
             log("[fw] not on release %s yet: %s" % (rec["noknok"], ", ".join(str(r["name"]) for r in left)))
         else:
@@ -3397,7 +3409,7 @@ def _resolve_module_firmware(session, module_firmware):
 
     Every failure here is a safe no-op: a type we cannot resolve is simply left
     out, so firmware_report() sees no required version and flashes nothing."""
-    if _signed_only() or _release() != "unknown":    # DEV-397: index.json on main is not signed.
+    if _signed_only() or _release() != "unknown" or nk.release_behind():    # DEV-397: index.json on main is not signed.
         # DEV-396: a brain on a release repairs to that release, never to something newer
         return _firmware_from_release(session, module_firmware)
     # Boot-time budget. This runs on every connected boot, before the product
@@ -4825,7 +4837,7 @@ def _install_release():
         ok, why = False, "update error %r" % (e,)
     if ok is not None:
         _order_over("release", ok, why, now)
-        if ok:
+        if ok:                           # also "partial"
             _set_crash_count(0)
     _release_conductor()
     time.sleep(0.5)
@@ -5712,6 +5724,7 @@ def _fast_boot_wanted():
 # DEV-389: what noknok_fit found on this boot (missing / too old / stuck modules), for `status`.
 _fit = {}
 _parked_module = None           # result of a parked-module rescue that did not work
+_stuck_modules = []             # DEV-505: that one and USB modules that stay in their bootloader, rows with uid and type
 
 def set_signal(name, c=None):
     """Light signal on the brain's LED, in red on the LED modules of `c` (noknok_signal):
@@ -5747,6 +5760,24 @@ def _back_to_fast_boot():
         log("[boot] full path done - restarting into the fast path")
         supervisor.reload()
 
+def _behind_look(c):
+    """DEV-505: a module that stayed behind was flashed or replaced: the daily module check is due now, so
+    the brain gets its release number. A module that is only silent changes nothing. Never raises."""
+    try:
+        b = nk.release_behind()
+        if b is None or c is None or _last_ota_check() is None:
+            return
+        mine = nk.active_set().get("m") or {}
+        for uid, e in b["m"].items():
+            m = c.by_uid(uid)
+            if (m is None and uid not in mine) or (m is not None and e[1] is not None
+                                                   and getattr(m, "firmware_version", None) != e[1]):
+                log("[fw] %s is not the one that stayed behind - module check due" % e[0])
+                _ota_check_again()
+                return
+    except Exception as e:
+        log(f"[fw] look at the modules that stayed behind skipped: {e!r}")
+
 def _fast_boot(creds, fresh):
     """H1-H3 then the product, offline first. Never returns on the happy path."""
     global _conductor
@@ -5776,6 +5807,7 @@ def _fast_boot(creds, fresh):
             sorted(res["missing"]) + [b["type"] for b in res["boards"]]))
         set_signal("attention")
         service_tasks.append(signal_tick)
+    _behind_look(c)
     alert_customer(release=False)
     _hard_reset_if_needed()              # DEV-133/134: a USB step asked for a fresh host
     if c is not None:

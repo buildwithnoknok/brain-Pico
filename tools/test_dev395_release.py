@@ -208,6 +208,9 @@ check("bootloaders by layout, with chip", s1[2]["chip"] == "CH32V003" and s1[4][
 print("layout")
 names, d = diff(k1=("knob", "2.3.0", L1))
 check("another layout: blocked, says so", len(d) == 1 and "layout 1" in d[0]["blocked"], d)
+codes = [diff(k1=("knob", v, bl))[1][0]["code"] for v, bl in (("2.3.0", L1), ("2.3.0", (0, 0, 0, 0, 0)), ("2.3.0", (1, 1, 1, 0, 0)),
+                                                                ("2.3.0", None), ("2.3.0", L2), ("1.9.0", L2), (None, L2))]
+check("why it differs, for the app (DEV-505)", codes == ["bootloader"] * 3 + ["failed"] * 2 + ["unknown"] * 2, codes)
 names, d = diff(k1=("knob", "2.3.0", None))
 check("layout never read: blocked, not guessed", d[0]["blocked"] == "flash layout not known yet", d)
 c = Rig({"k1": ("knob", "2.3.0", None)})

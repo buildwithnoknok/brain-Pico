@@ -4,6 +4,18 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.141, noknok 1.66.0, noknok_update 1.3.0, noknok_release 1.4.0, noknok_orders 1.2.0 - not released
+
+- DEV-505 - **a module that cannot be updated no longer keeps the brain on its old software.** The brain software is the last part of a
+  noknok release and was installed only when nothing else was left. One module with an old bootloader therefore stopped it for good. Now
+  the other modules and the brain are updated, and the brain says which module stayed behind. It does not claim the release: `release` keeps
+  the old number, and `updates.get` has the new field `behind`. A flash that failed is tried again as before, without a second
+  brain install. An automatic order for the same release is not kept. When the module is flashed or replaced, the next module check stores
+  the number. The release is refused before anything is changed when it is another major than the brain's, or when the module is older than
+  the product's `min`. `report` shows the bootloader of each module (`bl`). Brains with 0.131 to 0.140 follow their old rule until they
+  have this version: with such a module they need one USB flash, or the module flashed or replaced. New test
+  `tools/test_dev505_behind.py`. Breaking: no.
+
 ## code.py 0.140, noknok 1.65.0, noknok_signed 1.1.0, noknok_install 1.7.1 - not released
 
 - DEV-59 - **a brain with the noknok image installs only what noknok signed** (ADR-018). Until now the check was off everywhere. It is part of the

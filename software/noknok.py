@@ -216,7 +216,7 @@ import json
 import os
 import struct
 
-__version__ = "1.65.0"   # 1.65.0 = DEV-59: signed_only(), image_release(): an image with the noknok program inside takes only signed software; 1.64.0 = DEV-466: long_step(), long_hook: the guard against a frozen product is off while the brain saves or searches; 1.63.1 = DEV-473: a factory reset also deletes the slot records on the drive; 1.63.0 = DEV-479: Conductor.orphans(), may_reset: setup mode repairs addresses before the hotspot and keeps an accepted request; 1.62.0 = DEV-470: set_event_hook() and Conductor.save_roles() removed, nothing used them; 1.61.1 = DEV-384: docstrings only; 1.61.0 = DEV-210: lost settings stay "lost" until a restore or a reset; keys touched since are remembered and a restore leaves them alone; 1.60.1 = DEV-359: asked again before a repeated 0xB0; DEV-210: no settings declared = "none", never "lost"; 1.60.0 = DEV-359: flash_protection(); a stage-1 is sent only to a module that says it is not read-protected; 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
+__version__ = "1.66.0"   # 1.66.0 = DEV-505: release_behind(), Conductor.bootloader_state(); 1.65.0 = DEV-59: signed_only(), image_release(): an image with the noknok program inside takes only signed software; 1.64.0 = DEV-466: long_step(), long_hook: the guard against a frozen product is off while the brain saves or searches; 1.63.1 = DEV-473: a factory reset also deletes the slot records on the drive; 1.63.0 = DEV-479: Conductor.orphans(), may_reset: setup mode repairs addresses before the hotspot and keeps an accepted request; 1.62.0 = DEV-470: set_event_hook() and Conductor.save_roles() removed, nothing used them; 1.61.1 = DEV-384: docstrings only; 1.61.0 = DEV-210: lost settings stay "lost" until a restore or a reset; keys touched since are remembered and a restore leaves them alone; 1.60.1 = DEV-359: asked again before a repeated 0xB0; DEV-210: no settings declared = "none", never "lost"; 1.60.0 = DEV-359: flash_protection(); a stage-1 is sent only to a module that says it is not read-protected; 1.59.0 = DEV-210: settings origin / epoch / gen (Settings.state()); a failed settings write is really tried again; 1.58.4 = DEV-415: the module search listens until 2.9 s after a hard reset; 1.58.3 = DEV-445: nvm_ready(); 1.58.2 = DEV-443: OWN_SETTINGS_KEY; 1.58 = DEV-421: lock_fs(); DEV-225: own_image() is true on the ESP32-S3 image; 1.57 = DEV-418: before_reset (called by hard_reset); 1.56 = DEV-399: time_valid() / set_time_source() (date on every brain), newcomers() + "newcomers" Store key (H6); DEV-407: a hard reset after an address repair only when the PicoHub really restarted (reset cause); 1.55 = DEV-396: a factory reset also forgets a product install under way; 1.54 = DEV-398: search_hook, Store.scrub(); 1.53 = DEV-409: in_use(), own_image(), a factory reset clears every saved item of the "Saved items" table (update orders, switch, approval, crash data, clock offset); 1.52 = DEV-35: "pair" in _RESET_KEYS (factory reset forgets paired phones); 1.51 = DEV-408: fs_refused says why the last write window was refused; 1.50 = DEV-212: Store.stage(); 1.49 = DEV-390: factory_reset() ends with the "reset accepted" light signal; 1.48 = DEV-389: replace_missing() - a new module of the same type takes the place of a missing one (active set + roles), unconfirmed_modules(); 1.47 = DEV-388: after each ASSIGN the brain checks who took the address (0xB4) and restarts modules that share one; 1.46 = DEV-404/405: ota_due + floor_try in _RESET_KEYS; 1.45 = DEV-388: active set (Store "active"), H2 stop rule + 0.3 s newcomer grace, hand_over() -> the next Conductor()'s first enumerate() returns the boot result, discover(expected=); 1.44 = DEV-153: NoknokDisplay keeps an error byte its own busy polls read (read-to-clear since display fw 0.7.1) until status() reports it; 1.43 = DEV-319: pins() / env_pin() / I2C bus pins resolve names through _pin() too (1.42 only fixed the check); 1.42 = DEV-319: pin names the board file lacks but the chip has (S3-Zero IO19/IO20) are accepted via noknok_board.board_pin(); 1.41 = DEV-337: c.clock (1.40, DEV-296) reverted - it made the brain deaf after power-up; 1.39 = housekeeping: dropped X035 stage-1 1.1.0 out of _BL_GET_ID_SINCE (1.38 = DEV-303)
 
 try:
     import noknok_board as _board   # DEV-320: board profile + USB host shim
@@ -337,6 +337,15 @@ def image_release():
         return getattr(noknok_image, "RELEASE", None)
     except ImportError:
         return None
+
+BEHIND_KEY = "behind"       # Store; not in Conductor._RESET_KEYS: a factory reset keeps the parts
+
+def release_behind():
+    """DEV-505: the release whose brain software runs here while modules stayed on older firmware:
+    {"to": "2.1.0", "m": {uid: [type, installed, wanted, why]}}, else None. `why`: noknok_release._row().
+    The release number itself is not stored then. Writer: noknok_release.settle()."""
+    v = store().get(BEHIND_KEY)
+    return v if isinstance(v, dict) and isinstance(v.get("to"), str) and isinstance(v.get("m"), dict) else None
 
 def set_service_hook(fn):
     """Install (or clear with None) the function the drivers call to service
@@ -2699,6 +2708,20 @@ class Conductor:
             return False, None
         bl = rec["bl"]
         return True, (tuple(bl) if bl else None)
+
+    def bootloader_state(self, m):
+        """DEV-505: can module `m` get new firmware from the brain? "new" = yes, "old" = its bootloader
+        is from before that (a cable is needed; a USB module on 1.x takes firmware, only no new
+        bootloader), "unknown" = never asked. From memory, nothing is sent."""
+        serial = getattr(m, "serial", None)
+        if getattr(m, "address", None) is None and serial:
+            known, bl = self.usb_bootloader(serial, getattr(m, "firmware_version", None))
+        else:
+            seen = getattr(self, "_bl_seen", None) or {}
+            uid = getattr(m, "_uid_hex", None)
+            known = hasattr(m, "bootloader") or uid in seen
+            bl = m.bootloader if hasattr(m, "bootloader") else seen.get(uid)
+        return "unknown" if not known else "new" if self.layout_of(bl) else "old"
 
     def usb_schedule_visit(self, serial, purpose, mf_key=None, app_version=None):
         """Ask a running USB module into its bootloader for a visit on the next

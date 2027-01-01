@@ -12,6 +12,8 @@
 #   todo = differs(rec, rows, brain)    the parts that are not at the release; [] = nothing to do
 #   finish(rec, rows, brain)            LAST step of an install: stores the release number, and
 #                                       refuses while a part still differs
+#   settle(rec, rows, brain)            finish(), and when only modules are left: note which ones
+#                                       stayed behind (DEV-505)
 #   product_problem(need, have)         can a product with this `noknok` field run here?
 #
 # Nothing here installs (noknok_update.py does, DEV-396). The signature is checked in check_signature(), and only on a brain
@@ -22,7 +24,7 @@
 import json
 import noknok as nk
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"   # 1.4.0 = DEV-505: settle(), why a module differs (row["code"])
 
 FORMAT = 1
 MAX_RECORD = 8 * 1024           # a 7 KB manifest once failed to download for lack of memory
@@ -223,9 +225,12 @@ def collect(c, rec, read_layout=False):
     return rows
 
 
-def _row(part, name, have, want, uid=None, blocked=None):
+def _row(part, name, have, want, uid=None, blocked=None, code="failed"):
+    """`code`: why a module is not at the release. "bootloader" = its bootloader cannot take the new
+    firmware (cable needed), "unknown" = the brain cannot tell what is installed or has nothing for it,
+    "failed" = not installed (yet), another try may help."""
     return {"part": part, "name": name, "uid": uid, "installed": have, "release": want,
-            "blocked": blocked}
+            "blocked": blocked, "code": code}
 
 
 def differs(rec, rows, brain):
@@ -243,20 +248,23 @@ def differs(rec, rows, brain):
         spec = rec["modules"].get(r["type"])
         if spec is None:
             out.append(_row("module", r["type"], r.get("installed"), None, r.get("uid"),
-                            "this module type is not in release %s" % rec["noknok"]))
+                            "this module type is not in release %s" % rec["noknok"], "unknown"))
             continue
         have = vtuple(r.get("installed"))
         want = vtuple(spec["version"])
         if have is not None and have >= want:
             continue
-        why = r.get("blocked")
+        why, code = r.get("blocked"), "failed"
+        if why and (r.get("bus") != "i2c" or r.get("layout_read")):
+            code = "bootloader"                     # it was asked, and it cannot run this image
         if not why and not r.get("needs_update"):
-            why = r.get("reason") or "cannot be updated"
+            why, code = r.get("reason") or "cannot be updated", "unknown"
         if r.get("bus") == "i2c" and r.get("layout_installed") is None and not r.get("layout_read"):
-            why = "flash layout not known yet"
+            why, code = "flash layout not known yet", "failed"
         if not why and r.get("bus") == "i2c" and r.get("layout_installed") != spec["layout"]:
             why = "flash layout %s, image is layout %s" % (r.get("layout_installed"), spec["layout"])
-        out.append(_row("module", r["type"], r.get("installed"), spec["version"], r.get("uid"), why))
+            code = "bootloader"
+        out.append(_row("module", r["type"], r.get("installed"), spec["version"], r.get("uid"), why, code))
     e = rec["brain"].get(brain.get("platform"))
     if e is None:
         out.append(_row("brain", brain.get("platform"), brain.get("version"), None, None,
@@ -281,3 +289,60 @@ def finish(rec, rows, brain):
         nk.store().stage(KEY, old)                  # RAM must not claim what flash does not hold
         raise OSError("release number not saved")
     return []
+
+
+# -- modules that stayed behind (DEV-505) --------------------------------------------------------
+
+def settle(rec, rows, brain, lost=()):
+    """finish(), and when the brain is at release `rec` but modules are not: note them for the app
+    (Store key noknok.BEHIND_KEY) instead of the number. `lost` = rows of modules that stopped
+    answering. Returns the parts that differ. The note goes when every part matches."""
+    left = list(lost) + differs(rec, rows, brain)
+    old = nk.release_behind()
+    if old:                                         # noted earlier and silent now: that is no repair
+        here = [r.get("uid") for r in rows] + [r["uid"] for r in lost]
+        mine = nk.active_set().get("m") or {}       # a replaced module is no longer in there
+        for uid, e in old["m"].items():
+            if uid in mine and uid not in here:
+                spec = rec["modules"].get(e[0]) or {}
+                left.insert(0, _row("module", e[0], e[1], spec.get("version"), uid, "does not answer", e[3]))
+    if not left:
+        finish(rec, rows, brain)
+        if old:
+            nk.store().delete(nk.BEHIND_KEY)
+        return left
+    if left[-1]["part"] == "brain":                 # not the software of this release: no note
+        if old and old["to"] == rec["noknok"]:      # older software was put on by cable since
+            nk.store().delete(nk.BEHIND_KEY)
+        return left
+    mods = {}
+    for r in left:
+        uid = str(r["uid"] or r["name"])
+        if r["part"] == "module":
+            mods[uid] = [r["name"], r["installed"], r["release"], r["code"]]
+        elif uid not in mods:                       # only its bootloader: no firmware versions to show
+            mods[uid] = [r["name"], None, None, r["code"]]
+    nk.store().set(nk.BEHIND_KEY, {"to": rec["noknok"], "m": mods})
+    return left
+
+
+def unfit(rec, left, too_old):
+    """Can the brain software of `rec` run with the modules in `left` on their old firmware? None = yes,
+    else the reason. Two rules that exist anyway: within a major everything stays backward compatible
+    (release-record.md), and a product names the oldest module firmware it runs with (`min`;
+    `too_old` = rows of noknok_fit.check())."""
+    mods = [r for r in left if r["part"] == "module"]
+    if not mods:
+        return None
+    b = nk.release_behind()
+    have = vtuple(b["to"] if b else installed(), 3) or vtuple(nk.image_release(), 3)
+    if have is None or have[0] != vtuple(rec["noknok"])[0]:
+        return "%s stays on old firmware (%s), and release %s is another major than %s" % (
+            mods[0]["name"], mods[0]["blocked"] or "not installed", rec["noknok"],
+            "%d.%d.%d" % have if have else UNKNOWN)
+    need = {r["uid"]: r["need"] for r in too_old}
+    for r in mods:
+        if r["uid"] in need:
+            return "%s stays on old firmware %s (%s), and the product needs %s" % (
+                r["name"], r["installed"], r["blocked"] or "not installed", need[r["uid"]])
+    return None

@@ -433,6 +433,7 @@ def after_check(rows, files=GOOD, installed="unknown", why=None):
     """One module check as check_and_flash_modules() does it; the number the brain has after it."""
     ROWS[:] = rows
     nk.store().delete("release")
+    nk.store().delete("behind")
     firmware(installed, files)
     asked_c.clear()
     nm._hard_reset_why = why
@@ -447,6 +448,7 @@ check("  ...also after a power cut", nk.store().get("release") == "2.0.0")
 check("no module there: the number is stored", after_check([]) == "2.0.0")
 check("a newer module is fine", after_check([dict(KNOB, installed="99.0.0")]) == "2.0.0")
 check("an older module that could not be updated: stays unknown", after_check([dict(KNOB, installed="1.0.0", blocked="legacy bootloader")]) == "unknown")
+check("  ...and the module is noted for the app (DEV-505)", nk.release_behind() == {"to": "2.0.0", "m": {"knob": ["knob", "1.0.0", KNOB["installed"], "failed"]}}, nk.release_behind())
 check("a USB module waits for a restart: stays unknown, nothing is asked", after_check([KNOB], why="USB") == "unknown" and not asked_c)
 BRAIN[0] = "0.1"
 check("brain software older than the record: stays unknown", after_check([KNOB]) == "unknown")

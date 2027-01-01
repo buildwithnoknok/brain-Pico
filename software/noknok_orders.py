@@ -8,6 +8,8 @@
 #   {"product": {"to": "1.3.0" or None = newest, "at": epoch, "due": 1, "n": attempts, "auto": 1},
 #    "release": {...}, "tz": minutes from UTC, "ok": last check (epoch), "try": last automatic try,
 #    "last": [what, "installed" / "failed" / "dropped", reason]}
+# A release that is there except for a module (noknok.release_behind(), DEV-505) ends as "dropped": older
+# apps know no other word. `behind` in updates.get tells it apart.
 # Store key "auto_update": 0 = switched off; no key = on. A factory reset clears both.
 #
 # Life of an order: the app sends it -> the running brain marks it due when its time has come (tick)
@@ -22,7 +24,7 @@
 
 import noknok as nk
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"   # 1.2.0 = DEV-505: modules that stayed behind
 
 KEY = "orders"
 AUTO_KEY = "auto_update"
@@ -182,15 +184,20 @@ def step(what, now=None):
 
 
 def end(what, ok, why, now):
-    """The attempt is over. Returns "installed", "retry" or "dropped"."""
+    """The attempt is over. Returns "installed", "partial", "retry" or "dropped"."""
     rec = load()
     o = rec.get(what) or {}
-    if ok:
+    if ok is True:
         rec.pop(what, None)
         rec["last"] = [what, "installed", why]
         if now:                             # 0 = the clock is not set
             rec["ok"] = now
         out = "installed"
+    elif ok == "partial":                   # DEV-505: no further attempt
+        if now:
+            rec["ok"] = now
+        _drop(rec, what, why)
+        return ok
     elif o.get("auto") or o.get("n", 0) >= MAX_TRIES:
         _drop(rec, what, why)
         return "dropped"
@@ -207,11 +214,18 @@ def end(what, ok, why, now):
 
 # -- /rpc ------------------------------------------------------------------------------------
 
+def behind():
+    """DEV-505 for the app: {"to": "2.1.0", "modules": [{type, uid, fw, want, why}]} or None."""
+    b = nk.release_behind()
+    return b and {"to": b["to"], "modules": [{"type": e[0], "uid": u, "fw": e[1], "want": e[2], "why": e[3]}
+                                             for u, e in b["m"].items()]}
+
+
 def report():
     rec = load()
     return {"auto": auto_on(), "auto_possible": nk.own_image() and isinstance(rec.get("tz"), int),
             "release_possible": release_installer() is not None, "product": rec.get("product"),
-            "release": rec.get("release"), "utc_offset": rec.get("tz"), "checked": rec.get("ok"),
+            "release": rec.get("release"), "behind": behind(), "utc_offset": rec.get("tz"), "checked": rec.get("ok"),
             "last": rec.get("last")}
 
 
@@ -246,6 +260,9 @@ def change(args):
         if o.get("auto"):
             if not nk.own_image() or auto is False or (auto is None and not auto_on()):
                 return "automatic updates are off", False
+            b = nk.release_behind()
+            if what == "release" and b and version(b["to"]) >= version(o["to"]):
+                continue                            # DEV-505: here already, except for a module: no loop
             new["auto"] = 1
         elif at == 0:                               # "now"
             new["due"], now_due = 1, True

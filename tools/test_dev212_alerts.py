@@ -330,7 +330,8 @@ regs = {"a": NoknokKnob(0x0E, "B"), "b": NoknokKnob(0x0F, "B"), "c": NoknokLeds1
 hub = types.SimpleNamespace(status=lambda: dict(HUB))
 cond = types.SimpleNamespace(_registry=regs, picohub=hub, _buses=lambda: [("B", None)], _scan=lambda bus: [0x0E],
                              _FW_GROUPS=(("knob", "knob"),), _USB_FW_GROUPS=(("leds16", "usb_leds_16x"),),
-                             _TYPE_TO_MF_KEY={}, knob=[regs["a"]], leds16=[regs["c"]])
+                             _TYPE_TO_MF_KEY={}, knob=[regs["a"]], leds16=[regs["c"]],
+                             bootloader_state=lambda m: "old" if m is regs.get("a") else "new")
 nk.active_set = lambda: {}
 keep = nk.conductor, ns["load_wifi_credentials"]
 nk.conductor = lambda: cond
@@ -349,6 +350,7 @@ check("nothing secret", not [s for s in ("MyHome", "s3cretpw") if s in json.dump
 CPU.reset_reason = RR.WATCHDOG
 check("chip restart named", ns["_h_report"]({}, {})["boot"]["reset"] == hw()["boot"]["reset"] == "watchdog")
 usb.raw_devices = lambda limit: [dict(RING, pid="4e42")]
+check("bootloader of each module (DEV-505)", [m["bl"] for m in ns["_h_report"]({}, {})["modules"]] == ["old", "new", "new"])
 check("module in its bootloader", hw()["usb"]["bootloader"] == [RING["serial"]])
 check("nothing missing, optional display is not named", hw()["missing"] == [], str(hw()["missing"]))
 cond.leds16 = []                                    # parked: noknok_fit did not run at this start, _fit is empty

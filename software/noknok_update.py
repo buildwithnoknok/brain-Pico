@@ -11,7 +11,7 @@
 #   get(env, to)                 release, step 1 (network, no Conductor): record + every part into
 #                                the cache. Nothing is installed
 #   install(env)                 release, step 2 (after a restart, no network): flash from the
-#                                cache, look again, store the release number LAST
+#                                cache, look again, brain software, store the release number LAST
 #
 # `env` = globals() of noknok_main. An attempt is counted BEFORE it starts, so a power cut counts.
 # Loaded only for an install and dropped before the product starts (ADR-016): no module-level state.
@@ -20,7 +20,7 @@ import json
 import sys
 import noknok as nk
 
-__version__ = "1.2.0"   # 1.2.0 = DEV-437: a broken drive is made new once
+__version__ = "1.3.0"   # 1.3.0 = DEV-505: a module that cannot be updated no longer stops the brain software; 1.2.0 = DEV-437: a broken drive is made new once
 
 KEY = "inst"                        # Store: {"src", "n", "why", "rel"}, the product install under way
 MAX_TRIES = 3
@@ -182,15 +182,63 @@ def _saved(to):
     return rec
 
 
+def _too_old(env, c):
+    """Modules the product cannot run with (older than its `min`): the rule of every start, noknok_fit."""
+    import noknok_fit
+    return noknok_fit.check({"nk": nk}, c, env["load_wifi_credentials"]())["too_old"]
+
+
+def _lost(env, before, rows):
+    """Rows for modules that were there before the flash and are not now, or wait in their bootloader."""
+    import noknok_release as nr
+    here = [r["uid"] for r in rows]
+    gone = {r["uid"]: r for r in before if r.get("uid") and r["uid"] not in here}
+    for s in env["_stuck_modules"]:
+        if s.get("uid") not in here:
+            gone.setdefault(s.get("uid"), {"type": s.get("type") or "module", "installed": None})
+    return [nr._row("module", r["type"], r["installed"], r.get("required"), uid, "does not answer since its update")
+            for uid, r in gone.items()]
+
+
+def _text(left):
+    return "; ".join("%s %s: %s" % (r["name"], r["installed"], r["blocked"] or "still not " + str(r["release"]))
+                     for r in left[:3])
+
+
+def _last_try(to, left):
+    """Is there no point in another attempt for the modules in `left`? Yes when none of them can take the
+    firmware, in the last attempt, and when this release was brought here before."""
+    import noknok_orders as no
+    o = no.load().get("release") or {}
+    b = nk.release_behind()
+    return bool(all(r["code"] != "failed" for r in left) or o.get("auto") or o.get("n", 0) >= no.MAX_TRIES
+                or b and b["to"] == to)
+
+
 def install(env, to):
-    """(ok, reason). ok None = a restart first (USB module, or the brain image is
-    next), then go on."""
+    """(ok, reason). ok None = a restart first (USB module, or the brain image is next), then go on.
+    ok "partial" (DEV-505) = the brain is at the release, the modules in `reason` stayed behind for good."""
     import noknok_release as nr
     try:
         rec = _saved(to)
     except nr.ReleaseError as e:
         return False, str(e)
     specs, boots = nr.module_specs(rec), nr.stage1_specs(rec)
+    brain = brain_now(env)
+    c = env["get_conductor"](env["_cached_image"])
+    if c is None:
+        return False, "the modules could not be checked"
+    before = nr.collect(c, rec)
+    if nr.differs(rec, [], brain):                  # new brain software: refuse before anything is changed
+        for r in before:                            # DEV-305: reading its bootloader switches J2 off
+            if r["type"] == "picohub" and not r.get("layout_read") and \
+                    (nr.vtuple(r["installed"]) or (99,)) < (nr.vtuple(r["required"]) or ()):
+                env["_hub_bl_visit"]("picohub")
+        before = nr.collect(c, rec, read_layout=True)
+        why = nr.unfit(rec, [r for r in nr.differs(rec, before, brain) if r["code"] != "failed"], _too_old(env, c))
+        if why:
+            env["_release_conductor"]()
+            return False, why
     env["_flash_from_cache"](specs, boots)
     if env["_hard_reset_why"]:
         return None, env["_hard_reset_why"]
@@ -198,18 +246,22 @@ def install(env, to):
     if c is None:
         return False, "the modules could not be checked"
     rows = nr.collect(c, rec, read_layout=True)
-    env["_release_conductor"]()
-    brain = brain_now(env)
-    left = nr.differs(rec, rows, brain)
-    if len(left) == 1 and left[0]["part"] == "brain" and not left[0]["blocked"]:
-        step = image_installer()                    # the brain image is always the last part
+    left = _lost(env, before, rows) + nr.differs(rec, rows, brain)
+    if left and left[-1]["part"] == "brain" and not left[-1]["blocked"]:
+        # The brain image is the last part, and a module that stayed behind does not hold it up (DEV-505).
+        why = nr.unfit(rec, left, _too_old(env, c))
+        env["_release_conductor"]()
+        if why:
+            return False, why
+        step = image_installer()
         return step.install(env, rec, rows) if step else (False, "brain software is too old")
-    if not left:
-        try:
-            left = nr.finish(rec, rows, brain)
-        except OSError as e:
-            return False, str(e)
+    env["_release_conductor"]()
+    if left and (left[-1]["part"] == "brain" or not _last_try(to, left)):
+        return False, _text(left)
+    try:
+        left = nr.settle(rec, rows, brain, _lost(env, before, rows))
+    except OSError as e:
+        return False, str(e)
     if left:
-        return False, "; ".join("%s %s: %s" % (r["name"], r["installed"], r["blocked"] or "still not "
-                                               + str(r["release"])) for r in left[:3])
+        return "partial", "release %s, except %s" % (to, _text(left))
     return True, "release %s" % to
