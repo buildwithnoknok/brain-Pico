@@ -56,7 +56,8 @@ One JSON request and one JSON reply, independent of the carrier.
 - Error codes the dispatcher itself produces: `unknown op: <name>`, `bad args` (args not an
   object), `bad message` (body is not a JSON object), `bad json` (body not parseable, `id` is
   `null`), `body too large` (over 4096 bytes, `id` is `null`), `unauthorized` + `reason` (a paired brain, unsigned or badly
-  signed request, section 5), `internal` (a handler raised; `detail` holds the exception).
+  signed request, section 5), `internal` (a handler raised; `detail` holds the kind of exception, the text is in the brain's log),
+  `reply too large` (+ `limit`) and `web page refused` (HTTP 403, `id` is `null`), both from code.py 0.138.
   Handlers add their own, for example `rejected`, `bad scope`.
 - `hello` lists the ops a given brain serves (`ops[]`); use it rather than assuming.
 
@@ -168,8 +169,9 @@ its args as the JSON string `argj`); the old form endpoints answer 401. A brain 
 wire format, refusal reasons, golden vector and release order are in `provisioning-http-api.md`, *Pairing and signed
 requests* (the one home of that contract). Code: `software/noknok_pair.py`, hooked into `Dispatcher.authorize`.
 
-Related, by design: during setup the home-WiFi password crosses the open hotspot in the
-clear inside the `provision` message.
+Related, by design: during setup the home-WiFi password is inside the `provision` message, which itself is not encrypted on the
+hotspot. The hotspot is: with a setup code it is a WPA2 network. Only on a brain without a setup code is it open, and the
+password then crosses it in the clear.
 
 ## 6. Settings
 

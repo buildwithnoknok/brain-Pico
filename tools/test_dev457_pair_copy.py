@@ -224,7 +224,7 @@ check("history says so", "restored from wifi.json (1)" in json.dumps(b.nk.store(
 r = signed(b, "settings.set", key, values={"x": 1}, restore=True)
 check("signed settings restore reaches the handler (DEV-217)", r.get("error") != "unauthorized" and "origin" in r or r["ok"], r)
 check("unsigned one refused", call(b, "settings.set", values={"x": 1}, restore=True)["error"] == "unauthorized")
-check("old form endpoints refused", b.ns["_legacy_refused"](types.SimpleNamespace(path="/connect")) is not None)
+check("old form endpoints refused", b.ns["_legacy_refused"](types.SimpleNamespace(path="/connect", headers={})) is not None)
 w.n = 0
 b = start(w)
 check("the start after that writes nothing", protected(b, key) and w.n == 0, w.n)

@@ -292,8 +292,8 @@ noknok library and by `c.sleep()`. **Once armed it stays armed until the next re
   feeding; ~8 s later the chip restarts, and a restart in the middle of a file write corrupts the
   filesystem (this cost `/data` on the bench, 18 Sep 2026).
 - **It also enables a test command:** the app-channel op `bench.wifi_drop` (switches the WiFi off
-  for a few seconds, to test the rejoin). `/rpc` has no authorisation yet (DEV-35), so anyone on
-  the same network could send it while the setting is on.
+  for a few seconds, to test the rejoin). On a brain with a paired phone only that phone can
+  send it (DEV-35); on a brain without one, anyone on the same network can while the setting is on.
 - **Recovery works:** after a watchdog restart the brain comes back on the home WiFi by itself on
   CircuitPython 10.3.1 (3 of 3 in 29-52 s, 26 Oct 2026, `tools/bench/bench_dev93_wdt_rejoin.sh`),
   and the restart is recorded as a `[WDT]` event in the history the app reads (`status`).

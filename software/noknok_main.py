@@ -776,7 +776,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.137"
+CODE_VERSION = "0.138"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -2356,6 +2356,8 @@ def _h_settings_set(args, msg):
                                     "rejected": {}, "values": s.all(), "seq": s.seq})
     kept = [k for k in s.touched() if k in values] if restore else []
     changed, rejected = s.apply_remote(values, restore)
+    if len(rejected) > 32 or any(len(k) > 64 for k in rejected):     # DEV-493: a product has 32 settings at most
+        rejected = {k[:64]: rejected[k] for k in list(rejected)[:32]}
     log("[rpc] settings.set %s: changed=%s rejected=%s" % (scope, changed, rejected))
     out = {"scope": scope, "changed": changed, "rejected": rejected,
            "values": s.all(), "seq": s.seq}
@@ -2519,6 +2521,19 @@ def _switch_resets():
     app warns that WiFi and settings are deleted (DEV-400)."""
     return str(nk.env("NOKNOK_SWITCH_RESETS", "0")).strip() == "1"
 
+def _bad_value(ssid, password, script_url, module_firmware, product_id, config_defaults):
+    """DEV-493: name of the first setup value of a wrong type or length, else None. Left out = fine."""
+    for name, v, most in (("ssid", ssid, 32), ("password", password, 64), ("script_url", script_url, 512),
+                          ("product_id", product_id, 64)):
+        if v is not None and (not isinstance(v, str) or len(v.encode()) > most):
+            return name
+    if module_firmware and not (isinstance(module_firmware, dict)
+                                and all(isinstance(x, dict) for x in module_firmware.values())):
+        return "module_firmware"
+    if config_defaults and not isinstance(config_defaults, dict):
+        return "config_defaults"
+    return None
+
 def _do_provision(ssid, password, script_url, module_firmware, product_id,
                   config_defaults=None, force=False, join_id=None, requires=None,
                   manifest_url=None, noknok=None, approve_unsigned=None):
@@ -2532,7 +2547,11 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
     checked first in both cases; a brain that lacks one refuses with reason
     brain_lacks + missing[] and changes nothing (no join, no switch)."""
     global _join_seq, _received_join
-    missing = _missing_caps(requires)
+    bad = _bad_value(ssid, password, script_url, module_firmware, product_id, config_defaults)
+    if bad:
+        log(f"[cfg] setup refused: bad {bad}")
+        return {"ok": False, "accepted": False, "error": "bad " + bad}
+    missing = [rpc.short(x) for x in _missing_caps(requires)[:10]]
     if missing:
         log(f"[cfg] product {product_id or '?'} needs {missing}: this brain lacks it - refused")
         return {"accepted": False, "reason": "brain_lacks", "missing": missing,
@@ -2544,6 +2563,7 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         return {"accepted": False, "reason": "manifest_required"}
     bad = _bad_source(script_url, manifest_url)      # DEV-120 (D1): reviewed sources only
     if bad:
+        bad = rpc.short(bad, 200)
         log(f"[cfg] product source not allowed: {bad}")
         return {"accepted": False, "reason": "source_not_allowed", "url": bad}
     in_setup = _in_setup()
@@ -2561,8 +2581,8 @@ def _do_provision(ssid, password, script_url, module_firmware, product_id,
         why = ni.release_problem(noknok, manifest_url)
         if why and why[0] not in ("release_unknown", "release_too_old"):    # DEV-396 brings that release
             log(f"[cfg] product {product_id or '?'} refused: {why[1]}")
-            return {"accepted": False, "reason": why[0], "needs": noknok,
-                    "release": _release(), "detail": why[1]}
+            return {"accepted": False, "reason": why[0], "needs": rpc.short(noknok),
+                    "release": _release(), "detail": rpc.short(why[1], 160)}
     # Setup mode = hotspot up, or (DEV-324) setup mode with BLE only (NOKNOK_HOTSPOT = 0).
     if in_setup:
         if not ssid:
@@ -2719,7 +2739,12 @@ def _json(request, obj):
 
 def _legacy_refused(request):
     """DEV-35: the old form endpoints cannot be signed, so a paired brain refuses them on the
-    home WiFi (setup mode keeps them: the setup code protects that link). None = go ahead."""
+    home WiFi (setup mode keeps them: the setup code protects that link). None = go ahead.
+    DEV-493: nor does a web page get through, except the brain's own setup page in setup mode."""
+    if rpc.from_web_page(request, own=_in_setup()):
+        log(f"[http] {request.path} refused: sent by a web page")
+        return Response(request, '{"ok": false, "error": "web page refused"}',
+                        content_type="application/json", status=(403, "Forbidden"))
     if _pair_paired() and not _in_setup():
         log(f"[http] {request.path} refused: the device is paired (signed /rpc only)")
         return Response(request, json.dumps({"ok": False, "error": "unauthorized",
@@ -2784,6 +2809,8 @@ def register_routes(server):
                "manifest_required": "This version of the app is too old for the device. Update the "
                                     "noknok app, then try again. (manifest_required)",
                }.get(res.get("reason"))
+        if (res.get("error") or "").startswith("bad "):        # DEV-493
+            msg = "The device did not accept this setup (%s)." % res["error"]
         if msg:
             return Response(request, HTML_SETUP.replace("<p>", '<p style="color:#c00">%s</p><p>' % msg, 1),
                             content_type="text/html")

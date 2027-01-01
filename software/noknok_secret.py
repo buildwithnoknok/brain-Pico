@@ -5,8 +5,9 @@ noknok_secret - the stored WiFi password and the setup code (DEV-398, ADR-018 de
 
 WiFi password: saved encrypted, in wifi.json and in the Store copy, with a key made from the chip's
 own ID. This HIDES it, it does not make it safe: whoever can run code on the brain (USB access, or
-any product) can read it back. What it does: a copied file, a memory dump, a log or a screenshot no
-longer shows the password, and the file does not work on another brain.
+any product) can read it back, and so can whoever has the file AND the chip's ID, which is not a
+secret (`hello` names it). What it does: nobody reads the password by looking at the file, a log or a
+screenshot, and the file does not work on another brain. So treat a copy of wifi.json as the password.
 
   saved form   {"ssid": .., "password": "", "pw": "<hex: nonce 8 + check 8 + text>", ...}
   plain form   {"ssid": .., "password": "<text>", ...}   as before; converted at the next start.

@@ -79,7 +79,7 @@ def check(m, c, creds, parked=None):
             and parked.get("type") != CARRIER:
         t = parked["type"]
         out["stuck"].append({"type": t, "uid": parked.get("uid"), "fw": None,
-                             "need": (mf[t] or {}).get("min")})
+                             "need": mf[t].get("min") if isinstance(mf[t], dict) else None})
         n = out["missing"].pop(t, 0)             # it is there, it just cannot run
         if n > 1:
             out["missing"][t] = n - 1

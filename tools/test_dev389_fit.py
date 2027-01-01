@@ -232,6 +232,8 @@ print("run: stuck in its bootloader")
 p = {"type": "buzzer", "uid": "b1", "action": "failed"}
 r = fit.run(M, cond({"k1": (K, "2.4.0")}), CREDS, p)
 check("needed: halt, not listed as missing", r["halt"] and r["reason"] == "module_stuck" and not r["missing"], r)
+r = fit.run(M, cond({"k1": (K, "2.4.0")}), dict(CREDS, module_firmware=dict(CREDS["module_firmware"], buzzer="3.5.0")), p)
+check("  ...also when its saved need is text, no crash (DEV-493)", r["reason"] == "module_stuck" and r["stuck"][0]["need"] is None, r)
 for t in ("picohub", None, "display"):
     r = fit.run(M, cond({"b1": (B, "3.6.0"), "k1": (K, "2.4.0")}), CREDS, {"type": t, "uid": "x"})
     check("stuck %s: starts" % t, not r["halt"], r)

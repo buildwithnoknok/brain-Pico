@@ -242,6 +242,7 @@ check("no Store write from requests or refusals (pair record untouched)", after[
 
 print("legacy form endpoints")
 class Req:
+    headers = {}
     path = "/connect"
 Resp = []
 b.ns["Response"] = lambda req, body, **kw: Resp.append((body, kw)) or (body, kw)

@@ -83,7 +83,7 @@ import gc
 import json
 import time
 
-__version__ = "0.10.2"   # 0.10.2 = DEV-402: a broken request is never shown (it can hold the WiFi password), a very long id / op is not echoed; 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
+__version__ = "0.11.0"   # 0.11.0 = DEV-493: no reply over REPLY_LIMIT, short() for values sent back, requests of a web page refused; 0.10.2 = DEV-402: a broken request is never shown (it can hold the WiFi password), a very long id / op is not echoed; 0.10.1 = DEV-387 review: link_alive() - any answer from the network proves the link; limit on rejoins that change nothing; 0.10.0 = DEV-387 / DEV-238: a WiFi link that says "connected" but passes no traffic is left and joined again (_check_deaf); 0.9.1 = DEV-418: fresh_join() - a corrected WiFi password works on the ESP32-S3; 0.9.0 = DEV-418: link_hook (runs before the link check), kick(), _link last_err / kicked; 0.8.1 = DEV-399: first rejoin pause 5 s (LINK_FIRST_S) on a brain never online yet
 
 SERVICE_INTERVAL = 0.05     # s between carrier polls from the implicit hook
 SOCKET_TIMEOUT   = 1.0      # s a stalled client may hold poll(). 0.2 s dropped the
@@ -105,6 +105,8 @@ SEND_BUDGET      = 0.5      # s for the whole reply; then it is cut off (status.
 MAX_REPLY        = 3000     # bytes: keep replies under this. Bench 30 Oct (Pi4RFID, code.py
                             # loaded): 3165 B went out in 0.15 s, a 3663 B reply stalled
                             # ~6 s with the network stack stopped (no ping) - see DEV-169
+REPLY_LIMIT      = 4096     # bytes: a bigger reply is not sent, the client gets "reply too large" (DEV-493).
+                            # Real replies: under 2 KB; a product at its settings limits about 2.3 KB
 MAX_ID           = 64       # characters of a request's id / unknown op that a reply repeats (DEV-402)
 KEEPALIVE_IDLE   = 20.0     # s a kept-alive /rpc connection may sit idle (DEV-198). Longer
                             # than the phone's HTTP client idle time (Dart: 15 s), so the
@@ -497,6 +499,22 @@ def _short_id(v):
         return None
 
 
+def short(v, limit=MAX_ID):
+    """A value of the request (or an error text) for the reply: whole if it is small, else its start (DEV-493)."""
+    try:
+        text = v if isinstance(v, str) else json.dumps(v)
+    except Exception:
+        text = type(v).__name__
+    return v if len(text) <= limit else text[:limit] + "..."
+
+
+def from_web_page(request, own=False):
+    """True if the request has an `Origin` header (DEV-493); the app and scripts do not send one.
+    own = the setup page of this brain itself is allowed (same address as the request went to)."""
+    o = request.headers.get("Origin")
+    return bool(o) and not (own and o.lower() == "http://" + (request.headers.get("Host") or "").lower())
+
+
 class Dispatcher:
     """op name → handler(args: dict, msg: dict) -> dict | None."""
 
@@ -549,10 +567,12 @@ class Dispatcher:
         except RpcError as e:
             out = {"id": mid, "ok": False, "error": e.code}
             if e.detail is not None:
-                out["detail"] = e.detail
+                out["detail"] = short(e.detail, 160)
             return out
         except Exception as e:
-            return {"id": mid, "ok": False, "error": "internal", "detail": repr(e)}
+            # DEV-493: only the kind goes out; the text may hold anything a handler worked with
+            _logfn("[rpc] %s failed: %r" % (op, e))
+            return {"id": mid, "ok": False, "error": "internal", "detail": type(e).__name__}
         out = {"id": mid, "ok": True}
         if isinstance(res, dict):
             out.update(res)
@@ -587,6 +607,10 @@ class HttpCarrier:
 
         @srv.route("/rpc", POST)
         def _rpc(request: Request):
+            if from_web_page(request):
+                self.log("[rpc] request of a web page refused")
+                return Response(request, '{"id": null, "ok": false, "error": "web page refused"}',
+                                content_type="application/json", status=(403, "Forbidden"))
             body = None                  # the except below reads it (was a NameError)
             try:
                 body = self._full_body(request)
@@ -608,7 +632,11 @@ class HttpCarrier:
                 reply = {"id": None, "ok": False, "error": "bad json"}
             else:
                 reply = d.dispatch(msg)
-            return Response(request, json.dumps(reply), content_type="application/json")
+            text = json.dumps(reply)
+            if len(text) > REPLY_LIMIT:
+                self.log("[rpc] reply of %d bytes not sent" % len(text))
+                text = json.dumps({"id": reply.get("id"), "ok": False, "error": "reply too large", "limit": REPLY_LIMIT})
+            return Response(request, text, content_type="application/json")
 
         srv.start("0.0.0.0", port=port)
         try:

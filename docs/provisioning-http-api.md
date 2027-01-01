@@ -304,6 +304,13 @@ without a paired phone (set up before 0.91, or by an app before 1.24.0) is open 
 - **Reply:** `{"id": <echoed>, "ok": true, ...fields}` or
   `{"id": <echoed>, "ok": false, "error": "<code>", "detail": "..."}`. Unknown op →
   `"error": "unknown op: x"`; malformed body → `"bad json"`, `id: null`. An `id` over 64 characters comes back as `null` (code.py 0.133+).
+  From code.py 0.138: a reply over 4 KB is replaced by `"reply too large"` + `limit`; `internal` names only the kind of
+  error (the text is in the brain's log); long values are cut when they are echoed (settings names 64 characters, at most
+  32 rejected names, `detail` 160); `provision` answers `"bad <name>"` with `accepted: false` for a value of a wrong type or size
+  (`ssid` up to 32 bytes, `password` 64, `script_url` 512, `product_id` 64, `module_firmware` an object of objects,
+  `config_defaults` an object).
+- **Headers (code.py 0.138+):** a request with an `Origin` header gets HTTP 403 (`/rpc`: `"web page refused"`, `id: null`); apps and
+  scripts do not send one. The setup page on the hotspot works as before.
 - **While a product runs** it is answered between module transactions (noknok.py's
   drivers pump the channel, throttled to 50 ms; ~1 ms idle, 10–100 ms per request,
   ≤ 240 ms when a phone stalls mid-request — soak, DEV-34 comment 10829). A product
@@ -615,8 +622,9 @@ brain always has a route. Neither route is reachable after setup: setup mode end
   `noknok-setup-*` advert, or a man in the middle) learns the WiFi password: the default `4242` is
   public, and ANY short code (4-6 digits, even per device) is found offline from the app's first
   frame in well under a second. The lockout only slows an attacker posing as the app. Before
-  customer use: a PAKE or a high-entropy code (QR on the label), DEV-330. The open setup hotspot
-  runs at the same time and is unauthenticated (DEV-35).
+  customer use: a PAKE or a high-entropy code (QR on the label), DEV-330. The setup hotspot
+  runs at the same time: with a setup code it is a WPA2 network whose password is that code; only a brain
+  without a code opens it without a password.
 - Bench client: `tools/bench/s3rig/s3_ble_setup.py` (independent implementation with Python
   `cryptography`); host test `tools/test_dev274_ble_carrier.py`.
 ### Boot note — reload on power-on (17 Sep 2026)

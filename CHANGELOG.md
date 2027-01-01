@@ -4,6 +4,12 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.138, noknok_rpc 0.11.0, noknok_ble 2.0.1 - 2027-01-01
+
+- DEV-493 - stricter checks on requests from the network: a size limit for replies, setup values are checked for type and length, and
+  only the request format the app uses is accepted. The app is unchanged. Statements about the setup hotspot and about pairing corrected
+  in the README and the docs. Breaking: no for the app; the accepted request headers are in `docs/provisioning-http-api.md`.
+
 ## code.py 0.137, noknok 1.63.1, noknok_install 1.7.0 - 2027-01-01
 
 - DEV-473 - **a power cut during a save no longer costs the installed product.** On a Pico such a cut can empty the whole Store, and with it
@@ -296,7 +302,6 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   reports it ("Authentication failure"), still on time, so setup does not need its second try to know. Bench results of the
   rest of the patch (two ESP32-S3-Zero): right after wrong password joined every time, `connect()` never later than its limit,
   also without a DHCP answer. This last fix ran on one ESP32-S3-Zero: named in 10 of 10 (limits 8 and 15 s). Breaking: no.
-
 
 ## code.py 0.111, Pico 2 W image with two slots - 2026-12-26
 

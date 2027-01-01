@@ -259,6 +259,9 @@ r = send(b, {"id": 2, "op": "hello", "args": {"ack": "j1"}})
 check("plaintext hello dispatched WITHOUT args (no ack outside the session)",
       r and r[0].get("ok") and d.msgs[-1].get("args") == {}, d.msgs[-1])
 
+for odd in ("text", [1], 5, None):
+    r = send(b, {"id": 7, "op": "session.start", "args": odd})
+    check("session.start with args %r: an answer (DEV-493)" % (odd,), r and r[0].get("id") == 7 and r[0].get("error") == "handshake", r)
 a, r = handshake(b, b"4242")
 check("session.start with the right code", r.get("ok") and r.get("pop") is True, r)
 r = send(b, a.seal({"id": 3, "op": "hello", "args": {}}))

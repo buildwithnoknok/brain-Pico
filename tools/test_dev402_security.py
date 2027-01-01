@@ -12,6 +12,7 @@
 #   - no reply is longer than MAX_REPLY (a longer one stalled the network stack, DEV-169)
 #   - no page, reply or error text contains the WiFi password, setup code or a phone's key
 #   - files on the brain cannot be fetched
+#   - DEV-493: no big reply, no command from a web page, setup values of a wrong type, no error text
 #   - downloads: https from the allowed sources only, and only with the standard TLS settings
 #
 # Run from the repo root:   python -I tools/test_dev402_security.py
@@ -309,6 +310,73 @@ for op, args in (("status", {"full": True}), ("report", {}), ("log.get", {}), ("
     check("%s does not show its password" % op, PASSWORD not in text, text[-300:])
 r = b.op("status", full=True)
 check("... but status still says what was wrong", "error" in (r.get("last_bad_request") or {}), r.get("last_bad_request"))
+setup_mode(False)
+
+# -- DEV-493 ---------------------------------------------------------------------------------------
+print("big replies")
+b = brain(NOKNOK_APP_CONTROLS="1")
+for name, op, args in (("430 unknown settings", "settings.set", {"values": {"k%03d" % i: 1 for i in range(430)}}),
+                       ("a setting with a very long name", "settings.set", {"values": {"x" * 3900: 1}}),
+                       ("a very long scope", "settings.get", {"scope": "s" * 3900}),
+                       ("a very long product source", "provision", {"manifest_url": "http://" + "u" * 3900}),
+                       ("540 capabilities", "provision", {"requires": ["c%d" % i for i in range(540)]})):
+    st, text = b.post("/rpc", json.dumps({"id": 1, "op": op, "args": args}, separators=(",", ":")).encode())
+    check("%s: refused, short answer" % name, json.loads(text).get("ok") is not None and len(text) < 2000
+          and not json.loads(text).get("accepted"), len(text))
+r = b.op("settings.set", values={"a%d" % i: 1 for i in range(32)})
+check("32 refused settings are all named", len(r["rejected"]) == 32, r)
+b.rpc.dispatcher().register("t.big", lambda a, m: {"x": "y" * 9000})
+r = b.op("t.big")
+check("any other reply over the limit becomes a short error, with the id", (r["id"], r["ok"], r["error"]) == (1, False, "reply too large"), r)
+b.rpc.dispatcher().register("t.edge", lambda a, m: {"x": "y" * (b.rpc.REPLY_LIMIT - 30)})
+check("one just below it is sent", len(b.op("t.edge").get("x", "")) == b.rpc.REPLY_LIMIT - 30)
+
+print("errors inside the brain")
+def broken(a, m):
+    raise ValueError("text with " + PASSWORD)
+b.rpc.dispatcher().register("t.err", broken)
+r = b.op("t.err")
+check("only the kind of error goes out", (r["error"], r["detail"]) == ("internal", "ValueError"), r)
+
+print("requests of a web page")
+POST = json.dumps({"id": 1, "op": "reboot", "args": {}}).encode()
+for o in (b"http://192.168.1.9", b"https://example.org", b"null", b"http://brain"):
+    b = brain(NOKNOK_APP_CONTROLS="1")
+    before = state(b)
+    for op in ("reboot", "factory_reset", "settings.set", "hello"):
+        st, text = b.post("/rpc", json.dumps({"id": 1, "op": op, "args": {"values": {"x": 2}}}).encode(), b"Origin: " + o + b"\r\n")
+        check("%s from %s: 403, nothing done" % (op, o.decode()), st == 403 and json.loads(text)["error"] == "web page refused"
+              and not did and state(b) == before, (st, text, did))
+    for path in ("/connect", "/roles/assign"):
+        st, text = b.post(path, b"ssid=x&role_id=r", b"Origin: " + o + b"\r\nContent-Type: application/x-www-form-urlencoded\r\n")
+        check("%s from %s: 403" % (path, o.decode()), st == 403 and not did and state(b) == before, (st, did))
+st, text = b.post("/rpc", POST)
+check("the same request without a page (app, script): done", st == 200 and did == ["reset"], (st, text, did))
+b = brain(NOKNOK_APP_CONTROLS="1")
+b.store.d["wifi"] = None
+setup_mode(True)
+FORM = b"Content-Type: application/x-www-form-urlencoded\r\n"
+st, text = b.post("/connect", b"ssid=Home&password=12345678", b"Origin: http://brain\r\n" + FORM)
+check("setup mode: the brain's own setup page still works", st == 200, (st, text[:80]))
+st, text = b.post("/connect", b"ssid=Home&password=12345678", b"Origin: http://example.org\r\n" + FORM)
+check("  ...another page does not", st == 403, st)
+st, text = b.post("/rpc", POST, b"Origin: http://example.org\r\n")
+check("  ...and not /rpc", st == 403 and not did, (st, did))
+
+print("setup values of a wrong type")
+import noknok_install                     # noqa: E402
+ni_main = noknok_install.POC_MAIN
+GOOD = {"ssid": "Home net", "password": "12345678", "script_url": ni_main + "scripts/a.py", "manifest_url": ni_main + "manifests/a.json",
+        "product_id": "a-v1", "module_firmware": {"knob": {"min": "2.0.0"}}, "config_defaults": {"on": True}}
+for k, v in (("ssid", 5), ("ssid", "n" * 33), ("ssid", "\u00e4" * 17), ("password", ["a"]), ("password", "p" * 65), ("product_id", {"a": 1}),
+             ("product_id", "p" * 65), ("module_firmware", "text"), ("module_firmware", {"knob": "2.0.0"}), ("module_firmware", [1]),
+             ("config_defaults", [1]), ("script_url", 7)):
+    r = b.op("provision", **dict(GOOD, **{k: v}))
+    check("%s = %s: refused" % (k, json.dumps(v)[:20]), r.get("error") == "bad " + k and r.get("ok") is False and not b.ns["pending"]["ready"], r)
+r = b.op("provision", **dict(GOOD, ssid="n" * 32, password="f" * 64, module_firmware=None, config_defaults=None, product_id=None))
+check("longest allowed values, the rest left out: accepted", r.get("accepted") is True, r)
+b.ns["pending"]["ready"] = False
+check("a normal setup: accepted", b.op("provision", **GOOD).get("accepted") is True)
 setup_mode(False)
 
 # -- downloads -------------------------------------------------------------------------------------

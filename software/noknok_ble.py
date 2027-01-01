@@ -39,7 +39,7 @@
 import json
 import time
 
-__version__ = "2.0.0"      # 2.0.0: wire format v2 (CTR IV layout, label noknok-ble-v2), DEV-277
+__version__ = "2.0.1"      # 2.0.1: DEV-493, odd args in session.start get an answer. 2.0.0: wire format v2 (CTR IV layout, label noknok-ble-v2), DEV-277
 
 PLAINTEXT_OPS = ("hello",)   # everything else needs the encrypted session
 
@@ -193,7 +193,8 @@ class BleCarrier:
                             "retry_s": int(wait) + 1})
                 return
             from noknok_ble_session import Session
-            args = msg.get("args") or {}
+            args = msg.get("args")
+            args = args if isinstance(args, dict) else {}       # DEV-493: no answer at all before
             s = Session(self._pop)
             try:
                 t = time.monotonic()
