@@ -4,6 +4,15 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.139, noknok 1.64.0, noknok_guard 1.0.0, noknok_rpc 0.12.0, noknok_feeds 0.3.4, noknok_image_step 1.2.1 - 2027-01-01
+
+- DEV-466 - **a product that froze restarts by itself.** Until now it stood still until somebody pulled the plug. The new `noknok_guard` uses
+  the chip's own watchdog: no sign of life for 8 s while the product runs, and the brain restarts. It counts as a strike (event `E30`, park reason `hang`).
+  Scripts that wait on purpose keep working without a change, and it is off while the brain joins the WiFi, downloads, searches
+  modules or saves. New for products: `with noknok.long_step():` around long work. `NOKNOK_WATCHDOG = "off"` switches it off; `0`, the
+  old default, means on now. Not covered: a freeze before the product starts or in its first minute. `mem` shows `guard`. After new brain software
+  was tried out, the brain no longer reports a hang that never happened. New tests `tools/test_dev466_guard.py` and `tools/bench/bench_dev466_guard.py`. Breaking: no.
+
 ## Tools only - 2027-01-01
 
 - DEV-348 - new: `tools/setup_label/station.py` gives a Pico 2 W its own setup code, lets the brain confirm it and prints two labels with

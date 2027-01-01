@@ -24,6 +24,7 @@ over I2C.
 | `module_flasher.py` | I2C OTA flasher — streams a module application `.bin` to the CH32V003 bootloader (`ModuleFlasher`). Shared by the bench tool and (later) the provisioning flow. |
 | `noknok_thirdparty.py` + `noknok_tp_*.py` | Third-party Qwiic / Stemma QT boards (DEV-248): core + one small driver per chip, imported only by products that use them. See [Third-party boards](#third-party-qwiic--stemma-qt-boards-dev-248). Ships as `.mpy`. |
 | `noknok_clock.py` | **Wall clock for products** (DEV-296): time zones, EU / US summer time and the periodic NTP re-sync. Imported only by products (and `noknok_feeds`) that use it, never by `noknok.py` or code.py; ships as `.mpy` (2.5 KB). See [Wall clock](#wall-clock-noknok_clock-codepy-072-dev-296). |
+| `noknok_guard.py` | Restarts a product that froze, with the chip's own watchdog (DEV-466), see [When a product freezes](#when-a-product-freezes-noknok_guardpy-codepy-0139) |
 | `noknok_ntp.py` | Loaded only while the brain asks for internet time (DEV-465): one name question and one time question over a UDP socket that never waits, so the product goes on. Ships as `.mpy`. |
 | `noknok_feeds.py` | **Public data for products** (exploration draft, 20-23 Nov 2026): reviewed providers for departures (transport.opendata.ch), weather (Open-Meteo) and the day-ahead power price (Energy-Charts), a size-capped HTTPS fetch with a heap guard, a feed manager (`feeds.add()` / `feeds.poll()`, backoff, last good data kept) and local-time helpers (wrappers around `noknok_clock`). Products must not do network I/O themselves (poc validator); they import this instead. Imported only by products that use it; ships as `.mpy` (6.6 KB). See [Data feeds](#data-feeds-noknok_feeds). |
 | `noknok_fetch.py` | OTA-only helper (DEV-205): streams a module image into the firmware cache in 1 KB chunks (size + CRC32 checked before the rename) and lets the I2C and USB flashers read the cached image page by page (`CachedImage`; the parked-module rescue too since code.py 0.57, DEV-209). Since 1.1.0 also `same_as_file()`: a parked brain compares the published `product.py` with the one on disk, read-only (DEV-199). Imported only when an image is actually flashed (OTA pass, rescue of a parked module), so a normal boot loads nothing extra. |
@@ -262,42 +263,36 @@ Test: `tools/test_two_bus.py` (host, tier S).
 | `NOKNOK_BLE_POP` | setup code for Bluetooth only, used when there is no `NOKNOK_SETUP_CODE` (default `4242`) | setup mode, BLE |
 | `NOKNOK_HOTSPOT` | `1` = setup hotspot (default) · `0` = TEST switch: setup over BLE only; ignored (hotspot starts) when BLE is off or did not start | setup mode (DEV-324) |
 | `NOKNOK_FRAM` | `1` = probe the I2C FRAM at 0x50 and use it as the Store if a chip answers. Unset or anything else = nvm only, the bus is not touched (default since 1.14) | `noknok.store()` |
-| `NOKNOK_WATCHDOG` | `0` = off (default, shipped brains) · `1` = advanced/bench: 8 s hardware watchdog while the product runs, plus the `bench.wifi_drop` op - read the watchdog section below first | `code.py` |
+| `NOKNOK_WATCHDOG` | unset or `0` = a product that froze restarts by itself (default since code.py 0.139, see the section below) · `off` = never · `1` = bench: the same as unset, plus the test op `bench.wifi_drop` | `noknok_guard.py` |
 | `CIRCUITPY_PYSTACK_SIZE` | CircuitPython's own key; its default is `2048`. The shipped file sets **`8192`** (DEV-186): the app is answered from inside the product's module calls, and at 2048 about 1-6 % of app requests to a deep product (Smart Lamp Maxi) failed with "pystack exhausted". 8192 costs ~4 KB of Python memory. Takes effect at the next start. | CircuitPython (VM start) |
 
-### The watchdog setting (`NOKNOK_WATCHDOG`) - advanced, not supported on shipped brains
+### When a product freezes (`noknok_guard.py`, code.py 0.139)
 
-**What it is.** The Pico's chip has a hardware watchdog: a timer the program must "feed" every
-few seconds. If the program stops feeding it (because it froze), the chip restarts itself, as
-if the cable had been pulled. It is off until a program switches it on.
+The chip has a hardware watchdog: a timer that restarts it when the program stops "feeding" it. While a product runs, the
+brain feeds it at every module read or write and during `c.sleep()`. **A product that gives no sign of life for 8 s is
+restarted**, and runs again after about 15 s. The app sees it as a strike with the event `E30`; three strikes in a row park the
+product with the reason `hang`, as after three crashes.
 
-**Shipped brains leave it off** (ADR-006, accepted 26 Oct 2026, Confluence 129990657, DEV-93):
-in about 40 hours of unattended bench running and 58 power cuts the brain never froze in a way a
-restart would fix; every failure seen has its own remedy (WiFi rejoin, the 3-strike crash
-recovery, the app retrying). The setting stays available for bench runs and for makers who know
-what it does.
+**A script that waits on purpose is left alone:**
 
-**Switching it on.** `NOKNOK_WATCHDOG = 1` in `settings.toml` (on a shipped brain the drive is
-hidden: switch to maker mode first, `NOKNOK_USB_DRIVE = 1`, power-cycle, edit, set it back). The
-watchdog is armed when the product starts (after setup and the update pass, so it never fires
-during their file writes), with an 8 s timeout. It is fed by every module read or write of the
-noknok library and by `c.sleep()`. **Once armed it stays armed until the next restart.**
+- The guard starts after the product has run for one minute without a break longer than 4 s. A script with a plain
+  `time.sleep(30)` in its loop is never guarded, and works as it always did.
+- A script that waits longer than 8 s only now and then is restarted twice at most. Then the brain only watches, notices that the script goes
+  on by itself after the wait, and does not guard this version of the product any more.
+- Better: wait with `c.sleep(30)`. The app is answered meanwhile, and the product stays guarded. For work that takes long in one piece:
 
-**Know before you switch it on:**
+  ```python
+  with noknok.long_step():
+      long_calculation()
+  ```
 
-- **A product must talk to its modules or call `c.sleep()` at least every 8 s.** A plain
-  `time.sleep(30)`, or any long loop without module calls, restarts the brain - and it restarts
-  again every time: there is no "give up after 3 restarts" guard yet (that is ADR-006 option B).
-- **Never use the USB console (`tools/pico.py`, Ctrl-C) while it is armed.** Ctrl-C stops the
-  feeding; ~8 s later the chip restarts, and a restart in the middle of a file write corrupts the
-  filesystem (this cost `/data` on the bench, 18 Sep 2026).
-- **It also enables a test command:** the app-channel op `bench.wifi_drop` (switches the WiFi off
-  for a few seconds, to test the rejoin). On a brain with a paired phone only that phone can
-  send it (DEV-35); on a brain without one, anyone on the same network can while the setting is on.
-- **Recovery works:** after a watchdog restart the brain comes back on the home WiFi by itself on
-  CircuitPython 10.3.1 (3 of 3 in 29-52 s, 26 Oct 2026, `tools/bench/bench_dev93_wdt_rejoin.sh`),
-  and the restart is recorded as a `[WDT]` event in the history the app reads (`status`).
-  `time.monotonic()` alone is no proof of a restart.
+**Off during the brain's own long steps:** joining the WiFi, downloads, the module search, app jobs and every save, so a restart never
+falls into a write. CircuitPython switches the watchdog off at every reload and at Ctrl-C, so the USB console works as usual.
+
+**Not covered:** a freeze before the product starts, in its first minute, or inside one of those long steps, and a brain that is parked.
+
+`NOKNOK_WATCHDOG = "off"` in `settings.toml` switches it off. The app-channel op `mem` shows its state: `guard: {state, max_s, hangs}`, where
+`max_s` is the longest break of this run.
 
 `NOKNOK_MDNS` is on by default since
 code.py 0.36: the one idle hang seen while advertising (17 Sep 2026) never came back in three
