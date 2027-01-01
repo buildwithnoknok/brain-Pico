@@ -182,7 +182,7 @@ def main():
 
     sys.modules.pop("noknok_signed", None)
     rules = rc.ci_verify.load_rules()
-    rules.nk.env = lambda k, d=None: 1 if k == "NOKNOK_REQUIRE_SIGNED" else d
+    rules.nk.signed_only = lambda: True
     shown = io.StringIO()
     with contextlib.redirect_stdout(shown):
         nk_sign.show("release", rec)

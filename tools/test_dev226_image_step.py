@@ -83,6 +83,7 @@ im.FROZEN, im.MODULES, im.SETTINGS = True, (), ""
 import noknok_install              # noqa: E402
 noknok_install.drive_damaged = lambda: None     # DEV-443: not the drive of this computer
 sys.modules["noknok_image"] = im
+ENV["NOKNOK_ALLOW_UNSIGNED"] = 1          # DEV-59: the files of this test are not signed, like on a bench brain
 db = types.ModuleType("dualbank")
 for f in ("flash", "switch", "confirm", "info"):
     setattr(db, f, (lambda f: lambda *a, **k: getattr(bank, f)(*a, **k))(f))
@@ -298,11 +299,11 @@ start(size=20000)
 run()
 check("file longer than the record says: refused", bank.next is None and told()["last"]["result"] == "refused", told())
 start()
-ENV["NOKNOK_REQUIRE_SIGNED"] = "1"
+del ENV["NOKNOK_ALLOW_UNSIGNED"]        # DEV-59: signatures are required without any setting
 end, n = run()
 check("no / bad signature: refused before any download", end == "product" and bank.written is None
       and not [u for u in ASKED if u.endswith(".bin")] and "sign" in now("orders")["last"][2], (now("orders"), ASKED))
-del ENV["NOKNOK_REQUIRE_SIGNED"]
+ENV["NOKNOK_ALLOW_UNSIGNED"] = 1
 
 print("back")
 for name, set_, want in (("crash or hang at the start", {"crash": True}, "did not finish"), ("a module is missing", {"gone": "k1"}, "not found"),
