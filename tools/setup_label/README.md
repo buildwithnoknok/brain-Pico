@@ -9,6 +9,8 @@ python station.py --printer ADDRESS             # the real thing; the address is
 python station.py --picture FOLDER              # no label printer: the label as a picture
 ```
 
+`--logo FILE` puts a picture in place of the word noknok (remembered). The noknok logo is a trademark and not part of this repo.
+
 Printer: Brother QL-720NW in the same network, roll DK-11209 (62 x 29 mm). With another roll it should refuse to print and blink red.
 
 ## One device

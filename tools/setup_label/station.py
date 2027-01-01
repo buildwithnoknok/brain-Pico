@@ -444,33 +444,46 @@ def write_log(home, name, version, result):
         w.writerow((time.strftime("%Y-%m-%d %H:%M"), name, version or "test", result))
 
 
+def remembered(home, name, value):
+    """A setting that was given once: saved in the station's folder, used again next time."""
+    path = os.path.join(home, name)
+    if value:
+        os.makedirs(home, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(value + "\n")
+        return value
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    return None
+
+
 def label_maker(args, home):
     """How labels come out: a function (name, code), checked before any brain is touched."""
+    logo = remembered(home, "logo.txt", args.logo and os.path.abspath(args.logo))
+    if logo:
+        try:
+            label.black_logo(logo)
+        except (OSError, ValueError) as e:
+            raise Stop("The logo %s cannot be used (%s). Name another one with --logo FILE." % (logo, type(e).__name__))
     if args.picture:
         if not os.path.isdir(args.picture):
             raise Stop("The folder %s does not exist." % args.picture)
 
         def picture(name, code):
             path = os.path.join(args.picture, name + ".png")
-            label.draw(name, code, test=args.test).save(path)
+            label.draw(name, code, args.test, logo).save(path)
             print("The label is in %s. It holds the code: print it twice, then delete the file." % path)
         return picture
-    note = os.path.join(home, "printer.txt")
-    host = args.printer
-    if not host and os.path.exists(note):
-        with open(note) as f:
-            host = f.read().strip()
+    host = remembered(home, "printer.txt", args.printer)
     if not host:
         raise Stop("Name the printer once with --printer ADDRESS, or use --picture FOLDER.")
     if not label.reachable(host):
         raise Stop("The label printer %s does not answer. Is it on?" % host)
-    os.makedirs(home, exist_ok=True)
-    with open(note, "w") as f:
-        f.write(host + "\n")
 
     def paper(name, code):
         try:
-            label.send(host, label.raster(label.draw(name, code, test=args.test), 1 if args.sample else 2))
+            label.send(host, label.raster(label.draw(name, code, args.test, logo), 1 if args.sample else 2))
         except OSError as e:
             print("The printer did not take the label (%s). Choose print to try again." % type(e).__name__)
     return paper
@@ -480,6 +493,7 @@ def main(argv=None, env=os.environ, home=HOME):
     ap = argparse.ArgumentParser(description="Setup code and labels for a Pico 2 W brain")
     ap.add_argument("--printer", help="address of the Brother QL-720NW (DK-11209 labels)")
     ap.add_argument("--picture", metavar="FOLDER", help="save the label as a picture instead")
+    ap.add_argument("--logo", metavar="FILE", help="a logo in place of the word noknok (remembered)")
     ap.add_argument("--sample", action="store_true", help="only a TEST label, no brain")
     ap.add_argument("--image", metavar="FILE", help="use this downloaded brain image")
     ap.add_argument("--test", action="store_true", help="fixed public code, for tests")

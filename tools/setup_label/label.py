@@ -16,9 +16,11 @@ LINES = [                           # (text, top, largest size, fixed-width lett
     ("Setup code", 72, 30, False),
     ("{code}", 108, 72, True),
     ("{name}", 186, 34, False),
-    ("Keep this label", 230, 28, False),
+    ("{last}", 230, 28, False),
 ]
-BRAND, BRAND_TEST = "noknok", "TEST - not a real code"
+BRAND = "noknok"                    # a maker's label; noknok's own labels have the logo here
+LOGO_TOP, LOGO_H = 10, 50           # the logo in place of that word, 4 mm high
+LAST, LAST_TEST = "Keep this label", "TEST - not a real code"
 # ---------------------------------------------------------------------------------------------------
 
 FONTS = {False: ("arialbd.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"),
@@ -178,8 +180,21 @@ def _font(size, mono):
     return ImageFont.load_default(size)
 
 
-def draw(name, code, test=False):
-    """The label as a black and white picture, 696 x 271 dots."""
+def black_logo(path):
+    """A logo file as a plain black picture, cut to its edges and LOGO_H high. The shape is what is not
+    transparent (or, without transparency, what is not white)."""
+    from PIL import Image, ImageChops
+    im = Image.open(path)
+    shape = im.getchannel("A") if "A" in im.getbands() else ImageChops.invert(im.convert("L"))
+    shape = shape.crop(shape.getbbox())
+    w = round(shape.width * LOGO_H / shape.height)
+    if w > TEXT_W or shape.height < LOGO_H:
+        raise ValueError("the logo does not fit the label")
+    return ImageChops.invert(shape.resize((w, LOGO_H), Image.Resampling.LANCZOS))
+
+
+def draw(name, code, test=False, logo=None):
+    """The label as a black and white picture, 696 x 271 dots. logo = a picture file or None."""
     from PIL import Image, ImageDraw
     im = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(im)
@@ -191,8 +206,12 @@ def draw(name, code, test=False):
             if m[r][c]:
                 x, y = left + c * QR_DOT, top + r * QR_DOT
                 d.rectangle((x, y, x + QR_DOT - 1, y + QR_DOT - 1), fill=0)
-    words = {"brand": BRAND_TEST if test else BRAND, "name": name, "code": code[:5] + " " + code[5:]}
+    words = {"brand": BRAND, "last": LAST_TEST if test else LAST, "name": name, "code": code[:5] + " " + code[5:]}
+    if logo:
+        im.paste(black_logo(logo), (TEXT_X, LOGO_TOP))
     for text, y, size, mono in LINES:
+        if logo and text == "{brand}":
+            continue
         text = text.format(**words)
         font = _font(size, mono)
         while d.textlength(text, font=font) > TEXT_W and size > 10:

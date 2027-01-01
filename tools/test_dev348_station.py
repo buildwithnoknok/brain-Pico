@@ -329,15 +329,34 @@ def read_qr(m):
     return bytes(int(s[12 + 8 * i:20 + 8 * i], 2) for i in range(size)).decode()
 
 
+from PIL import Image, ImageDraw                    # noqa: E402
+tmp = tempfile.mkdtemp()
+logo = os.path.join(tmp, "logo.png")                # a made-up one: the real logo is in no public repo
+pic = Image.new("RGBA", (450, 150), (0, 0, 0, 0))
+ImageDraw.Draw(pic).ellipse((22, 30, 427, 120), fill=(139, 0, 243, 255))
+pic.save(logo)
 ok = 0
 for i in range(40):
     code = "".join(S.secrets.choice(S.ALPHABET) for _ in range(10))
-    im = label.draw("noknok-setup-%04x" % (i * 1637), code)
+    im = label.draw("noknok-setup-%04x" % (i * 1637), code, logo=logo if i % 2 else None)
     px, top = im.load(), (label.H - label.N * label.QR_DOT) // 2
     m = [[int(not px[24 + c * label.QR_DOT + 3, top + r * label.QR_DOT + 3]) for c in range(33)] for r in range(33)]
     ok += read_qr(m) == "WIFI:T:WPA;S:noknok-setup-%04x;P:%s;;" % (i * 1637, code)
 check("QR codes read back from the label picture", ok == 40, "%d of 40" % ok)
 check("text stays on the label", all(im.getpixel((x, y)) for y in range(label.H) for x in range(692, label.W)))
+
+plain, black = (label.draw("noknok-setup-a324", "ABCDEFGHJK", logo=x) for x in (None, logo))
+under = (0, 64, label.W, label.H)
+check("the logo changes nothing but its own line", plain.crop(under).tobytes() == black.crop(under).tobytes()
+      and plain.crop((0, 0, label.TEXT_X, label.H)).tobytes() == black.crop((0, 0, label.TEXT_X, label.H)).tobytes()
+      and plain.tobytes() != black.tobytes() and not black.getpixel((label.TEXT_X + 110, label.LOGO_TOP + 25)))
+with contextlib.redirect_stdout(io.StringIO()):
+    rcs = [S.main(a, {}, tmp) for a in (["--sample", "--picture", tmp, "--logo", logo], ["--sample", "--picture", tmp],
+                                        ["--sample", "--picture", tmp, "--logo", os.path.join(tmp, "no.png")])]
+check("the logo file is remembered; a missing one stops before any brain", rcs == [0, 0, 1])
+for f in os.listdir(tmp):
+    os.remove(os.path.join(tmp, f))
+os.rmdir(tmp)
 
 data = label.raster(im, 2)
 at, rows, pages = 200, 0, 0
