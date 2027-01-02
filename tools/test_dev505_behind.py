@@ -12,6 +12,7 @@
 #   loop     - automatic orders for the same release are not kept, a new release is
 #   later    - the module is flashed, swapped or only silent
 #   fresh    - a brain flashed by cable (DEV-59 piece 4)
+#   handover - DEV-59: the old software saved the record without its signature, the new one asks for it
 #   cuts     - power cut at every write
 # Run from the repo root:   python -I tools/test_dev505_behind.py
 import os
@@ -268,6 +269,44 @@ for name, mods, want in (("every part matches", {"k1": {"ver": "2.5.0"}}, ("2.1.
     im.RELEASE = "2.0.0"
     check("%s: release %s" % (name, want[0] or "stays unknown, the module is named"), (got, names()) == want, (got, behind()))
 check("a factory reset keeps the note, like the number", "behind" not in nk.Conductor._RESET_KEYS)
+
+print("the software before this one did not ask for signatures")
+import noknok_signed as ns                                                          # noqa: E402
+
+
+def ns_check(data, sig, kind):
+    if sig is None:
+        raise ns.SignError("sig_missing", "it is not signed")
+    if sig != b"good":
+        raise ns.SignError("sig_bad", "the signature is wrong")
+    return True
+
+
+REC = nr.RECORD_URL % "2.1.0"
+asks_real, sig_real, keys_real = nk.signed_only, ns.check, ns.update_keys
+ns.check, ns.update_keys = ns_check, lambda *a, **k: None
+nk.signed_only = lambda: brain()[0] == "noknok-" + NEW          # the old software does not, the new one does
+for name, sig, auto in (("ordered by the customer", b"good", 0), ("automatic", b"good", 1), ("a wrong signature", b"bad", 0), ("no signature", None, 0)):
+    start()
+    WEB.pop(REC + ".sig", None)
+    if sig:
+        WEB[REC + ".sig"] = sig
+    if auto:
+        o = nk.store().get("orders")
+        o["release"]["auto"], o["auto"] = 1, True
+        nk.store().set("orders", o)
+    ASKED.clear()
+    end, n = run()
+    last = now("orders")["last"]
+    if sig == b"good":
+        check("%s: installed in one go" % name, end == "product" and on_new() and now("release") == "2.1.0" and last[1] == "installed",
+              (end, n, brain(), now("release"), now("orders")))
+        check("  ...the record twice, the image once", ASKED.count(REC) == 2 and ASKED.count(IMG) == 1, ASKED)
+    else:
+        check("%s: refused, number not stored, no endless restarts" % name, end == "product" and n < 15 and now("release") == "2.0.0"
+              and last[1] == "failed" and now("orders")["release"]["n"] == 1, (end, n, now("release"), now("orders")))
+nk.signed_only, ns.check, ns.update_keys = asks_real, sig_real, keys_real
+WEB.pop(REC + ".sig", None)
 
 print("bootloader state in the report")
 c = nk.Conductor.__new__(nk.Conductor)

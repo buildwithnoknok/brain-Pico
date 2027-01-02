@@ -20,7 +20,7 @@ import json
 import sys
 import noknok as nk
 
-__version__ = "1.3.0"   # 1.3.0 = DEV-505: a module that cannot be updated no longer stops the brain software; 1.2.0 = DEV-437: a broken drive is made new once
+__version__ = "1.3.1"   # 1.3.1 = DEV-59: a record saved by software before 0.140 has no signature, it is downloaded again; 1.3.0 = DEV-505: a module that cannot be updated no longer stops the brain software; 1.2.0 = DEV-437: a broken drive is made new once
 
 KEY = "inst"                        # Store: {"src", "n", "why", "rel"}, the product install under way
 MAX_TRIES = 3
@@ -222,6 +222,12 @@ def install(env, to):
     try:
         rec = _saved(to)
     except nr.ReleaseError as e:
+        if e.code == "sig_missing":
+            # DEV-59: saved by the software before this one, which did not ask for signatures and left it out.
+            # No endless loop: get() saves a record only with a good signature once this brain asks for one.
+            import noknok_orders as no
+            no.fetch_again("release")
+            return None, "the release record is downloaded again, with its signature"
         return False, str(e)
     specs, boots = nr.module_specs(rec), nr.stage1_specs(rec)
     brain = brain_now(env)

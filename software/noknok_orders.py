@@ -24,7 +24,7 @@
 
 import noknok as nk
 
-__version__ = "1.2.0"   # 1.2.0 = DEV-505: modules that stayed behind
+__version__ = "1.2.1"   # 1.2.1 = DEV-59: fetch_again(); 1.2.0 = DEV-505: modules that stayed behind
 
 KEY = "orders"
 AUTO_KEY = "auto_update"
@@ -167,6 +167,18 @@ def hold(what):
     rec = load()
     if rec.get(what):
         rec[what]["n"] = max(0, rec[what].get("n", 0) - 1)
+        save(rec)
+
+
+def fetch_again(what):
+    """The saved parts do not do any more: the next start, online, gets them once more. The attempt goes on,
+    it is not a new one."""
+    rec = load()
+    o = rec.get(what)
+    if o:
+        o["n"] = max(0, o.get("n", 0) - 1)
+        for k in ("got", "s"):
+            o.pop(k, None)
         save(rec)
 
 

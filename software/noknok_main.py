@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.142 (Sue): DEV-59 - an update that starts on software without the signature check (before 0.140) gets through: the saved release
+#   record has no signature, so the new software downloads it once more (noknok_update 1.3.1).
 # v0.141 (Sue): DEV-505 - a module that cannot be updated no longer keeps the brain on its old software (noknok_update 1.3.0). The release
 #   number is not stored then; `updates.get` names the module (`behind`), `report` has each module's bootloader (`bl`), and the
 #   module check is due at once when that module was flashed or replaced.
@@ -784,7 +786,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.141"
+CODE_VERSION = "0.142"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below

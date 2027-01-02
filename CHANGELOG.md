@@ -4,6 +4,14 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.142, noknok_update 1.3.1, noknok_orders 1.2.1 - 2027-01-02
+
+- DEV-59 - **the update from noknok 2.0.0 gets through in one go.** Software before 0.140 does not ask for signatures and saves the release
+  record without one. After the restart the new software refused that saved record ("it is not signed"): the brain software was
+  installed, but the update was reported as failed and tried again only an hour later. Now the record is downloaded once more, with its
+  signature, and the update goes on. This does not count as an attempt. Found on a real brain. Test in
+  `tools/test_dev505_behind.py`. Breaking: no.
+
 ## code.py 0.141, noknok 1.66.0, noknok_update 1.3.0, noknok_release 1.4.0, noknok_orders 1.2.0 - 2027-01-02
 
 - DEV-505 - **a module that cannot be updated no longer keeps the brain on its old software.** The brain software is the last part of a
