@@ -12,6 +12,14 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   signature, and the update goes on. This does not count as an attempt. Found on a real brain. Test in
   `tools/test_dev505_behind.py`. Breaking: no.
 
+## tools (release repair) - 2027-01-02
+
+- DEV-59 - **a published release can be repaired without the unfinished work on `main`.** `brain-release` also builds commits of `release/*`
+  branches, and with `base` all modules and bootloaders come from the signed record of an earlier release, except the parts named in `take`.
+  `release_candidate.py` refuses a base without a good signature, a withdrawn number and a part that is older than in a release that was
+  public; `NEXT-STEPS.md` shows what changed. `check_images.py` also knows the files of withdrawn releases. Steps: `tools/image/README.md`,
+  "Repair a release" and "Take a release back". Tests in `tools/test_dev227_candidate.py`. No change on the brain. Breaking: no.
+
 ## code.py 0.141, noknok 1.66.0, noknok_update 1.3.0, noknok_release 1.4.0, noknok_orders 1.2.0 - 2027-01-02
 
 - DEV-505 - **a module that cannot be updated no longer keeps the brain on its old software.** The brain software is the last part of a

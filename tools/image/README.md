@@ -491,6 +491,49 @@ Publish these with `--latest=false`: the recovery links of the Pico 2 W point to
 
 Host test: `python tools/test_dev227_candidate.py` (needs an Ecosystem clone next to this one).
 
+## Repair a release (DEV-59)
+
+A repair is the released software plus the fix and nothing else. So it is not built from `main`, which already holds unfinished work.
+Each released line has a branch here: `release/2.0` starts at the commit of release 2.0.0. Example: 2.0.1.
+
+1. **Fix it on `main` first**, with its test, so that the next regular release has it too.
+2. **Brain software:** `git switch release/2.0`, `git cherry-pick -x <commit>`. Give `CODE_VERSION` in `software/noknok_main.py` a third
+   number (0.134 -> 0.134.1) and write a changelog entry. From release 2.1 on, also set `tools/image/release.txt` to the new number. Push the branch.
+   **No change in the brain software:** use the commit of the released image, nothing to do here.
+3. **Module firmware:** in the module's repository a branch from the commit in the released record (it is in the `url`). Fix, higher version,
+   new `.bin` and `firmware/index.json`, push. Note the full commit.
+4. **Build:**
+
+   ```
+   gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.1 -f base=2.0.0 \
+      -f commit=<full sha on release/2.0> [-f take="knob@<full sha> buzzer@<full sha>"] -f notes="What is repaired"
+   ```
+
+   Every module and bootloader comes from the signed record of `base`; only the parts in `take` are read anew. Without `@<sha>` a part comes
+   from the newest `main` of its repository. A commit from a `release/*` branch without `base` is refused.
+5. **Then as always:** test, signature, `verify`, publication. `NEXT-STEPS.md` lists every part as `unchanged` or `CHANGED` against the
+   old release. Anything `CHANGED` that is not part of the repair: do not sign.
+
+Refused as well: a base without a good signature, a number that was used before, and a part that is older than in any release that was public.
+A brain never goes back to an older version, so such a part would silently stay as it is.
+
+## Take a release back (DEV-59)
+
+In an Ecosystem checkout, then push to `main`:
+
+```
+python software/tools/release_record.py withdraw software/releases 2.1.0
+git add -A software/releases && git commit -m "release 2.1.0 withdrawn: <why>"
+```
+
+- The record moves to `software/releases/withdrawn/2.1.0/` and `newest.json` names the release before it. Apps stop offering it, and orders that
+  still wait fail and end. GitHub can serve the old files for about 5 minutes. Leave the images in the GitHub release: the daily check expects them.
+- Brains that already have it keep running. They get no module updates until the next release, because their record is gone.
+- **Repair forward:** a withdrawn number is never used again. To go back to the old content, build 2.1.1 with `base=2.0.0` and give every
+  part that was newer in 2.1.0 a version above that one. The tool names the parts where this is missing.
+- A brain image that does not start goes back by itself. That does not cover module firmware.
+- Product: publish the old content with a higher version, signed. App: stop the rollout in Google Play, then a higher version.
+
 ## Still open
 
 - Consumer instructions (website support page, Max) and the optional "Recover my device"
