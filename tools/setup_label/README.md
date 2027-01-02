@@ -24,6 +24,7 @@ Printer: Brother QL-720NW in the same network, roll DK-11209 (62 x 29 mm). With 
 |---|---|
 | "Does this device have its own label, and can you read it?" | `yes`: it keeps its code, nothing is printed. `no`: new code, new labels; destroy old ones |
 | "type the brain's name" | the last 4 characters it just showed. Only then are the old code and WiFi erased |
+| the phone reads the label but does not join (seen on Android 10) | its camera only suggests the network to Android. Check with a newer phone, or set the brain up in the noknok app |
 | a label is unreadable | `print` prints the same number again; destroy the earlier ones |
 | `STOP: ...` or the power failed halfway | start again with the same Pico |
 
