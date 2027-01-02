@@ -17,19 +17,19 @@ Printer: Brother QL-720NW in the same network, roll DK-11209 (62 x 29 mm). With 
 
 1. Plug in one Pico. Do not press its button. (A Pico that stays silent: hold BOOTSEL while plugging it in.)
 2. Wait. The script writes the released brain software, makes the code and lets the brain confirm it (2 to 4 minutes).
-3. Two labels come out. Scan **each** with the phone camera and join the network it offers.
-4. Both joined: type `yes`. Stick one label on the underside of the product, put the other into the packaging.
+3. Answer how many labels you want: `1`, or `2` with one more for the packaging. Scan **each** with the phone camera and join the network it offers.
+4. Joined: type `yes`. Stick one label on the underside of the product.
 
 | What the script asks or says | Answer |
 |---|---|
 | "Does this device have its own label, and can you read it?" | `yes`: it keeps its code, nothing is printed. `no`: new code, new labels; destroy old ones |
 | "type the brain's name" | the last 4 characters it just showed. Only then are the old code and WiFi erased |
-| a label is unreadable | `print` prints both again; destroy the bad ones |
+| a label is unreadable | `print` prints the same number again; destroy the earlier ones |
 | `STOP: ...` or the power failed halfway | start again with the same Pico |
 
 ## Your own brain
 
-Use `--picture`, print the picture twice and delete the file. Or choose a code yourself: 8 to 63 letters or digits in `settings.toml`,
+Use `--picture`, print the picture and delete the file. Or choose a code yourself: 8 to 63 letters or digits in `settings.toml`,
 `NOKNOK_SETUP_CODE = "..."`. **Without a code the setup hotspot is open**, and your WiFi password crosses it unprotected during setup.
 
 ## Never use the `-wipe` image on a labelled device

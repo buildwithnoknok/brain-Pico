@@ -75,10 +75,10 @@ def run(port, keep):
     labels, name = [], usb.run(S.ABOUT % {"test": S.TEST_CODE, "wifi": S.WIFI_FILES})["name"]
 
     def ask(q):
-        a = name[-4:] if "type the brain's name" in q else "no" if "own label" in q else "yes"
+        a = name[-4:] if "type the brain's name" in q else "no" if "own label" in q else "1" if "How many" in q else "yes"
         print("  [%s] -> %s" % (q.strip(), a), flush=True)
         return a
-    st = S.Station(usb, None, None, lambda n, c: labels.append((n, c)), None, True, ask, skip_flash=True)
+    st = S.Station(usb, None, None, lambda n, c, k: labels.append((n, c)), None, True, ask, skip_flash=True)
     try:
         r = st.board()
     except S.Stop as e:

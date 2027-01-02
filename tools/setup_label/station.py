@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2027 noknok (Christopher Houben)
 # SPDX-License-Identifier: MIT
 #
-# station.py - DEV-348: gives a Pico 2 W brain its own setup code and makes the two labels for it.
+# station.py - DEV-348: gives a Pico 2 W brain its own setup code and makes the label for it.
 # A person runs it on a PC, in a normal PowerShell or terminal window. How to: README.md here.
 #
 #   python station.py --printer ADDRESS    Brother QL-720NW on the network, DK-11209 labels (remembered)
@@ -290,7 +290,8 @@ class Usb:
 # ---- the station ----------------------------------------------------------------------------------
 class Station:
     def __init__(self, usb, image, version, make_label, log, test=False, ask=input, say=print,
-                 skip_flash=False):
+                 skip_flash=False, ask_copies=True):
+        self.ask_copies = ask_copies
         self.usb, self.image, self.version = usb, image, version
         self.make_label, self.log = make_label, log
         self.test, self.ask, self.say, self.skip_flash = test, ask, say, skip_flash
@@ -406,6 +407,9 @@ class Station:
             self._code = None
 
     def _new(self, name, clear):
+        n = 1                                  # a picture is one file, whatever it is printed on later
+        if self.ask_copies:
+            n = int(self.choose("How many labels for %s? (1 / 2 = one more for the packaging)" % name, ("1", "2")))
         self.say("Writing its own setup code ...")
         if self.usb.run(WRITE % {"code": self._code, "clear": clear, "wifi": WIFI_FILES}).get("wrote") != "1":
             raise Stop("The code was not written. Start again.")
@@ -419,18 +423,18 @@ class Station:
             raise Stop("The setup hotspot is %s. No label was made. Start again." %
                        ("not there" if not spot else "open, without the code" if spot[0] == name else "another one"))
         while True:
-            self.make_label(name, self._code)
-            self.say("\nTwo labels for %s: one for the product, one for the packaging." % name)
-            self.say("Scan EACH label with the phone camera and join the network it offers.")
+            self.make_label(name, self._code, n)
+            self.say("\n%s for %s." % ("One label" if n == 1 else "Two labels, one for the product and one for the packaging,", name))
+            self.say("Scan %s with the phone camera and join the network it offers." % ("it" if n == 1 else "EACH label"))
             self.say("(Joined this Pico before? Let the phone forget %s first.)" % name)
-            a = self.choose("Did the phone join with both labels? (yes / no / print = print them again)",
+            a = self.choose("Did the phone join%s? (yes / no / print = print again)" % ("" if n == 1 else " with both labels"),
                             ("yes", "no", "print"))
             if a == "print":
-                self.say("Destroy the bad labels.")
+                self.say("Destroy what was printed before.")
                 continue
             if a == "no":
-                raise Stop("Destroy both labels. Start again with this Pico and answer no to the label question.")
-            self.say("OK: %s has its own code and two checked labels." % name)
+                raise Stop("Destroy every label of this Pico. Start again with this Pico and answer no to the label question.")
+            self.say("OK: %s has its own code and %s." % (name, "a checked label" if n == 1 else "two checked labels"))
             return name, "new label"
 
 
@@ -467,7 +471,7 @@ def remembered(home, name, value):
 
 
 def label_maker(args, home):
-    """How labels come out: a function (name, code), checked before any brain is touched."""
+    """How labels come out: a function (name, code, copies), checked before any brain is touched."""
     logo = remembered(home, "logo.txt", args.logo and os.path.abspath(args.logo))
     if logo:
         try:
@@ -478,10 +482,10 @@ def label_maker(args, home):
         if not os.path.isdir(args.picture):
             raise Stop("The folder %s does not exist." % args.picture)
 
-        def picture(name, code):
+        def picture(name, code, copies=1):
             path = os.path.join(args.picture, name + ".png")
             label.draw(name, code, args.test, logo).save(path)
-            print("The label is in %s. It holds the code: print it twice, then delete the file." % path)
+            print("The label is in %s. It holds the code: print it, then delete the file." % path)
         return picture
     host = remembered(home, "printer.txt", args.printer)
     if not host:
@@ -489,9 +493,9 @@ def label_maker(args, home):
     if not label.reachable(host):
         raise Stop("The label printer %s does not answer. Is it on?" % host)
 
-    def paper(name, code):
+    def paper(name, code, copies=1):
         try:
-            label.send(host, label.raster(label.draw(name, code, args.test, logo), 1 if args.sample else 2))
+            label.send(host, label.raster(label.draw(name, code, args.test, logo), copies))
         except OSError as e:
             print("The printer did not take the label (%s). Choose print to try again." % type(e).__name__)
     return paper
@@ -525,7 +529,8 @@ def main(argv=None, env=os.environ, home=HOME):
         image, version = (None, None) if args.skip_flash else get_image(args.image, args.test, home)
         bad = 0
         while True:
-            st = Station(Usb(args.port), image, version, make, None, args.test, skip_flash=args.skip_flash)
+            st = Station(Usb(args.port), image, version, make, None, args.test, skip_flash=args.skip_flash,
+                         ask_copies=not args.picture)
             try:
                 name, result = st.board()
                 write_log(home, name, version, result + (" (TEST code)" if args.test else ""))

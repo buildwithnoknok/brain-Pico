@@ -141,17 +141,20 @@ class Brain:
         return got
 
 
-def go(brain, answers, image=GOOD, test=False, skip=False):
+def go(brain, answers, image=GOOD, test=False, skip=False, copies="2", printed=None):
     """(result or Stop text, labels, everything the operator saw)."""
     labels, seen, answers = [], [], list(answers)
 
     def ask(q):
         seen.append(q)
+        if "How many labels" in q:
+            return copies
         a = answers.pop(0)
         if a is KeyboardInterrupt:
             raise a
         return a
-    st = S.Station(brain, image, "9.9", lambda n, c: labels.append((n, c)), None, test, ask, seen.append, skip)
+    st = S.Station(brain, image, "9.9", lambda n, c, k: (labels.append((n, c)), printed is not None and printed.append(k)),
+                   None, test, ask, seen.append, skip, copies is not None)
     try:
         r = st.board()
     except S.Stop as e:
@@ -257,6 +260,11 @@ check("the public test code never counts as a label", labels and b.store["setup_
 b = Brain()
 r, labels, seen = go(b, ["yes"], test=True)
 check("--test uses only the public code", labels == [("noknok-setup-a324", S.TEST_CODE)])
+
+for copies, want in (("1", [1, 1]), ("2", [2, 2]), (None, [1, 1])):    # None = --picture, no question
+    printed = []
+    r, labels, seen = go(Brain(), ["print", "yes"], copies=copies, printed=printed)
+    check("labels asked for: %s" % copies, printed == want and ("How many" in str(seen)) == (copies is not None))
 
 # ---- 4. things that go wrong: no label ----
 for what, change in (("Store write lost", {"break_write": True}), ("brain says no", {"break_match": True}),
