@@ -393,9 +393,11 @@ print('LEFT ' + ' '.join(n for n in os.listdir('/data') if n.startswith('bad')))
 def switch():
     """DEV-512: a.n cuts in an install; after each, the product switch works, WiFi and /data are kept."""
     names = sorted(published)
-    good = done = runs = again = 0
+    good = done = runs = again = late = renewed = 0
     aside, stop = [], time.time() + a.deadline * 60
-    for i in range(a.n):
+    i = -1
+    while done - late < a.n:                      # only cuts that hit an install count
+        i += 1
         if time.time() > stop:
             say("time is up")
             break
@@ -411,6 +413,10 @@ def switch():
         text, m, t = watch(240)                   # an install that goes on by itself ends here too
         time.sleep(1)
         before = look()
+        missed = "[install] manifest" not in text     # no install after the restart: it was over before the cut
+        late += missed
+        new_drive = "drive made new" in text      # the cut hit more than the folder: the repair of DEV-443
+        renewed += new_drive
         runs += bool(m) and whole(m.group(1), before["files"]) is not None
         now = whole("/data/p%d/x" % before["rec"].get("n", 0), before["files"])
         target, text2, text3, m3, t2, t3 = want, "", "", m, 0, 0
@@ -427,16 +433,16 @@ def switch():
         # d["bad"] looks at /data itself; broken entries inside a folder put aside do not count
         ok = bool(m3) and whole(m3.group(1), s["files"]) == target and not s.get("bad") and d["wifi_file"] and not d["bad"] and not d["ap"]
         good += ok
-        say("cut", i + 1, "%.1f s," % wait, "came back" if m else "DID NOT COME BACK", "| damaged:", before.get("bad", "no"),
-            "| switch", ("done by itself %.0f s" % t if not text2 else "ordered again %.0f s" % (t2 + t3)) if ok else "FAILS", "| put aside: %s" % left if new else "")
+        say("cut", i + 1, "%.1f s," % wait, "AFTER the install, not counted," if missed else "", "came back" if m else "DID NOT COME BACK", "| damaged:", before.get("bad", "no"),
+            "| switch", ("done by itself %.0f s" % t if not text2 else "ordered again %.0f s" % (t2 + t3)) if ok else "FAILS", "| put aside: %s" % left if new else "", "| the brain made the drive new" if new_drive else "")
         if not ok:
             say((text2 + text3)[-2500:])
             say(d, s.get("bad"), s["rec"])
             break
     check("switch: after every cut the next product switch works, WiFi kept", done > 0 and good == done,
-          "%d of %d (asked for %d), came back by itself %d, ordered again %d, folders put aside: %s" % (good, done, a.n, runs, again, aside))
-    if done < a.n:
-        bad.append("only %d of %d cuts done" % (done, a.n))
+          "%d of %d, %d of them in an install (asked for %d), came back by itself %d, ordered again %d, drive made new %d, folders put aside: %s" % (good, done, done - late, a.n, runs, again, renewed, aside))
+    if done - late < a.n:
+        bad.append("only %d of %d cuts in an install" % (done - late, a.n))
 
 
 def main():
