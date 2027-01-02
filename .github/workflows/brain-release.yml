@@ -40,26 +40,14 @@ on:
 permissions:
   contents: read
 jobs:
-  s3:
-    uses: ./.github/workflows/brain-s3-image.yml
-    with:
-      commit: ${{ inputs.commit }}
-  pico:
-    uses: ./.github/workflows/brain-pico-image.yml
-    with:
-      commit: ${{ inputs.commit }}
-  candidate:
-    needs: [s3, pico]
+  allowed:                         # first, so that a wrong input does not cost two image builds
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit || github.sha }}
           fetch-depth: 0
-          path: _source
       - name: the commit is on main, or on a repair branch and a repair
-        working-directory: _source
         env:
           BASE: ${{ inputs.base }}
         run: |
@@ -71,6 +59,25 @@ jobs:
             fi
           done
           echo "::error::the commit is neither on main nor on a release/* branch"; exit 1
+  s3:
+    needs: allowed
+    uses: ./.github/workflows/brain-s3-image.yml
+    with:
+      commit: ${{ inputs.commit }}
+  pico:
+    needs: allowed
+    uses: ./.github/workflows/brain-pico-image.yml
+    with:
+      commit: ${{ inputs.commit }}
+  candidate:
+    needs: [s3, pico]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          path: _source
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: _tools
