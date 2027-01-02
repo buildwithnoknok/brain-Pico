@@ -19,14 +19,21 @@ Printer: Brother QL-720NW in the same network, roll DK-11209 (62 x 29 mm). With 
 2. Wait. The script writes the released brain software, makes the code and lets the brain confirm it (2 to 4 minutes).
 3. Answer how many labels you want: `1`, or `2` with one more for the packaging. Scan **each** with the phone camera and join the network it offers.
 4. Joined: type `yes`. Stick one label on the underside of the product.
+5. Is the Pico in a product with modules? Take all power off once (USB and charger) before you set it up in the app.
 
 | What the script asks or says | Answer |
 |---|---|
 | "Does this device have its own label, and can you read it?" | `yes`: it keeps its code, nothing is printed. `no`: new code, new labels; destroy old ones |
 | "type the brain's name" | the last 4 characters it just showed. Only then are the old code and WiFi erased |
-| the phone reads the label but does not join (seen on Android 10) | its camera only suggests the network to Android. Check with a newer phone, or set the brain up in the noknok app |
+| the phone reads the label but does not join (seen on Android 10) | check the label with a newer phone, see "Android 10" below |
 | a label is unreadable | `print` prints the same number again; destroy the earlier ones |
 | `STOP: ...` or the power failed halfway | start again with the same Pico |
+
+## Android 10
+
+There the camera app does not join: it stores the network with its password in the phone. From then on the phone uses that stored
+password and **ignores whatever code is typed in the noknok app**. So do not scan the label with the camera app on such a phone; type the
+code in the noknok app. A check "is a wrong code refused?" counts only on a phone that has never seen this label.
 
 ## Your own brain
 

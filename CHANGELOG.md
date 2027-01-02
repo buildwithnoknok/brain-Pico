@@ -13,6 +13,11 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   old default, means on now. Not covered: a freeze before the product starts or in its first minute. `mem` shows `guard`. After new brain software
   was tried out, the brain no longer reports a hang that never happened. New tests `tools/test_dev466_guard.py` and `tools/bench/bench_dev466_guard.py`. Breaking: no.
 
+## Tools only - 2027-01-02
+
+- DEV-348 - `tools/setup_label/station.py` asks for one or two labels, clears a brain that was already set up completely (its WiFi file too, not
+  only the Store) and no longer takes a Claude setting saved in Windows for an agent session. README: Android 10 phones. No change on a brain. Breaking: no.
+
 ## Tools only - 2027-01-01
 
 - DEV-348 - new: `tools/setup_label/station.py` gives a Pico 2 W its own setup code, lets the brain confirm it and prints two labels with
