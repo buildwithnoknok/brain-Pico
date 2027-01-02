@@ -14,6 +14,7 @@
 #   offline   n times: Store emptied, no WiFi, real power cut: the product runs, nothing is downloaded
 #   damaged   the same with one damaged product file: not run; WiFi back: downloaded, runs
 #   reset     Store emptied, factory reset, same WiFi and product data put back: downloaded, not taken from the folder
+#   measure   DEV-512: n cuts --at seconds into an install, Store left alone: is /data whole, does the brain come back
 #   cuts      n installs (two products in turn), a real cut at a random moment, every second time the Store is emptied as
 #             well: what runs afterwards is complete, every file as in its manifest
 # It changes the brain's product and Store: make a flash backup first (pico_flash_backup.py) and restore it at the end.
@@ -285,10 +286,100 @@ def cuts():
     check("cuts: a complete product runs after each", good == a.n, "%d of %d, %d in an install, %d with the Store emptied" % (good, a.n, during, emptied))
 
 
+# DEV-512: what is left of /data after a cut, and putting the drive back when it is scrambled.
+DATA = """
+import os, json, wifi
+out = {'names': 0, 'bad': 0, 'wifi_file': False, 'ap': bool(wifi.radio.ap_active)}
+try:
+    n = os.listdir('/data')
+    out['names'] = len(n)
+    for f in n:
+        try: os.stat('/data/' + f)
+        except OSError: out['bad'] += 1
+except OSError:
+    out['bad'] = -1
+try:
+    with open('/data/wifi.json') as fh: out['wifi_file'] = bool(json.load(fh).get('ssid'))
+except Exception: pass
+print('DATA ' + json.dumps(out))
+"""
+KEEP = """
+import os, binascii
+for f in ('/settings.toml', '/boot.py', '/data/wifi.json'):
+    try:
+        with open(f, 'rb') as fh: print('KEEP', f, binascii.b2a_base64(fh.read()).decode().strip())
+    except OSError: pass
+"""
+
+
+def data():
+    out = brain(DATA)
+    return json.loads(out[out.index("DATA ") + 5:].splitlines()[0])
+
+
+def keep_files():
+    """The small files a reformatted drive needs. Held in memory only: one of them has the WiFi password."""
+    return dict(line.split()[1:3] for line in brain(KEEP).splitlines() if line.startswith("KEEP "))
+
+
+def reformat(files):
+    brain("", "import storage; storage.erase_filesystem()")
+    time.sleep(20)
+    code = "import os, binascii\ntry: os.mkdir('/data')\nexcept OSError: pass\n"
+    for f, b in files.items():
+        code += "with open(%r, 'wb') as fh: fh.write(binascii.a2b_base64(%r))\n" % (f, b)
+    brain(code + "print('BACK')", RESET)
+    time.sleep(20)
+
+
+def measure_cuts():
+    """a.n cuts about a.at seconds after the manifest request, Store left as the cut leaves it."""
+    names = sorted(published)
+    files = keep_files()
+    count = {"cut": 0, "runs": 0, "damaged": 0, "setup": 0, "no_install": 0}
+    for i in range(a.n):
+        d = data()
+        if d["bad"] or not d["wifi_file"]:
+            raise SystemExit("RESULT SETUP /data is not whole before cut %d: %s" % (i + 1, d))
+        order(names[i % 2])
+        text, hit, _ = watch(120, re.compile(r"\[install\] manifest "))
+        if not hit:
+            count["no_install"] += 1
+            say("cut", i + 1, "no install started, not counted")
+            say(text[-600:])
+            continue
+        wait = random.uniform(a.at - 0.7, a.at + 0.7)
+        time.sleep(wait)
+        power_cut(off=4)
+        count["cut"] += 1
+        text2, hit2, t = watch(240)
+        time.sleep(2)
+        d = data()
+        damaged = bool(d["bad"]) or not d["wifi_file"]
+        s = {"files": {}} if damaged else look()
+        runs = whole(hit2.group(1), s["files"]) if hit2 else None
+        setup = d["ap"] or (not hit2 and "Hotspot started" in text2)
+        count["runs"] += runs is not None
+        count["damaged"] += damaged
+        count["setup"] += setup
+        say("cut", i + 1, "%.1f s after the manifest request," % wait, "runs", runs, "after %.0f s," % t,
+            "data", "DAMAGED" if damaged else "whole", d, "setup hotspot" if setup else "")
+        if damaged or runs is None:
+            say(text2[-1500:])
+            say("putting the drive back (reformat, settings and WiFi file)")
+            reformat(files)
+            order(a.product)
+            ok = watch(400)[1]
+            if not ok:
+                raise SystemExit("RESULT SETUP the brain does not come back after the reformat")
+    say("MEASURED", json.dumps(count))
+
+
 def main():
     global a, manifests, published
     ap = argparse.ArgumentParser()
     ap.add_argument("steps")
+    ap.add_argument("--at", type=float, default=7.0, help="measure: seconds after the manifest request")
     ap.add_argument("--plug", required=True)
     ap.add_argument("--plug-id", required=True)
     ap.add_argument("--n", type=int, default=10)
@@ -301,7 +392,7 @@ def main():
     published = {p: {f["dest"]: f["sha256"] for f in m["files"]} for p, m in manifests.items()}
     say(brain("import noknok, noknok_install as ni, sys\nprint('noknok', noknok.__version__, 'install', ni.__version__, sys.implementation.version)").strip())
     for s in a.steps.split(","):
-        {"install": install, "offline": offline, "damaged": damaged, "reset": reset, "cuts": cuts}[s]()
+        {"install": install, "offline": offline, "damaged": damaged, "reset": reset, "cuts": cuts, "measure": measure_cuts}[s]()
     print("RESULT %s" % ("FAIL: " + "; ".join(bad) if bad else "PASS"), flush=True)
     sys.exit(1 if bad else 0)
 
