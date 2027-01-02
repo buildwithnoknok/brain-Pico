@@ -12,6 +12,10 @@
 # 1. the folder as measured on a real brain: one "SMART_~1.MP]" and five "?"
 # 2. a power cut in every write of an install, then two more installs
 # 3. a folder that is in order is not put aside
+# With --flash FILE: only an install on the drive inside a flash copy of a real brain (4 MB, pico_flash_backup.py). The
+# file is only read. It holds a WiFi password: run this where the file is, it prints nothing but names in /data.
+# With --hurt DRIVE.bin N OUT.bin: the 4 KB of that drive (dumped at 0x103A3000) in which folder pN has the measured
+# damage, and the address to write them to (Debug Probe). For a real brain whose free folder is pN (T-BRAIN-235).
 import hashlib
 import io
 import os
@@ -24,7 +28,7 @@ sys.path[:0] = [os.path.join(HERE, "..", "software"), HERE]
 import hostfs                      # noqa: E402
 hostfs.sandbox()
 import fat_model                   # noqa: E402
-from fat_model import BLK, MODES, Drive, image      # noqa: E402
+from fat_model import BLK, MODES, SEC, Drive, image      # noqa: E402
 
 
 class Cut(BaseException):          # not an Exception: no "except Exception" of the brain may survive it
@@ -33,7 +37,9 @@ class Cut(BaseException):          # not an Exception: no "except Exception" of 
 
 fat_model.Cut = Cut
 
-LAYOUTS = [int(x) for x in sys.argv[1:]] or [1, 5, 6]
+FLASH = sys.argv[2] if sys.argv[1:2] == ["--flash"] else None
+HURT = sys.argv[2:5] if sys.argv[1:2] == ["--hurt"] else None
+LAYOUTS = [int(x) for x in sys.argv[1:] if not (FLASH or HURT)] or [1, 5, 6]
 bad = 0
 
 
@@ -81,6 +87,7 @@ class Fat:
                             name = long.split("\0")[0]
                         elif all(32 <= c < 127 for c in e[:11]) and e[0] != 32:
                             base, ext = e[:8].decode().rstrip(), e[8:11].decode().rstrip()
+                            base, ext = base.lower() if e[12] & 8 else base, ext.lower() if e[12] & 16 else ext
                             name, at = base + ("." + ext if ext else ""), []
                             if not set(e[:11]) <= OK83:
                                 name = "\1" + name        # listed like this, never found again
@@ -366,6 +373,63 @@ def old_aside(folder, why, log):
 
 
 new_empty, new_aside = ni._empty, ni._aside
+def damage(img, folder):
+    """The folder with one SMART_~1.MP] and five ?, as on the real brain. (drive, offset of its block)"""
+    d = Drive(img)
+    f = Fat(d)
+    first = f.blocks(f.find(f.split(folder)[0], folder.rpartition("/")[2])[2])[0] * BLK
+    d.f[first + 64:first + 96] = b"SMART_~1MP]\x20" + bytes(14) + struct.pack("<HI", 40, 5000)
+    for i in range(5):
+        d.f[first + 96 + 32 * i:first + 128 + 32 * i] = b"\xff" * 11 + b"\x20" + b"\xff" * 20
+    d.f[first + 256:first + BLK] = bytes(BLK - 256)
+    return bytes(d.f), first
+
+
+if HURT:
+    with open(HURT[0], "rb") as fh:
+        hurt, first = damage(fh.read(), "/data/p" + HURT[1])
+    first -= first % SEC
+    with open(HURT[2], "wb") as fh:
+        fh.write(hurt[first:first + SEC])
+    print("write to 0x%X; p%s: %s" % (0x103A3000 + first, HURT[1], start(hurt).listdir("/data/p" + HURT[1])))
+    sys.exit()
+
+
+def real_brain(path):
+    with open(path, "rb") as fh:
+        flash = fh.read()
+    at = [o for o in range(0, len(flash), SEC) if flash[o + 510:o + 512] == b"\x55\xaa" and flash[o] in (0xEB, 0xE9)
+          and flash[o + 11:o + 14] == b"\x00\x02\x01" and flash[o + 16] == 1]
+    print("drives found at", [hex(o) for o in at])
+    img = flash[at[-1]:]
+
+    def names(fs):
+        return {f: fs.listdir("/data/" + f) for f in sorted(fs.listdir("/data")) if f[:2] in ("p0", "p1") or f.startswith("bad")}
+    fs = start(img)
+    print("before:", names(fs), "free KB", fs.statvfs("/")[3] // 2)
+    hurt = [n for n in (0, 1) if any(x in "?" or not x.isascii() or "]" in x for x in fs.listdir(ni.SLOTS[n]))]
+    other = 1 - hurt[0]
+    running = {f: fs.bytes(ni.SLOTS[other] + "/" + f) for f in fs.listdir(ni.SLOTS[other])}
+    wifi = fs.bytes("/data/wifi.json")
+    for how, e, a_ in (("before the fix", old_wipe, old_aside), ("now", new_empty, new_aside)):
+        ni._empty, ni._aside = e, a_
+        nk.store().set(ni.SLOT_KEY, {"n": other, "src": "https://x.invalid/installed.json", "crc": {}})
+        fs = start(img)
+        r = install(C)
+        print(how + ":", r, log[-1:] if r[0] else "")
+    same = all(fs.bytes(ni.SLOTS[other] + "/" + f) == b for f, b in running.items())
+    print("after:", names(fs), "free KB", fs.statvfs("/")[3] // 2)
+    check("the real damaged drive: the install works", r[0] and whole(C))
+    check("...WiFi file and the product in the other folder unchanged", same and fs.bytes("/data/wifi.json") == wifi)
+    check("...two more switches", install(A)[0] and whole(A) and install(B)[0] and whole(B) and fs.bytes("/data/wifi.json") == wifi)
+    print("RESULT", "FAIL %d" % bad if bad else "PASS")
+    sys.exit(bool(bad))
+
+
+if FLASH:
+    real_brain(FLASH)
+
+
 def ready(filler):
     """A in p0, B runs from p1. filler: blocks of another file before them, so that the folders lie elsewhere
     in their 4 KB sector."""
@@ -383,21 +447,7 @@ READY = ready(1)
 REC = dict(ni.record())
 
 print("1. the folder as measured on a real brain")
-
-
-def measured():
-    """p0 with one SMART_~1.MP] and five ?."""
-    d = Drive(READY)
-    f = Fat(d)
-    first = f.blocks(f.find(f.split("/data/p0")[0], "p0")[2])[0] * BLK
-    d.f[first + 64:first + 96] = b"SMART_~1MP]\x20" + bytes(14) + struct.pack("<HI", 40, 5000)
-    for i in range(5):
-        d.f[first + 96 + 32 * i:first + 128 + 32 * i] = b"\xff" * 11 + b"\x20" + b"\xff" * 20
-    d.f[first + 256:first + BLK] = bytes(BLK - 256)
-    return bytes(d.f)
-
-
-hurt = measured()
+hurt = damage(READY, "/data/p0")[0]
 fs = start(hurt)
 check("the model lists it as the brain did", ni.os.listdir("/data/p0") == ["SMART_~1.MP]"] + ["?"] * 5, ni.os.listdir("/data/p0"))
 ni._empty, ni._aside = old_wipe, old_aside

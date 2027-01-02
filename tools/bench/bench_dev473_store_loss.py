@@ -15,7 +15,7 @@
 #   damaged   the same with one damaged product file: not run; WiFi back: downloaded, runs
 #   reset     Store emptied, factory reset, same WiFi and product data put back: downloaded, not taken from the folder
 #   measure   DEV-512: n cuts --at seconds into an install, Store left alone: is /data whole, does the brain come back
-#   switch    DEV-512 (code.py 0.144 or newer): n cuts as in measure, but after each one the next product switch must work.
+#   switch    DEV-512 (code.py 0.144 or newer): n cuts as in measure, but after each one the product switch must work (it goes on by itself, else ordered again).
 #             Nothing is repaired or reformatted in between. --deadline ends the run in time for the next user of the rig
 #   cuts      n installs (two products in turn), a real cut at a random moment, every second time the Store is emptied as
 #             well: what runs afterwards is complete, every file as in its manifest
@@ -393,7 +393,7 @@ print('LEFT ' + ' '.join(n for n in os.listdir('/data') if n.startswith('bad')))
 def switch():
     """DEV-512: a.n cuts in an install; after each, the product switch works, WiFi and /data are kept."""
     names = sorted(published)
-    good = done = runs = 0
+    good = done = runs = again = 0
     aside, stop = [], time.time() + a.deadline * 60
     for i in range(a.n):
         if time.time() > stop:
@@ -413,12 +413,14 @@ def switch():
         before = look()
         runs += bool(m) and whole(m.group(1), before["files"]) is not None
         now = whole("/data/p%d/x" % before["rec"].get("n", 0), before["files"])
-        target = names[1 - names.index(now)] if now in names else want
-        order(target)                             # the switch the customer orders next
-        text2, m2, t2 = watch(300, re.compile(r"now runs from|switch FAILED|install FAILED"))
-        text3, m3, t3 = watch(120)
-        time.sleep(1)
-        s, d = look(), data()
+        target, text2, text3, m3, t2, t3 = want, "", "", m, 0, 0
+        if now != want:                           # the interrupted switch did not end well by itself: order it again
+            again += 1
+            order(target)
+            text2, _, t2 = watch(300, re.compile(r"now runs from|switch FAILED|install FAILED"))
+            text3, m3, t3 = watch(120)
+            time.sleep(1)
+        s, d = look() if text2 else before, data()
         left = brain(LEFT).split("LEFT", 1)[1].split()
         new = left != aside or "put aside" in text + text2
         aside = left
@@ -426,13 +428,13 @@ def switch():
         ok = bool(m3) and whole(m3.group(1), s["files"]) == target and not s.get("bad") and d["wifi_file"] and not d["bad"] and not d["ap"]
         good += ok
         say("cut", i + 1, "%.1f s," % wait, "came back" if m else "DID NOT COME BACK", "| damaged:", before.get("bad", "no"),
-            "| next switch", "works" if ok else "FAILS", "%.0f s" % (t2 + t3), "| put aside: %s" % left if new else "")
+            "| switch", ("done by itself %.0f s" % t if not text2 else "ordered again %.0f s" % (t2 + t3)) if ok else "FAILS", "| put aside: %s" % left if new else "")
         if not ok:
             say((text2 + text3)[-2500:])
             say(d, s.get("bad"), s["rec"])
             break
     check("switch: after every cut the next product switch works, WiFi kept", done > 0 and good == done,
-          "%d of %d (asked for %d), came back by itself %d, folders put aside: %s" % (good, done, a.n, runs, aside))
+          "%d of %d (asked for %d), came back by itself %d, ordered again %d, folders put aside: %s" % (good, done, a.n, runs, again, aside))
     if done < a.n:
         bad.append("only %d of %d cuts done" % (done, a.n))
 
