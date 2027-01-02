@@ -36,6 +36,9 @@ PRODUCT = '''
 import noknok, noknok_rpc, sys, supervisor, time
 c = noknok.Conductor()
 c.enumerate()
+t = time.monotonic()        # a Pico drops what it prints before the host has the port open again
+while not supervisor.runtime.serial_connected and time.monotonic() - t < 8: c.sleep(0.1)
+c.sleep(0.5)
 print("BENCH up")
 def job(): time.sleep(20)
 while True:
