@@ -15,6 +15,8 @@
 #   damaged   the same with one damaged product file: not run; WiFi back: downloaded, runs
 #   reset     Store emptied, factory reset, same WiFi and product data put back: downloaded, not taken from the folder
 #   measure   DEV-512: n cuts --at seconds into an install, Store left alone: is /data whole, does the brain come back
+#   switch    DEV-512 (code.py 0.144 or newer): n cuts as in measure, but after each one the next product switch must work.
+#             Nothing is repaired or reformatted in between. --deadline ends the run in time for the next user of the rig
 #   cuts      n installs (two products in turn), a real cut at a random moment, every second time the Store is emptied as
 #             well: what runs afterwards is complete, every file as in its manifest
 # It changes the brain's product and Store: make a flash backup first (pico_flash_backup.py) and restore it at the end.
@@ -382,11 +384,65 @@ def measure_cuts():
     say("MEASURED", json.dumps(count))
 
 
+LEFT = """
+import os
+print('LEFT ' + ' '.join(n for n in os.listdir('/data') if n.startswith('bad')))
+"""
+
+
+def switch():
+    """DEV-512: a.n cuts in an install; after each, the product switch works, WiFi and /data are kept."""
+    names = sorted(published)
+    good = done = runs = 0
+    aside, stop = [], time.time() + a.deadline * 60
+    for i in range(a.n):
+        if time.time() > stop:
+            say("time is up")
+            break
+        want = names[i % 2]
+        order(want)
+        if not watch(120, re.compile(r"\[install\] manifest "))[1]:
+            say("no install started, not counted")
+            continue
+        wait = random.uniform(a.at - 0.7, a.at + 0.7)
+        time.sleep(wait)
+        power_cut(off=4)
+        done += 1
+        text, m, t = watch(240)                   # an install that goes on by itself ends here too
+        time.sleep(1)
+        before = look()
+        runs += bool(m) and whole(m.group(1), before["files"]) is not None
+        now = whole("/data/p%d/x" % before["rec"].get("n", 0), before["files"])
+        target = names[1 - names.index(now)] if now in names else want
+        order(target)                             # the switch the customer orders next
+        text2, m2, t2 = watch(300, re.compile(r"now runs from|switch FAILED|install FAILED"))
+        text3, m3, t3 = watch(120)
+        time.sleep(1)
+        s, d = look(), data()
+        left = brain(LEFT).split("LEFT", 1)[1].split()
+        new = left != aside or "put aside" in text + text2
+        aside = left
+        # d["bad"] looks at /data itself; broken entries inside a folder put aside do not count
+        ok = bool(m3) and whole(m3.group(1), s["files"]) == target and not s.get("bad") and d["wifi_file"] and not d["bad"] and not d["ap"]
+        good += ok
+        say("cut", i + 1, "%.1f s," % wait, "came back" if m else "DID NOT COME BACK", "| damaged:", before.get("bad", "no"),
+            "| next switch", "works" if ok else "FAILS", "%.0f s" % (t2 + t3), "| put aside: %s" % left if new else "")
+        if not ok:
+            say((text2 + text3)[-2500:])
+            say(d, s.get("bad"), s["rec"])
+            break
+    check("switch: after every cut the next product switch works, WiFi kept", done > 0 and good == done,
+          "%d of %d (asked for %d), came back by itself %d, folders put aside: %s" % (good, done, a.n, runs, aside))
+    if done < a.n:
+        bad.append("only %d of %d cuts done" % (done, a.n))
+
+
 def main():
     global a, manifests, published
     ap = argparse.ArgumentParser()
     ap.add_argument("steps")
     ap.add_argument("--at", type=float, default=7.0, help="measure: seconds after the manifest request")
+    ap.add_argument("--deadline", type=float, default=600, help="switch: no new cut after this many minutes")
     ap.add_argument("--plug", required=True)
     ap.add_argument("--plug-id", required=True)
     ap.add_argument("--n", type=int, default=10)
@@ -399,7 +455,7 @@ def main():
     published = {p: {f["dest"]: f["sha256"] for f in m["files"]} for p, m in manifests.items()}
     say(brain("import noknok, noknok_install as ni, sys\nprint('noknok', noknok.__version__, 'install', ni.__version__, sys.implementation.version)").strip())
     for s in a.steps.split(","):
-        {"install": install, "offline": offline, "damaged": damaged, "reset": reset, "cuts": cuts, "measure": measure_cuts}[s]()
+        {"install": install, "offline": offline, "damaged": damaged, "reset": reset, "cuts": cuts, "measure": measure_cuts, "switch": switch}[s]()
     print("RESULT %s" % ("FAIL: " + "; ".join(bad) if bad else "PASS"), flush=True)
     sys.exit(1 if bad else 0)
 

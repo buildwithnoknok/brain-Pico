@@ -17,6 +17,8 @@
 #   - DEV-473: a power cut during any save can empty the whole Store of a Pico. So the record is
 #     also in the slot folder itself (KEPT), written at an install only, after the files are checked
 #     and before the Store flips. kept() gives it back, and only when every file still matches.
+#   - DEV-512: a cut can also damage the slot folder itself. The next install puts such a folder aside
+#     (/data/bad0, bad1 ...) and makes a new one; before, every later install failed.
 #   - DEV-365 (ADR-015, level I2): every files[] entry must have size and sha256, also from a
 #     maker's own source. An entry without them is refused before any file is downloaded. A
 #     product set up long ago with a script_url only keeps running from /data/product.py.
@@ -36,7 +38,7 @@
 import os
 import noknok as nk
 
-__version__ = "1.7.1"   # 1.7.1 = DEV-59: the switch for signatures is noknok.signed_only(); 1.7.0 = DEV-473: second copy of the record, in the slot folder; 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
+__version__ = "1.8.0"   # 1.8.0 = DEV-512: a damaged slot folder is put aside instead of blocking every install; 1.7.1 = DEV-59: the switch for signatures is noknok.signed_only(); 1.7.0 = DEV-473: second copy of the record, in the slot folder; 1.6.3 = DEV-470: product_path() removed, nothing used it; 1.6.2 = DEV-443: drive_damaged(); 1.6.1 = DEV-437: checksum of the installed files, a broken drive is named
 
 SLOT_KEY = "pslot"
 SLOTS = (nk.DATA_DIR + "/p0", nk.DATA_DIR + "/p1")
@@ -513,20 +515,66 @@ def _make_room(need, log):
 
 
 def _wipe(folder, depth=0):
-    if depth > 10:                               # too deep, or damaged and containing itself: no install here
+    """Empty a slot folder (made when it is missing). OSError or UnicodeError: it cannot be emptied."""
+    if depth > 10:                               # too deep, or damaged and containing itself
         raise OSError(5, "folders without end")
     try:
         names = os.listdir(folder)
     except OSError:
-        nk.ensure_dir(folder + "/x")
-        return
-    for n in names:                               # a folder can only be a maker's own
-        if os.stat(folder + "/" + n)[0] & 0x4000:
+        try:
+            os.stat(folder)
+        except OSError:
+            nk.ensure_dir(folder + "/x")
+            return
+        raise                                    # it is there, but cannot be read
+    # Look at every entry before the first one is deleted: next to a damaged entry another one can
+    # point at the blocks of a file that is in use (DEV-512).
+    kinds = [os.stat(folder + "/" + n)[0] for n in names]
+    for n, kind in zip(names, kinds):             # a folder can only be a maker's own
+        if kind & 0x4000:
             _wipe(folder + "/" + n, depth + 1)
             with nk.writable():
                 os.rmdir(folder + "/" + n)
     if names:
         nk.remove(*[folder + "/" + n for n in names])
+        if os.listdir(folder):                    # nk.remove() does not say what it could not delete
+            raise OSError(5, "files cannot be deleted")
+
+
+LOST = "the product folder is damaged"          # start of the reason: files written into it are not there
+
+
+def _aside(folder, why, log):
+    """DEV-512: a power cut while the drive rewrote a slot folder leaves entries that can be listed, but not
+    opened or deleted, and a folder with such entries cannot be deleted. So it gets another name (that
+    changes nothing inside it) and a new folder takes its place. Its blocks stay lost until the drive is
+    made new (noknok_main._check_damage)."""
+    i = 0
+    while True:
+        aside = "%s/bad%d" % (folder.rpartition("/")[0], i)
+        try:
+            os.stat(aside)
+        except OSError:
+            break
+        i += 1
+    with nk.writable():
+        os.rename(folder, aside)                  # EROFS when the drive is read-only: the caller says so
+    nk.ensure_dir(folder + "/x")
+    log("[install] %s is damaged (%s): put aside as %s, a new folder is used" % (folder, why, aside))
+
+
+def _empty(folder, log):
+    """Make a slot folder empty, whatever a power cut did to it."""
+    try:
+        _wipe(folder)
+    except (OSError, UnicodeError) as err:
+        _aside(folder, repr(err), log)
+
+
+def _lost(err):
+    """True for "no such file" about a file that was just written. The folder looks empty, but it has damaged
+    entries behind its end mark, and new files land there. (A lost connection never has this number.)"""
+    return isinstance(err, OSError) and err.args[:1] == (2,)
 
 
 def _mpy_header():
@@ -624,6 +672,8 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
             return False, str(err)
         except Exception as err:
             nk.remove(tmp)
+            if _lost(err):
+                return False, LOST
             if isinstance(err, OSError) and err.args and err.args[0] in (5, 28):   # the drive's, or TLS
                 why = _fs_reason(err)
                 if DRIVE in why:
@@ -649,6 +699,16 @@ def _fetch_one(session, e, folder, log, timeout=30, limit=None):
     return True, None
 
 
+def _give_up(folder, name, log):
+    """End this try; the next one (noknok_update.attempt) finds a new folder."""
+    log("[install] REFUSED %s: %s" % (name, LOST))
+    try:
+        _aside(folder, "new files are not there", log)
+    except OSError as err:
+        return False, _fs_reason(err)
+    return False, "%s: %s" % (name, LOST)
+
+
 def install(session, plan, src, log=print, limit=None):
     """Install `plan` into the free slot and switch to it. (ok, reason). The running
     product's slot is never touched; on failure the new slot is emptied again."""
@@ -657,7 +717,7 @@ def install(session, plan, src, log=print, limit=None):
     folder = SLOTS[n]
     seq = 1 + max(_read_kept(0)[0], _read_kept(1)[0])      # before the wipe
     try:
-        _wipe(folder)
+        _empty(folder, log)
         _make_room(sum(e["size"] for e in plan), log)
     except OSError as err:
         return False, _fs_reason(err)
@@ -665,19 +725,25 @@ def install(session, plan, src, log=print, limit=None):
         try:
             ok, why = _fetch_one(session, e, folder, log, limit=limit)
         except OSError as err:
-            ok, why = False, _fs_reason(err)
+            ok, why = False, LOST if _lost(err) else _fs_reason(err)
         if not ok:
+            if why == LOST:
+                return _give_up(folder, e["dest"], log)
             if e["required"]:
                 log("[install] REFUSED %s: %s" % (e["dest"], why))
                 try:
                     _wipe(folder)
-                except OSError:
+                except (OSError, UnicodeError):
                     pass
                 return False, "%s: %s" % (e["dest"], why)
             log("[install] optional %s left out: %s" % (e["dest"], why))
     new = {"n": n, "src": src, "fp": fingerprint(plan), "crc": {e["dest"]: e["crc"] for e in plan if "crc" in e}}
     why = damaged(new)                            # DEV-437: read back what the drive really holds
     if why:
+        have = os.listdir(folder)
+        for name in new["crc"]:
+            if name not in have:
+                return _give_up(folder, name, log)
         log("[install] REFUSED: %s" % why)
         return False, "%s, %s" % (DRIVE, why)
     for e in plan:

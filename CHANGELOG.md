@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.144, noknok_install 1.8.0 - 2027-01-02
+
+- DEV-512 - **a product folder damaged by a power cut no longer blocks every later product switch.** A cut during an install can leave entries in
+  the free product folder that can be listed, but not opened or deleted (1 of 20 cuts on a real brain). Every later install then stopped while it
+  cleared that folder, until a factory reset and a new setup. Now the brain gives such a folder another name (`/data/bad0`, `bad1` ...) and uses a new
+  one. WiFi, settings and the running product are not touched. The simulation found a second kind: the folder looks empty, but files written into
+  it are gone. That is noticed after the download, and the next of the three attempts uses a new folder. An optional file lost this way is no longer
+  just left out. The space of a folder put aside comes back when the drive is made new, which the brain does by itself when no product is left
+  (new setup after a factory reset). Writes happen only during an install (ADR-003). New test `tools/test_dev512_damaged_slot.py`; bench:
+  `bench_dev473_store_loss.py switch`. Breaking: no.
+
 ## code.py 0.143, noknok_secret 1.1.0 - 2027-01-02
 
 - DEV-507 - **the label with the setup code stays valid after the `-wipe` file and after a power cut** (Pico 2 W). The brain kept the code in

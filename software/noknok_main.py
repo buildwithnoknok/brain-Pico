@@ -1,6 +1,7 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.144 (Sue): DEV-512 - a product folder damaged by a power cut no longer blocks every later product switch (noknok_install 1.8.0).
 # v0.143 (Sam): DEV-507 - Pico 2 W: the setup code has a third copy in a flash sector of its own (noknok_secret 1.1.0). It survives
 #   the -wipe file and a lost Store; every cold start completes the copies before a hotspot can open.
 # v0.142 (Sue): DEV-59 - an update that starts on software without the signature check (before 0.140) gets through: the saved release
@@ -788,7 +789,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.143"
+CODE_VERSION = "0.144"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
