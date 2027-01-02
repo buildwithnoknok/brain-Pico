@@ -113,8 +113,7 @@ stub("adafruit_connection_manager", get_radio_socketpool=_Any, get_radio_ssl_con
 stub("adafruit_httpserver", Server=_Any, Request=_Any, Response=_Any, POST="POST")
 import noknok as nk                # noqa: E402
 import noknok_install as ni        # noqa: E402
-if not hasattr(os, "statvfs"):     # Windows
-    os.statvfs = lambda p: (512, 512, 700, 400)
+os.statvfs = lambda p: (512, 512, 700, 400)     # a small brain drive, the same on every PC (Windows has no statvfs)
 
 nk._print = lambda *a, **k: None
 tmp = tempfile.TemporaryDirectory()

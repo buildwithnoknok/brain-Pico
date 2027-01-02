@@ -21,6 +21,10 @@ Run from the repo root on any PC with Python 3. Each prints `PASS`/`ALL PASS` or
 python -I tools/hostfs.py      # all of tools/test_*.py in parallel; a test that touches this PC's /data fails (DEV-441)
 ```
 
+Always use this command for the whole set, not a loop of `python tools/test_x.py`: a test started directly has no
+watch unless it calls `hostfs.sandbox()` itself, so it can pass and still write to this PC's `/data` (DEV-512).
+The set needs `pip install pillow cryptography` and the `Ecosystem` repo cloned next to brain-Pico.
+
 All of them also run with `python -I` (isolated mode), on Windows and Linux. Some print `SKIPPED` and exit 0
 when an outside input is missing: `test_maxi_toggle.py` / `test_maxi_tz.py` need the `poc` repo cloned next to
 brain-Pico, `test_maxi_tz.py` also a tz database (Windows Python has none: `pip install tzdata`, or run it on

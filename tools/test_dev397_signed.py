@@ -26,6 +26,9 @@ try:
 except Exception:
     pass
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostfs                     # noqa: E402
+hostfs.sandbox()                  # the brain's /data is a temporary folder, never the PC's own
 sys.path.insert(0, os.path.join(HERE, "..", "software"))
 
 
