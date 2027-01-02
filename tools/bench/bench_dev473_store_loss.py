@@ -167,11 +167,15 @@ for n in (0, 1):
     if 'noknok_slot.json' in names: out['kept'].append(n)
     for f in names:
         h = hashlib.new('sha256')
-        with open(d + '/' + f, 'rb') as fh:
-            while True:
-                b = fh.read(1024)
-                if not b: break
-                h.update(b)
+        try:
+            with open(d + '/' + f, 'rb') as fh:
+                while True:
+                    b = fh.read(1024)
+                    if not b: break
+                    h.update(b)
+        except OSError:
+            out.setdefault('bad', []).append(d + '/' + f)    # DEV-512: a damaged directory entry
+            continue
         out['files'][d + '/' + f] = binascii.hexlify(h.digest()).decode()
 print('LOOK ' + json.dumps(out))
 """
@@ -358,6 +362,9 @@ def measure_cuts():
         damaged = bool(d["bad"]) or not d["wifi_file"]
         s = {"files": {}} if damaged else look()
         runs = whole(hit2.group(1), s["files"]) if hit2 else None
+        if s.get("bad"):
+            say("damaged entries in a product folder:", s["bad"])
+            damaged = True
         setup = d["ap"] or (not hit2 and "Hotspot started" in text2)
         count["runs"] += runs is not None
         count["damaged"] += damaged
