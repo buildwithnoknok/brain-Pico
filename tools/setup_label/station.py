@@ -107,6 +107,9 @@ def get_image(path=None, test=False, home=HOME):
 
 
 # ---- programs that run on the brain. They answer in lines "@key value", never with a code ----------
+# A used brain has its WiFi and its paired phones twice: in the Store and in this file (DEV-457).
+WIFI_FILES = ("/data/wifi.json", "/wifi.json")
+
 ABOUT = '''
 import microcontroller
 name = image = state = "?"
@@ -128,7 +131,7 @@ try:
     e, k = nk.env("NOKNOK_SETUP_CODE"), st.get(sec.CODE_KEY)
     c = str(k if e is None else e).strip() if (e or k) else ""
     code = "none" if not c else "test" if c == %(test)r else "own"
-    used = int(bool(st.get("wifi") or st.get("pair")))
+    used = int(bool(st.get("wifi") or st.get("pair") or any(nk.read_json(f) for f in %(wifi)r)))
 except Exception as x:
     print("@problem", type(x).__name__)
 print("@name", name)
@@ -147,6 +150,9 @@ code = %(code)r
 if code is None:
     code = nk.store().get(sec.CODE_KEY) or nk.env(KEY)
 if %(clear)r:
+    nk.remove(*nk.Conductor._RESET_FILES)      # what a factory reset deletes; files first, a cut keeps the code
+    if any(nk.read_json(f) for f in %(wifi)r):
+        raise OSError("files not deleted")
     microcontroller.nvm[0:4096] = bytes([255]) * 4096
     nk._store = None
 with open("/settings.toml") as f:
@@ -318,7 +324,7 @@ class Station:
         check_image(self.image)                # again, right before the write
         before = None
         if drive is None:
-            before = self.usb.run(ABOUT % {"test": TEST_CODE})
+            before = self.usb.run(ABOUT % {"test": TEST_CODE, "wifi": WIFI_FILES})
             self.usb.run(TO_LOADER, answer=False)
             end = time.monotonic() + 30
             while not drive:
@@ -338,7 +344,7 @@ class Station:
         return before
 
     def about(self):
-        a = self.usb.run(ABOUT % {"test": TEST_CODE})
+        a = self.usb.run(ABOUT % {"test": TEST_CODE, "wifi": WIFI_FILES})
         if "problem" in a or not re.match(r"^noknok-setup-[0-9a-f]{4}$", a.get("name", "")):
             raise Stop("This board does not run the noknok brain software.")
         if a["state"] not in ("confirmed", "?"):
@@ -350,7 +356,7 @@ class Station:
     def confirm_new(self, name, why):
         short = name[-4:]
         self.say(why)
-        self.say("This erases its WiFi, its paired phones and its old code. Old labels stop working.")
+        self.say("This erases its WiFi, its paired phones, its product and its old code. Old labels stop working.")
         if self.ask("To go on, type the brain's name (%s). Anything else stops: " % short).strip().lower() != short:
             raise Stop("Stopped. The brain keeps what it had.")
 
@@ -381,7 +387,7 @@ class Station:
         self.usb.gone()
 
     def keep(self, name):
-        self.usb.run(WRITE % {"code": None, "clear": False})
+        self.usb.run(WRITE % {"code": None, "clear": False, "wifi": WIFI_FILES})
         self.restart()
         if self.usb.run(MATCH % {"code": None}).get("match") != "1":
             raise Stop("%s could not confirm its code. Start again." % name)
@@ -401,7 +407,7 @@ class Station:
 
     def _new(self, name, clear):
         self.say("Writing its own setup code ...")
-        if self.usb.run(WRITE % {"code": self._code, "clear": clear}).get("wrote") != "1":
+        if self.usb.run(WRITE % {"code": self._code, "clear": clear, "wifi": WIFI_FILES}).get("wrote") != "1":
             raise Stop("The code was not written. Start again.")
         self.restart()
         if self.usb.run(MATCH % {"code": self._code}).get("match") != "1":
@@ -429,6 +435,8 @@ class Station:
 
 
 def in_agent_session(env):
+    # CLAUDE_CODE_GIT_BASH_PATH is a setting people save in Windows itself: it is in every window.
+    env = [k for k in env if k != "CLAUDE_CODE_GIT_BASH_PATH"]
     return any(k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_") for k in env)
 
 

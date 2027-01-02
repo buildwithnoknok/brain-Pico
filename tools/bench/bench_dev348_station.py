@@ -14,6 +14,8 @@
 # kept     flash the normal image in between (tools/image/bench_flash_image.sh): the code must have
 #          survived in the Store, and the station's "keep" writes it back into settings.toml.
 # restore  puts the brain's own Store and settings back and deletes KEEPFILE. ALWAYS run it.
+# On a brain WITH a product "run" also deletes its WiFi file and product, like a factory reset. They are in
+#          KEEPFILE too and restore writes them back.
 # KEEPFILE HOLDS THE WIFI PASSWORD AND THE BENCH CODE (mode 600): never copy it away from the Pi.
 import json
 import os
@@ -30,6 +32,20 @@ for i in range(0, 4096, 1024):
     print("@n%d" % i, b[i:i + 1024].hex())
 with open("/settings.toml", "rb") as f:
     print("@toml", f.read().hex())
+import noknok as nk
+for p in nk.Conductor._RESET_FILES:
+    try:
+        with open(p, "rb") as f:
+            print("@f" + p, f.read().hex())
+    except OSError:
+        pass
+'''
+FILE = '''
+import noknok as nk
+d = bytes.fromhex(%r)
+nk.write_atomic(%r, d)
+with open(%r, "rb") as f:
+    print("@file", int(f.read() == d))
 '''
 BACK = '''
 import microcontroller, noknok as nk
@@ -49,12 +65,14 @@ def result(ok, text):
 def run(port, keep):
     usb = S.Usb(port)
     a = usb.run(SAVE)
-    data = {"nvm": "".join(a["n%d" % i] for i in range(0, 4096, 1024)), "toml": a["toml"]}
+    data = {"nvm": "".join(a["n%d" % i] for i in range(0, 4096, 1024)), "toml": a["toml"],
+            "files": {k[1:]: v for k, v in a.items() if k.startswith("f")}}
+    print("  saved files: %s" % ", ".join(sorted(data["files"])), flush=True)
     if len(data["nvm"]) != 8192 or not data["toml"]:
         return result(False, "backup not complete, nothing changed")
     with os.fdopen(os.open(keep, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         json.dump(data, f)
-    labels, name = [], usb.run(S.ABOUT % {"test": S.TEST_CODE})["name"]
+    labels, name = [], usb.run(S.ABOUT % {"test": S.TEST_CODE, "wifi": S.WIFI_FILES})["name"]
 
     def ask(q):
         a = name[-4:] if "type the brain's name" in q else "no" if "own label" in q else "yes"
@@ -73,7 +91,7 @@ def kept(port):
     usb.hotspot(80)
     if usb.run(KEPT).get("kept") != "1":
         return result(False, "the code did not survive the image")
-    usb.run(S.WRITE % {"code": None, "clear": False})
+    usb.run(S.WRITE % {"code": None, "clear": False, "wifi": S.WIFI_FILES})
     usb.run(S.RESTART, answer=False)
     usb.gone()
     return result(usb.run(S.MATCH % {"code": S.TEST_CODE}).get("match") == "1", "code kept, in the Store and in settings.toml")
@@ -83,7 +101,8 @@ def restore(port, keep):
     with open(keep) as f:
         d = json.load(f)
     usb = S.Usb(port)
-    ok = usb.run(BACK % (d["nvm"], d["toml"], d["nvm"], d["toml"])).get("back") == "1"
+    ok = all(usb.run(FILE % (v, p, p)).get("file") == "1" for p, v in d.get("files", {}).items())
+    ok = ok and usb.run(BACK % (d["nvm"], d["toml"], d["nvm"], d["toml"])).get("back") == "1"
     usb.run(S.RESTART, answer=False)
     if ok:
         os.remove(keep)

@@ -57,6 +57,8 @@ class Brain:
         self.store = {} if code is None else {"setup_code": code}
         if wifi:
             self.store["wifi"] = {"ssid": "x"}
+        self.files = {"/data/wifi.json": {"ssid": "x"}, "/data/product.py": "x"} if wifi else {}
+        self.stuck = False              # True = the drive refuses to delete
         self.toml = "NOKNOK_USB_DRIVE = 0\n" + ('NOKNOK_SETUP_CODE = "%s"\n' % code if code else "")
         self.mode = "drive" if blank or button else "console"
         self.uid, self.image, self.state = uid, None if blank else "0.1", "confirmed"
@@ -80,6 +82,8 @@ class Brain:
         return True
 
     def hotspot(self, limit):
+        if self.files.get("/data/wifi.json"):       # it joins its WiFi and opens no hotspot
+            return None
         return self.spot or ("noknok-setup-" + self.uid, bool(self.store.get("setup_code")))
 
     def run(self, program, answer=True):
@@ -110,9 +114,15 @@ class Brain:
 
         def write_atomic(path, text):
             brain.toml = text
+
+        def remove(*paths):
+            for f in paths if not brain.stuck else ():
+                brain.files.pop(f, None)
+        reset = types.SimpleNamespace(_RESET_FILES=("/data/wifi.json", "/data/product.py", "wifi.json"))
         mods = {"microcontroller": types.SimpleNamespace(nvm=Nvm()),
                 "dualbank": types.SimpleNamespace(info=lambda: (("slot_b", "v", brain.state),)),
-                "noknok": types.SimpleNamespace(store=Store, env=env, write_atomic=write_atomic, _store=None),
+                "noknok": types.SimpleNamespace(store=Store, env=env, write_atomic=write_atomic, _store=None,
+                                                read_json=lambda f: brain.files.get(f), remove=remove, Conductor=reset),
                 "noknok_secret": types.SimpleNamespace(CODE_KEY="setup_code"),
                 "noknok_rpc": types.SimpleNamespace(device_name=lambda: "noknok-" + brain.uid),
                 "noknok_image": types.SimpleNamespace(VERSION=brain.image)}
@@ -207,7 +217,21 @@ for answers in (["no", ""], ["no", "y"], ["no", "yes"], ["no", "b123"]):
 b = Brain(OWN, wifi=True)
 r, labels, seen = go(b, ["what", "no", "A324", "yes"])
 check("new code after no + name", r == ("noknok-setup-a324", "new label") and labels[0][1] == b.store["setup_code"] != OWN
-      and "wifi" not in b.store and OWN not in b.toml)
+      and "wifi" not in b.store and not b.files and OWN not in b.toml)
+b = Brain(wifi=True)
+r, labels, seen = go(b, ["a324", "yes"])
+check("a used brain: WiFi, phones and product are gone in both places", labels and "wifi" not in b.store and not b.files)
+b = Brain(wifi=True)
+b.store = {}
+r, labels, seen = go(b, [""])
+check("used, but only the file says so: asks for the name", r.startswith("STOP Stopped") and b.files and not labels)
+b = Brain(OWN, wifi=True)
+b.stuck = True
+try:
+    r, labels, seen = go(b, ["no", "a324"])
+except OSError:                                     # the real run() turns it into a Stop
+    r = "STOP"
+check("files not deleted: the old code stays, no label", r.startswith("STOP") and b.store["setup_code"] == OWN)
 b = Brain(OWN)
 b.copy = lambda drive, data: (Brain.copy(b, drive, data), b.store.clear())
 r, labels, seen = go(b, [])
@@ -276,6 +300,9 @@ with tempfile.TemporaryDirectory() as d:
     for env in ({"CLAUDECODE": "1"}, {"CLAUDE_CODE_SESSION_ID": "x"}):
         rc, out = start(["--picture", d], env)
         check("no real codes in an agent's session", rc == 1 and "person" in out)
+    check("a Claude setting saved in Windows is not an agent's session",
+          not S.in_agent_session({"CLAUDE_CODE_GIT_BASH_PATH": "x", "PATH": "x"})
+          and S.in_agent_session({"CLAUDE_CODE_GIT_BASH_PATH": "x", "CLAUDE_CODE_ENTRYPOINT": "x"}))
     rc, out = start(["--skip-flash", "--picture", d], {})
     check("--skip-flash only with --test", rc == 1 and "--test" in out)
     rc, out = start(["--sample", "--picture", d], {"CLAUDECODE": "1"})
