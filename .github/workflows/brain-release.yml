@@ -6,7 +6,10 @@
 # Manual start, from main:
 #   gh workflow run brain-release.yml -R buildwithnoknok/brain-Pico -f release=2.0.0 [-f severity=security] [-f notes="..."] [-f min_app=1.31.0] [-f commit=<full sha>]
 # commit: needed when the brain version is already published. The build stamps the commit time into the images, so only the
-# same commit gives the same files. It must be on main.
+# same commit gives the same files. It must be on main or on a repair branch release/*.
+# Repair of a published release (DEV-59): the same with -f release=2.0.1 -f base=2.0.0 -f commit=<sha on release/2.0>
+#   [-f take="knob@<full sha in the module's repair branch>"]. Steps: tools/image/README.md, "Repair a release".
+# This workflow and the tool that assembles the release always come from main, only the brain is built from the commit.
 name: brain-release
 on:
   workflow_dispatch:
@@ -26,7 +29,13 @@ on:
         description: oldest noknok app that can start it, e.g. 1.31.0 (empty = any)
         default: ""
       commit:
-        description: full commit on main to build (empty = newest main)
+        description: full commit to build, on main or release/* (empty = newest main)
+        default: ""
+      base:
+        description: only for a repair - the published release it starts from, e.g. 2.0.0. Modules come from there, not from main
+        default: ""
+      take:
+        description: only for a repair - parts to take anew, e.g. "knob@<full commit> buzzer@<full commit>"
         default: ""
 permissions:
   contents: read
@@ -48,8 +57,23 @@ jobs:
         with:
           ref: ${{ inputs.commit || github.sha }}
           fetch-depth: 0
-      - name: the commit is on main
-        run: git merge-base --is-ancestor HEAD origin/main
+          path: _source
+      - name: the commit is on main, or on a repair branch and a repair
+        working-directory: _source
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then exit 0; fi
+          for b in $(git for-each-ref --format='%(refname)' refs/remotes/origin/release/); do
+            if git merge-base --is-ancestor HEAD "$b"; then
+              if [ -n "$BASE" ]; then echo "repair branch $b"; exit 0; fi
+              echo "::error::a commit from $b needs base=<release>, or modules from main slip in"; exit 1
+            fi
+          done
+          echo "::error::the commit is neither on main nor on a release/* branch"; exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: _tools
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: buildwithnoknok/Ecosystem
@@ -68,8 +92,14 @@ jobs:
           SEVERITY: ${{ inputs.severity }}
           NOTES: ${{ inputs.notes }}
           MIN_APP: ${{ inputs.min_app }}
+          BASE: ${{ inputs.base }}
+          TAKE: ${{ inputs.take }}
         run: |
-          python3 -I tools/image/release_candidate.py make --ecosystem _ecosystem --release "$RELEASE" \
+          MORE=()
+          if [ -n "$BASE" ]; then MORE+=(--base "$BASE"); fi
+          read -ra PARTS <<< "$TAKE"
+          for p in "${PARTS[@]}"; do MORE+=(--take "$p"); done
+          python3 -I _tools/tools/image/release_candidate.py make --source _source "${MORE[@]}" --ecosystem _ecosystem --release "$RELEASE" \
             --severity "$SEVERITY" --notes "$NOTES" --min-app "$MIN_APP" \
             --images _pico/install --images _s3/recovery --out "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"

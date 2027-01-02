@@ -10,7 +10,7 @@ A customer copies a recovery image (.uf2) to the brain by hand, so the brain's s
 everybody with write access can replace a file of a release. `check` downloads every image of the brain-Pico releases
 and compares it with what was written down when it was built:
 
-  1. `downloads` and `brain` in the signed release records (Ecosystem software/releases/*/release.json; needs --ecosystem)
+  1. `downloads` and `brain` in the signed release records (Ecosystem software/releases/*/release.json and releases/withdrawn/*/; needs --ecosystem)
   2. tools/image/published.json, for releases that belong to no release record
 
 Reported as an error: another file under a known name, also in its .sha256 file; a listed image or release that is gone;
@@ -127,7 +127,8 @@ def records(ecosystem, mode, say):
     state = cv.use_replaced_keys(rules, ecosystem)
     if state and state[0] != "ok":
         say("ERROR", "software/keys.json: %s" % state[1])
-    for path in sorted(Path(ecosystem, "software", "releases").glob("*/release.json")):
+    top = Path(ecosystem, "software", "releases")       # withdrawn/: taken back (DEV-59), but its files are still on GitHub
+    for path in sorted(top.glob("*/release.json")) + sorted(top.glob("withdrawn/*/release.json")):
         name = "release record %s" % path.parent.name
         level, why = cv.signature(rules, path, "release")
         if level == "error" or (level == "missing" and mode == "required"):

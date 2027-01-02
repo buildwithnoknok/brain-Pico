@@ -5,18 +5,21 @@
 # release_candidate.py - DEV-227: everything of one noknok release, ready to be signed. It publishes nothing.
 #
 #   python3 -I tools/image/release_candidate.py make --ecosystem DIR --release 2.0.0 --images DIR [--images DIR ...]
-#           [--severity security] [--notes TEXT] [--min-app 1.31.0] --out DIR
+#           [--severity security] [--notes TEXT] [--min-app 1.31.0] [--source DIR] [--base 2.0.0 [--take knob@COMMIT ...]] --out DIR
 #   python3 -I tools/image/release_candidate.py verify DIR [--test-key PUBLIC]
 #
 # make (the workflow brain-release runs it):
 #   --images     a folder made by build_brain_s3.py (or the Pico's builder): it holds release-entry.json
 #   --ecosystem  a checkout of the Ecosystem repository: modules.json, software/tools/release_record.py, earlier releases
+#   --source     the checkout the images were built from, when it is not this one (a repair branch, DEV-59)
+#   --base       a repair: every module and bootloader from that published, signed release. Main is not read.
+#   --take       ... except this part: NAME (newest main) or NAME@COMMIT (a repair branch of the module)
 #   OUT/assets/<tag>/                      the files of one GitHub release per platform: slot image, recovery files, checksums
 #   OUT/ecosystem/software/releases/       <number>/release.json (NOT signed) and newest.json, as they go into Ecosystem
 #   OUT/NEXT-STEPS.md                      how to sign and publish
 # It refuses: test images, another version or commit than this checkout, an uncommitted build, a file that is not the
 # one in the entry, anything that looks like a password, key or personal file, a number that is not newer than every
-# published one of its major, and a tag that already serves other bytes.
+# published one of its major, a tag that already serves other bytes, and a part that is older than in an earlier release.
 #
 # verify: after signing. Every asset is the one in the record, and the signature passes the brain's own check.
 # --test-key is for trying the pipeline: a signature that only bench brains accept.
@@ -29,6 +32,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import re
 import shutil
 import sys
@@ -48,6 +52,9 @@ SECRETS = (("a private key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----\s+
            ("a WiFi password", re.compile(rb"(?m)^\s*CIRCUITPY_WIFI_PASSWORD\s*=\s*\"[^\"\r\n]+\"")),
            ("a GitHub token", re.compile(rb"\b(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50})")),
            ("a bench setting", re.compile(rb"(?m)^\s*NOKNOK_(TEST_KEY|BENCH_RELEASES)\s*=\s*\"[^\"\r\n]+\"")))
+
+
+BASE_KEYS = {}                       # only the test puts its own key here
 
 
 class Refused(Exception):
@@ -77,6 +84,32 @@ def record_tool(ecosystem):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def base_record(ecosystem, number):
+    """The published record a repair starts from, only with a good signature."""
+    path = os.path.join(ecosystem, "software", "releases", number, "release.json")
+    need(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", number) and os.path.isfile(path), "release %s is not published" % number)
+    rules = ci_verify.load_rules()
+    ci_verify.use_replaced_keys(rules, ecosystem)
+    rules.nk.store().update(BASE_KEYS)
+    level, why = ci_verify.signature(rules, pathlib.Path(path), "release")
+    need(level == "ok", "release %s: %s" % (number, why))
+    rec = json.loads(read(path))
+    need(rec["noknok"] == number, "release %s: its record says %s" % (number, rec["noknok"]))
+    return rec
+
+
+def changes(old, new):
+    """One line per part: what the person who signs a repair has to look at."""
+    out = []
+    for g in ("brain", "bootloaders", "modules"):
+        for n in sorted(set(old[g]) | set(new[g])):
+            a, b = old[g].get(n), new[g].get(n)
+            same = a and b and a["sha256"] == b["sha256"]
+            out.append("%-10s %-11s %-13s %s" % ("unchanged" if same else "CHANGED", g, n, b["version"] if same else
+                       "%s -> %s" % (a["version"] if a else "none", b["version"] if b else "none")))
+    return out
 
 
 def published(url):
@@ -161,6 +194,8 @@ def by_hand(assets, brains):
 
 def make(a):
     need(not os.path.exists(a.out) or not os.listdir(a.out), "%s is not empty" % a.out)
+    if a.source:
+        pico.REPO, pico.SW = os.path.abspath(a.source), os.path.join(os.path.abspath(a.source), "software")
     rr = record_tool(a.ecosystem)
     need(rr.SEMVER.match(a.release), "the release number must look like 2.0.0")
     number = tuple(int(x) for x in a.release.split("."))
@@ -169,7 +204,9 @@ def make(a):
     for n in newest["newest"]:
         v = tuple(int(x) for x in n.split("."))
         need(v[0] != number[0] or v < number, "release %s is published, %s is not newer" % (n, a.release))
-    need(not os.path.exists(os.path.join(old, a.release)), "release %s exists already" % a.release)
+    for there in (os.path.join(old, a.release), os.path.join(old, rr.WITHDRAWN, a.release)):
+        need(not os.path.exists(there), "release %s exists already" % a.release)
+    base = base_record(a.ecosystem, a.base) if a.base else None
 
     brains, assets = [], {}
     for folder in a.images:
@@ -177,7 +214,8 @@ def make(a):
         there = published(e["url"])
         need(there is None or pico.sha256(there) == e["sha256"],
              "%s is published with other bytes: a new image needs a new code.py version" % e["url"])
-        mine = pico.noknok_release()             # DEV-59: a brain flashed by cable looks for the record of this number
+        # DEV-59: a brain flashed by cable looks for the record of this number. Code before 0.140 knows none.
+        mine = pico.noknok_release() if os.path.isfile(os.path.join(pico.REPO, "tools", "image", "release.txt")) else a.release
         need(mine == a.release or there and tuple(int(x) for x in mine.split(".")) < number and mine.split(".")[0] == a.release.split(".")[0],
              "the images are built for release %s, not %s: change tools/image/release.txt" % (mine, a.release))
         need(tag not in assets, "two images for tag %s" % tag)
@@ -188,11 +226,13 @@ def make(a):
     with open(os.path.join(a.ecosystem, "software", "modules.json"), encoding="utf-8") as f:
         registry = json.load(f)
     try:
-        rec = rr.build(a.release, a.circuitpython, registry, brains, a.severity, a.notes, a.min_app, by_hand(assets, brains))
+        rec = rr.build(a.release, a.circuitpython, registry, brains, a.severity, a.notes, a.min_app, by_hand(assets, brains),
+                       base, a.take)
     except rr.RecordError as ex:
         raise Refused(str(ex))
     text = rr.dumps(rec).encode()
     bad = rr.problems(rec, len(text), online=False)
+    bad = bad or (rr.older_parts(rec, old) if os.path.isdir(old) else [])
     need(not bad, "; ".join(bad))
 
     kept = [n for n in newest["newest"] if int(n.split(".")[0]) != number[0]] + [a.release]
@@ -204,20 +244,26 @@ def make(a):
         for n, d in files.items():
             write(d, a.out, "assets", tag, n)
     lacks = [p for p in rr.PLATFORMS if p not in rec["brain"]]
-    write(steps(a.release, sorted(assets), pico.sha256(text), lacks).encode(), a.out, "NEXT-STEPS.md")
+    diff = changes(base, rec) if base else []
+    write(steps(a.release, sorted(assets), pico.sha256(text), lacks, a.base, diff).encode(), a.out, "NEXT-STEPS.md")
     for g in ("modules", "bootloaders"):
         for n, e in rec[g].items():
             print("%-11s %-13s %s" % (g, n, e["version"]))
+    if base:
+        print("repair of %s:" % a.base)
+        print("\n".join("  " + x for x in diff))
     for p in lacks:
         print("NOT COMPLETE: no image for %s" % p)
     print("release.json: noknok %s, %d bytes, sha256 %s, not signed" % (a.release, len(text), pico.sha256(text)))
 
 
-def steps(release, tags, sha, lacks):
+def steps(release, tags, sha, lacks, base=None, diff=()):
     commit = pico.git("rev-parse", "HEAD").strip()
     path = "ecosystem/software/releases/%s/release.json" % release
     out = ["# noknok release %s: next steps" % release, "",
            "Candidate from brain-Pico commit `%s`. Nothing is published yet." % commit, ""]
+    if base:
+        out += ["This is a **repair of release %s**. Compared with it:" % base, "", "```"] + list(diff) + ["```", ""]
     if lacks:
         out += ["**Not complete:** no image for %s. The Ecosystem check refuses such a record, so do not publish it."
                 % ", ".join(lacks), ""]
@@ -287,6 +333,9 @@ def main(argv=None):
     m.add_argument("--severity", choices=("normal", "security"))
     m.add_argument("--notes")
     m.add_argument("--min-app")
+    m.add_argument("--source")
+    m.add_argument("--base")
+    m.add_argument("--take", action="append", default=[])
     m.add_argument("--out", required=True)
     v = sub.add_parser("verify")
     v.add_argument("folder")

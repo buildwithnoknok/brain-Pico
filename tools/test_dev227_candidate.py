@@ -6,6 +6,7 @@
 #   refused - everything that must not reach a customer
 #   signed  - with a key made for this run: verify, and the brain's own noknok_release.load() with signatures required
 #   changed - an asset or the record changed after signing
+#   repair  - DEV-59: a release that starts from a published one, brain code from a repair branch
 # The images are made up, the module entries come from tools/fixtures/release/release.json. Needs an Ecosystem clone next to
 # this repository (or its path as argument) and: pip install cryptography. Run from the repo root, without -I:
 #   python tools/test_dev227_candidate.py [../Ecosystem]
@@ -15,6 +16,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -52,7 +54,7 @@ real_tool = rc.record_tool
 def tool(eco):
     """The real release_record.py; only its downloads are replaced by the fixture."""
     rr = real_tool(str(ECO))
-    rr.part_from_index = lambda name, url: {k: v for k, v in dict(FIX["modules"], **FIX["bootloaders"])[name].items() if k != "bus"}
+    rr.part_from_index = lambda name, url, commit=None: {k: v for k, v in dict(FIX["modules"], **FIX["bootloaders"])[name].items() if k != "bus"}
     return rr
 
 
@@ -156,7 +158,7 @@ def main():
     for n in ("2.0.0", "3.1.0"):
         d = eco / "software/releases" / n
         d.mkdir(parents=True)
-        (d / "release.json").write_text("{}")
+        (d / "release.json").write_text('{"brain": {}, "bootloaders": {}, "modules": {}}')
     for n, good in (("2.0.0", False), ("1.9.9", True), ("3.0.9", False), ("2.0.1", True), ("two", False)):
         code, text = make("n" + n, s3, release=n)
         check("2.0.0 and 3.1.0 are published, new number %s: %s" % (n, "accepted" if good else "refused"), (code == 0) == good, text)
@@ -225,6 +227,52 @@ def main():
     check("DEV-433: an extra image next to the signed ones", code == 1 and "not in the signed record" in text, text)
     page.with_name("extra.uf2").unlink()
     check("back to normal: PASS", verify("--test-key", pub)[0] == 0)
+
+    print("repair (DEV-59)")
+    old = eco / "software/releases/2.0.0"
+    shutil.copy(path, old)
+    sys.modules.pop("noknok_signed", None)
+    code, text = make("rep0", s3, pico, release="2.0.1", more=["--base", "2.0.0"])
+    check("the old release is not signed: refused", code == 1 and "not signed" in text, text)
+    shutil.copy(path.with_name("release.json.sig"), old)
+    code, text = make("rep1", s3, pico, release="2.0.1", more=["--base", "2.0.0"])
+    check("signed with a key that is not ours: refused", code == 1 and "sig_key" in text, text)
+    rc.BASE_KEYS[rules.KEYS_STORE] = {"seq": 0, "product": pub, "release": pub}
+    # A checkout as on release/2.0: older brain code, without release.txt
+    src = T / "source"
+    (src / "software/boards").mkdir(parents=True)
+    (src / "software/noknok_main.py").write_text('CODE_VERSION = "%s.1"\n' % VER)
+    shutil.copy(REPO / "software/settings.toml", src / "software")
+    for cmd in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fix"]):
+        subprocess.run(["git", "-C", str(src)] + cmd, check=True, capture_output=True)
+    head = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    fixed = [images("fix-" + p, p, version=VER + ".1", app=b"\xe9 fixed " * 5000, brain_pico_commit=head) for p in ("esp32s3", "pico2w")]
+    for p in (src / ".git").rglob("*"):
+        p.chmod(0o700)                                      # git's files are read-only: Windows could not delete them
+    here = rc.pico.REPO, rc.pico.SW
+    code, text = make("rep2", *fixed, release="2.0.1", more=["--base", "2.0.0", "--source", src])
+    new = json.loads((T / "rep2/ecosystem/software/releases/2.0.1/release.json").read_text()) if code == 0 else {}
+    check("brain code from the repair branch, modules and bootloaders as in 2.0.0", code == 0 and
+          (new["modules"], new["bootloaders"]) == (rec["modules"], rec["bootloaders"])
+          and {e["version"] for e in new["brain"].values()} == {VER + ".1"}, text)
+    md = (T / "rep2/NEXT-STEPS.md").read_text() if code == 0 else ""
+    check("  the person who signs sees what changed", "repair of release 2.0.0" in md and "%s -> %s.1" % (VER, VER) in md
+          and md.count("CHANGED ") == 2 and md.count("unchanged ") == len(rec["modules"]) + len(rec["bootloaders"]), md)
+    rc.pico.REPO, rc.pico.SW = here
+    code, text = make("rep3", *fixed, release="2.0.1", more=["--base", "2.0.0"])
+    check("  the same images without --source: refused", code == 1, text)
+    for base, why in (("2.0.7", "not published"), ("../2.0.0", "not published")):
+        code, text = make("rep-" + base.strip("./"), s3, pico, release="2.0.1", more=["--base", base])
+        check("base %s: refused" % base, code == 1 and why in text, text)
+    knob = json.loads((old / "release.json").read_text())["modules"]["knob"]["version"]
+    FIX["modules"]["knob"]["version"] = "0.0.1"
+    code, text = make("rep4", s3, pico, release="2.0.1", more=["--base", "2.0.0", "--take", "knob"])
+    check("a named module that is older than the released one: refused", code == 1 and "knob 0.0.1 is older than %s" % knob in text, text)
+    aside = eco / "software/releases/withdrawn"
+    aside.mkdir()
+    shutil.copytree(old, aside / "2.0.1")
+    code, text = make("rep5", s3, pico, release="2.0.1", more=["--base", "2.0.0"])
+    check("a withdrawn number: refused", code == 1 and "exists already" in text, text)
 
 
 try:
