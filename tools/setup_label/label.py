@@ -206,7 +206,7 @@ def draw(name, code, test=False, logo=None):
             if m[r][c]:
                 x, y = left + c * QR_DOT, top + r * QR_DOT
                 d.rectangle((x, y, x + QR_DOT - 1, y + QR_DOT - 1), fill=0)
-    words = {"brand": BRAND, "last": LAST_TEST if test else LAST, "name": name, "code": code[:5] + " " + code[5:]}
+    words = {"brand": BRAND, "last": LAST_TEST if test else LAST, "name": name, "code": code}   # in one piece: a typed space is wrong
     if logo:
         pic = black_logo(logo)
         im.paste(pic, (TEXT_X + TEXT_W - pic.width, LOGO_TOP))

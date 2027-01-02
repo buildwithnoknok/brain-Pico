@@ -16,7 +16,8 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
 ## Tools only - 2027-01-02
 
 - DEV-348 - `tools/setup_label/station.py` asks for one or two labels, clears a brain that was already set up completely (its WiFi file too, not
-  only the Store) and no longer takes a Claude setting saved in Windows for an agent session. README: Android 10 phones. No change on a brain. Breaking: no.
+  only the Store) and no longer takes a Claude setting saved in Windows for an agent session. README: Android 10 phones. The label shows the code in one piece (a typed space
+  makes the password wrong in a phone's WiFi settings); labels already printed stay valid. No change on a brain. Breaking: no.
 
 ## Tools only - 2027-01-01
 

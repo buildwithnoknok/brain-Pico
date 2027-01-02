@@ -378,6 +378,12 @@ for i in range(40):
     m = [[int(not px[24 + c * label.QR_DOT + 3, top + r * label.QR_DOT + 3]) for c in range(33)] for r in range(33)]
     ok += read_qr(m) == "WIFI:T:WPA;S:noknok-setup-%04x;P:%s;;" % (i * 1637, code)
 check("QR codes read back from the label picture", ok == 40, "%d of 40" % ok)
+from PIL import ImageDraw                            # noqa: E402
+drawn, real = [], ImageDraw.ImageDraw.text
+ImageDraw.ImageDraw.text = lambda self, xy, text, **k: (drawn.append(text), real(self, xy, text, **k))
+label.draw("noknok-setup-a324", "ABCDEFGHJK")
+ImageDraw.ImageDraw.text = real
+check("the code is printed in one piece", "ABCDEFGHJK" in drawn, str(drawn))
 check("text stays on the label", all(im.getpixel((x, y)) for y in range(label.H) for x in range(692, label.W)))
 
 plain, black = (label.draw("noknok-setup-a324", "ABCDEFGHJK", logo=x) for x in (None, logo))
