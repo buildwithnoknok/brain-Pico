@@ -75,10 +75,12 @@ print('LOOK', json.dumps({'me': me, 'other': other, 'keep': d, 'drive': h.digest
       'release': st.get('release'), 'orders': st.get('orders'), 'auto': st.get('auto_update'),
       'ro': storage.getmount('/').readonly}))
 """
+ALLOW = "NOKNOK_ALLOW_UNSIGNED = 1  # bench run"
 SETTINGS = """
 import noknok as nk
 t = open('/settings.toml').read()
-keep = [l for l in t.split('\\n') if not l.startswith(('NOKNOK_BENCH_RELEASES', 'NOKNOK_REQUIRE_SIGNED = 1', 'NOKNOK_TEST_KEY'))]
+keep = [l for l in t.split('\\n') if not l.startswith(('NOKNOK_BENCH_RELEASES', 'NOKNOK_REQUIRE_SIGNED = 1', 'NOKNOK_TEST_KEY',
+                                                 'NOKNOK_ALLOW_UNSIGNED = 1  # bench run'))]
 new = %r
 at = ([i for i, l in enumerate(keep) if l.startswith('[')] + [len(keep)])[0]
 nk.write_atomic('/settings.toml', '\\n'.join(keep[:at] + new + keep[at:]))
@@ -473,7 +475,9 @@ class Rig:
         self.must(ORDER % ("1.9.0", {"release": {"to": number, "at": 0, "due": 1}}), "ORDERED True", "order not saved")
 
     def settings(self, *more):
-        self.must(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % self.a.url] + list(more),), "SET OK", "settings.toml")
+        # DEV-59: the test records have no signature, and an image with code.py 0.140+ refuses them without this line.
+        # NOKNOK_REQUIRE_SIGNED = 1 (step p7) still wins. The comment marks it as ours: a line the rig has stays.
+        self.must(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % self.a.url, ALLOW] + list(more),), "SET OK", "settings.toml")
 
     def load(self, image, switch=True, forget=True):
         out = self.must(LOAD % (forget, self.a.url + "/" + image, "dualbank.switch()" if switch else ""), "LOADED",

@@ -35,10 +35,12 @@ STALL = {"at": None}
 WANT = {"hang.bin": "9.0.2", "crash.bin": "9.0.3", "good.bin": "9.0.1"}
 RIG = {"led_button": "2.1.0"}      # this rig's LED Button has the old bootloader: no update over the air
 PRODUCT = b"product.py present"
+ALLOW = "NOKNOK_ALLOW_UNSIGNED = 1  # bench run"      # DEV-59: the test records have no signature
 SETTINGS = """
 import noknok as nk
 t = open('/settings.toml').read()
-keep = [l for l in t.split('\\n') if not l.startswith(('NOKNOK_BENCH_RELEASES', 'NOKNOK_REQUIRE_SIGNED = 1'))]
+keep = [l for l in t.split('\\n') if not l.startswith(('NOKNOK_BENCH_RELEASES', 'NOKNOK_REQUIRE_SIGNED = 1',
+                                                 'NOKNOK_ALLOW_UNSIGNED = 1  # bench run'))]
 new = %r
 at = ([i for i, l in enumerate(keep) if l.startswith('[')] + [len(keep)])[0]
 nk.write_atomic('/settings.toml', '\\n'.join(keep[:at] + new + keep[at:]))
@@ -151,7 +153,7 @@ def main():
     steps = (sys.argv[3] if len(sys.argv) > 3 else "sha,unsigned,stall,hang,crash,good,clean").split(",")
     srv = http.server.ThreadingHTTPServer(("", int(url.rsplit(":", 1)[1])), functools.partial(Handler, directory=folder))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    out, err = run(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % url],))
+    out, err = run(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % url, ALLOW],))
     if "SET [" not in out:
         raise SystemExit("RESULT SETUP settings.toml not written: %r" % err[-300:])
     first = slots()
@@ -188,7 +190,7 @@ def main():
         t = told()
         check("record without a signature: refused before the download (%d s)" % s, "[upd] get" not in text
               and "sign" in str(t["last"]) and slots()[1] == base, t)
-        run(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % url],))
+        run(SETTINGS % (['NOKNOK_BENCH_RELEASES = "%s"' % url, ALLOW],))
     if "stall" in steps:
         STALL["at"] = 400000
         case("the line goes dead during the download", "good.bin", "failed", "download")

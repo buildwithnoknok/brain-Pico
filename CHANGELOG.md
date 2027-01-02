@@ -4,7 +4,7 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
-## code.py 0.141, noknok 1.66.0, noknok_update 1.3.0, noknok_release 1.4.0, noknok_orders 1.2.0 - not released
+## code.py 0.141, noknok 1.66.0, noknok_update 1.3.0, noknok_release 1.4.0, noknok_orders 1.2.0 - 2027-01-02
 
 - DEV-505 - **a module that cannot be updated no longer keeps the brain on its old software.** The brain software is the last part of a
   noknok release and was installed only when nothing else was left. One module with an old bootloader therefore stopped it for good. Now
@@ -16,7 +16,7 @@ Convention: Confluence "Development Conventions" (SD space, page 120160257).
   have this version: with such a module they need one USB flash, or the module flashed or replaced. New test
   `tools/test_dev505_behind.py`. Breaking: no.
 
-## code.py 0.140, noknok 1.65.0, noknok_signed 1.1.0, noknok_install 1.7.1 - not released
+## code.py 0.140, noknok 1.65.0, noknok_signed 1.1.0, noknok_install 1.7.1 - 2027-01-02
 
 - DEV-59 - **a brain with the noknok image installs only what noknok signed** (ADR-018). Until now the check was off everywhere. It is part of the
   software now: an update never changes `settings.toml`, so a switch there would not have reached brains that are already in use. The old line

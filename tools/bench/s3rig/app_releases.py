@@ -10,8 +10,8 @@
 #
 # IMAGES = folder with good.bin (9.0.1), hang.bin (9.0.2), crash.bin (9.0.3), as for s3_update.py
 # KEY    = a TEST key: python tools/signing/nk_sign.py testkey <folder outside every repository>
-# The brain needs in settings.toml:  NOKNOK_BENCH_RELEASES = "<the address>"  and, to check signatures too,
-# NOKNOK_TEST_KEY = "<public key>" + NOKNOK_REQUIRE_SIGNED = 1. The app: "noknok TEST" built with
+# The brain needs in settings.toml:  NOKNOK_BENCH_RELEASES = "<the address>"  and NOKNOK_TEST_KEY = "<public key>"
+# (images before code.py 0.140 check the signature only with NOKNOK_REQUIRE_SIGNED = 1). The app: "noknok TEST" built with
 #   gh workflow run test-apk.yml -R buildwithnoknok/poc-private -f release_key=<public key> -f releases_url=<the address>
 import argparse
 import functools
