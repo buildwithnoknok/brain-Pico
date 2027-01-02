@@ -4,6 +4,17 @@ Newest first. One entry per version bump, written in the same commit as the bump
 `## <version> - <date>` then `- DEV-xx - what changed and why. Breaking: yes/no.`
 Convention: Confluence "Development Conventions" (SD space, page 120160257).
 
+## code.py 0.143, noknok_secret 1.1.0 - 2027-01-02
+
+- DEV-507 - **the label with the setup code stays valid after the `-wipe` file and after a power cut** (Pico 2 W). The brain kept the code in
+  `settings.toml` and in the Store. The `-wipe` file erases both, and a power cut during a save can empty the Store: then the setup hotspot
+  was open. Now a third copy has a flash sector of its own, the last 4 KB of slot B (`0x3A1000`). No image that was ever published writes
+  there. Every cold start repairs missing copies before a hotspot can open, so brains in use get theirs at the first start after the update.
+  `NOKNOK_SETUP_CODE = ""` removes all copies. The sector is reached through the small module `noknok_keep` in our board folder; no change
+  to CircuitPython itself. **A brain image may have 1852 KB at most** (was 1856 KB; build, image tools and `dualbank.flash`). The label station writes and checks
+  the third copy and refuses any image that touches it. ESP32-S3: unchanged. New tests `tools/test_dev507_keep.py` (a cut at
+  every flash step) and `tools/bench/bench_dev507_keep.py`. Breaking: no.
+
 ## code.py 0.142, noknok_update 1.3.1, noknok_orders 1.2.1 - 2027-01-02
 
 - DEV-59 - **the update from noknok 2.0.0 gets through in one go.** Software before 0.140 does not ask for signatures and saves the release

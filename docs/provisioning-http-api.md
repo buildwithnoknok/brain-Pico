@@ -401,8 +401,9 @@ can use the controls.
 
 **Setup code.** A brain with `NOKNOK_SETUP_CODE` in `settings.toml` (8 to 63 letters or digits; label codes have 10)
 opens its setup hotspot with WPA2 and that code as password, and uses the same code for setup over Bluetooth. The copy in
-the Store keeps the hotspot closed if `settings.toml` is lost, and survives a factory reset. No code = open hotspot, as
-before. `hello.setup.protected` is `true` / `false`; a missing key means an older brain with an open hotspot. The code is
+the Store keeps the hotspot closed if `settings.toml` is lost, and survives a factory reset. On a Pico 2 W with the two-slot image a
+third copy in its own flash sector also survives the `-wipe` file and an emptied Store (code.py 0.143, DEV-507). Missing copies are written again at
+every cold start; `NOKNOK_SETUP_CODE = ""` removes them all. No code = open hotspot, as before. `hello.setup.protected` is `true` / `false`; a missing key means an older brain with an open hotspot. The code is
 never in a reply and is masked in the console log.
 
 **Module search.** The brain searches its modules as soon as setup mode is up and keeps answering meanwhile.

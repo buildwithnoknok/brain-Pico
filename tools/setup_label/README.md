@@ -40,11 +40,18 @@ code in the noknok app. A check "is a wrong code refused?" counts only on a phon
 Use `--picture`, print the picture and delete the file. Or choose a code yourself: 8 to 63 letters or digits in `settings.toml`,
 `NOKNOK_SETUP_CODE = "..."`. **Without a code the setup hotspot is open**, and your WiFi password crosses it unprotected during setup.
 
-## Never use the `-wipe` image on a labelled device
+## What keeps the label valid
 
-It erases the code: the hotspot is open again and the label is worth nothing. Updates in the app and the normal image
-(`noknok-brain-recovery.uf2`) keep the code. The station refuses every image that would touch the place where the brain keeps it,
-whatever the file is called. A file you drag onto the Pico by hand is not checked by anybody.
+| On the device | The label |
+|---|---|
+| update in the app, factory reset in the app or with a button, normal image (`noknok-brain-recovery.uf2`) | stays valid |
+| `-wipe` image, brain software **0.143 or later** on the device before **and** in the file | stays valid: the code has a place of its own that the file does not touch |
+| `-wipe` image, an older version in one of the two places | **the hotspot is open.** Older software before: the code is gone, make a new one with the station. Only the file older: the code is back after the next update |
+| `NOKNOK_SETUP_CODE = ""` in `settings.toml` | the code is removed on purpose, for good |
+| `flash_nuke.uf2`, or any tool that erases the whole chip | the code is gone |
+
+To give a device away, use its own factory reset (app or button), not a file. The station refuses every image that would touch the places
+where the brain keeps the code, and every `-wipe` image, whatever the file is called. A file you drag onto the Pico by hand is not checked by anybody.
 
 ## Where the code is
 

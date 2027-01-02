@@ -117,7 +117,7 @@ Every brain release is a GitHub Release on this repo, tag `brain-<code.py versio
 | File | What it does |
 |---|---|
 | `noknok-brain-<version>-cp<cp-version>.uf2` | **Recovery.** Replaces CircuitPython and every file; keeps the brain's saved settings and WiFi copy (Store). |
-| `noknok-brain-<version>-cp<cp-version>-wipe.uf2` | **Factory state.** The same, and erases the Store: the brain starts the `noknok-setup-xxxx` hotspot. Use for a new Pico, or a unit going to another person. |
+| `noknok-brain-<version>-cp<cp-version>-wipe.uf2` | **Factory state.** The same, and erases the Store: the brain starts the `noknok-setup-xxxx` hotspot. Use for a new Pico, or a unit going to another person. The setup code on the label stays valid (image 0.143 or later; an older one leaves the hotspot open). |
 | `noknok-brain-recovery.uf2`, `noknok-brain-wipe.uf2` | The same two files under a fixed name, so the newest is always at `https://github.com/buildwithnoknok/brain-Pico/releases/latest/download/noknok-brain-recovery.uf2` (and `.../noknok-brain-wipe.uf2`). |
 | `*.uf2.sha256` | The SHA-256 checksum of each `.uf2`. |
 | `*.json` | The build manifest: brain-Pico commit, inputs, every file in the image with its sha256. |
@@ -394,8 +394,9 @@ unless it confirms itself the next restart is the old one again.
 |---|---|---|---|
 | `0x000000` (4 KB) | partition table | written | written |
 | `0x001000` (4 KB) | "freshly installed" mark for the first start | written | written |
-| `0x002000` (1856 KB) | slot A | first 4 KB blanked | first 4 KB blanked |
-| `0x1D2000` (1856 KB) | slot B | the image | the image |
+| `0x002000` (1856 KB, used up to 1852 KB) | slot A | first 4 KB blanked | first 4 KB blanked |
+| `0x1D2000` (1852 KB) | slot B | the image | the image |
+| `0x3A1000` (4 KB) | the setup code of the label (DEV-507) | **not touched** | **not touched** |
 | `0x3A2000` (4 KB) | nvm = the noknok **Store** | not touched | blanked |
 | `0x3A3000` (372 KB) | the drive: product, module firmware cache | new, only `settings.toml` | new |
 
@@ -405,11 +406,15 @@ unless it confirms itself the next restart is the old one again.
 - **After this image, a plain CircuitPython `.uf2` or one of the older noknok images does not install by dragging:** the
   boot ROM finds no place for it in the partition table. To go back, drag `flash_nuke.uf2` first (erases WiFi and settings too), or restore
   a full backup (`tools/bench/pico_flash_backup.py`).
+- **The setup code has its own sector** (since 0.143), so a label stays valid after `-wipe`. The brain reaches it through `noknok_keep`
+  (`tools/cpbuild/boards/noknok_pico2w/keep.c`). In the partition table it still belongs to slot B, because brains in use keep the table they have.
+  Therefore **an image may have 1852 KB at most**, in both slots; never raise that number. Erased only by `NOKNOK_SETUP_CODE = ""`, `flash_nuke.uf2` or a full
+  chip erase. The `-wipe` file of 0.134 or older leaves the sector alone too, but that software does not read it: the hotspot is open until the next update.
 - **Write areas:** the software writes at real flash addresses, whichever slot it runs from. `dualbank.flash` refuses anything
   outside the spare slot and reads every page back; Store and drive writes refuse anything in front of `0x3A2000`.
 - The board reports itself to the app as `raspberry_pi_pico2_w`, like before.
 
-Image size at code.py 0.129: **1,248,760 bytes, 651,784 bytes of the slot free** (the build fails below 100 KB). At 0.126 it was 1,797,284 bytes
+Image size at code.py 0.129: **1,248,760 bytes, 647,688 bytes of the 1852 KB free** (the build fails below 100 KB). At 0.126 it was 1,797,284 bytes
 with 103,260 free; DEV-470 took out what no noknok brain uses (`NOKNOK_OFF` in `tools/cpbuild/boards/noknok_pico2w/mpconfigboard.mk`, and the
 `adafruit_ble` library in `freeze_set.py`). The brain's own data in RAM went from 85,100 to 71,240 bytes, so Python has about 13 KB more.
 Keep the 100 KB: CircuitPython alone grew by about 69,000 bytes within version 10, and the slot size of a sold brain never changes.
