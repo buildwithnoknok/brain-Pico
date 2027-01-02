@@ -10,7 +10,7 @@
 #   noknok-brain-pico2w-<v>-app.bin    one slot = what an update installs (dualbank.flash)
 #   noknok-brain-pico2w-<v>.uf2        recovery: BOOTSEL + drag. Partition table, slot B, new drive; the
 #                                      Store (WiFi, settings) stays, also from a brain with one copy
-#   noknok-brain-pico2w-<v>-wipe.uf2   the same with an empty Store
+#   noknok-brain-pico2w-<v>-wipe.uf2   the same with an empty Store. The setup code of the label stays (DEV-507)
 #   release-entry.json, <name>.json (manifest), SHA256SUMS
 #
 # The image goes into slot B because an old brain has its Store inside today's slot A
@@ -27,7 +27,9 @@ sys.path.insert(0, HERE)
 import build_brain_uf2 as pico                # noqa: E402
 
 SECTOR = 4096
-SLOT_SIZE = 1856 * 1024
+SLOT_SIZE = 1856 * 1024                       # in the partition table; brains in use keep theirs
+IMAGE_MAX = 1852 * 1024                       # what an image may use: KEEP is the last sector of slot B
+KEEP = 0x3A1000                               # the setup code (DEV-507). No file may write here
 FRESH, SLOT_A, SLOT_B = 0x001000, 0x002000, 0x1D2000
 NVM, DRIVE, OLD_NVM = 0x3A2000, 0x3A3000, 0x180000
 FRESH_MARK = b"NKFRESH1"
@@ -95,7 +97,7 @@ def slot_images(fw, version):
     item, rom = image_def(img)
     if rom != rom_version(version):
         raise SystemExit("version for the boot ROM is %s, expected %s" % (rom, rom_version(version)))
-    if len(img) + 32 > SLOT_SIZE - MIN_FREE:
+    if len(img) + 32 > IMAGE_MAX - MIN_FREE:
         raise SystemExit("less than 100 KB free in the slot")
     struct.pack_into("<I", img, at + 8, len(img))
     flags = struct.unpack_from("<H", img, item + 2)[0]
@@ -107,7 +109,8 @@ def slot_images(fw, version):
 
 
 def recovery(image, drive, wipe):
-    """UF2 of the whole flash, except: slot A after its first sector, and the Store (without `wipe`)."""
+    """UF2 of the whole flash, except: slot A after its first sector, the setup code
+    (KEEP), and the Store (without `wipe`)."""
     blank = b"\xFF" * SECTOR
     pad = lambda b: b + b"\xFF" * (-len(b) % 256)
     parts = [(0, pad(partition_table())), (FRESH, pad(FRESH_MARK)), (SLOT_A, blank)]
@@ -117,6 +120,8 @@ def recovery(image, drive, wipe):
     if wipe:
         parts.append((NVM, blank))
     parts.append((DRIVE, drive))
+    if any(off < KEEP + SECTOR and off + len(data) > KEEP for off, data in parts):
+        raise SystemExit("the file would write over the setup code (0x%X)" % KEEP)
     blocks = []
     for off, data in parts:
         blocks += pico.data_blocks(pico.XIP_BASE + off, data, ABSOLUTE)
@@ -151,8 +156,9 @@ def build(fw_path, out_dir, version=None):
     files[name + ".json"] = (json.dumps({
         "image": name, "code_version": version, "brain_pico_commit": pico.git("rev-parse", "HEAD"),
         "built_from_commit_time": epoch, "circuitpython": "11.0.0 + tools/cpbuild/patches",
-        "slot_bytes": len(update), "slot_free": SLOT_SIZE - len(update),
+        "slot_bytes": len(update), "slot_free": IMAGE_MAX - len(update),
         "layout": {"slot_a": hex(SLOT_A), "slot_b": hex(SLOT_B), "slot_size": SLOT_SIZE,
+                   "image_max": IMAGE_MAX, "setup_code": hex(KEEP),
                    "store": hex(NVM), "drive": hex(DRIVE)},
         "sha256": {n: pico.sha256(d) for n, d in files.items()}}, indent=2) + "\n").encode()
     os.makedirs(out_dir, exist_ok=True)
@@ -160,7 +166,7 @@ def build(fw_path, out_dir, version=None):
         open(os.path.join(out_dir, n), "wb").write(d)
     open(os.path.join(out_dir, "SHA256SUMS"), "w", newline="\n").write(
         "".join("%s  %s\n" % (pico.sha256(d), n) for n, d in sorted(files.items())))
-    print("%s: slot image %d bytes, %d free" % (name, len(update), SLOT_SIZE - len(update)))
+    print("%s: slot image %d bytes, %d free" % (name, len(update), IMAGE_MAX - len(update)))
     return files
 
 

@@ -1,1 +1,1 @@
-firmware_size = 1856k;
+firmware_size = 1852k;

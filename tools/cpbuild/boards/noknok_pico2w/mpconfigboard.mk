@@ -45,8 +45,10 @@ NOKNOK_OFF = WEB_WORKFLOW BLEIO_HCI PICODVI PICODVI_AUDIOOUT PICOGAME _EVE RGBMA
 $(foreach m,$(NOKNOK_OFF),$(eval override CIRCUITPY_$(m) = 0))
 
 # The flash layout below is also in tools/image/build_brain_pico_slots.py; its test compares the two.
-# One slot (link.ld has the same number).
-CFLAGS += -DCIRCUITPY_FIRMWARE_SIZE='(1856 * 1024)'
+# The largest image (link.ld has the same number), also the limit of dualbank.flash. A slot has 1856 KB: the last 4 KB
+# of slot B, 0x3A1000, belong to the setup code (keep.c, DEV-507). Never raise this number.
+CFLAGS += -DCIRCUITPY_FIRMWARE_SIZE='(1852 * 1024)'
+SRC_C += boards/$(BOARD)/keep.c
 # The Store (nvm), behind both slots; the drive follows it.
 CFLAGS += -DCIRCUITPY_INTERNAL_NVM_OFFSET=0x3A2000
 CIRCUITPY_DUALBANK = 1

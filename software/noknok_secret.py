@@ -18,12 +18,15 @@ Cipher: the text XOR a SHA-256 counter stream, with a check value over it. Only 
 
 Setup code: password of the setup hotspot and code of the setup Bluetooth. settings.toml
 NOKNOK_SETUP_CODE, with a copy in the Store: if settings.toml is lost, the hotspot must not open up.
+Third copy (DEV-507, Pico 2 W image only): a flash sector of its own, module noknok_keep. It survives the -wipe
+file and a power cut that empties the Store, so the code on the label stays valid. Form, at most 256 bytes:
+"NKC1", length, code, 8 bytes SHA-256 over all before. Anything else there counts as "no code".
 """
 
 import hashlib
 import os
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 CODE_KEY = "setup_code"          # Store key. Not in noknok._RESET_KEYS: a factory reset keeps it
 
@@ -98,20 +101,77 @@ def code_ok(code):
     return 8 <= len(code) <= 63 and all(32 < ord(c) < 127 for c in code)
 
 
+KEEP_MAGIC = b"NKC1"
+
+
+def _keep():
+    try:
+        import noknok_keep
+        return noknok_keep
+    except ImportError:                  # other boards, older images: no such place
+        return None
+
+
+def _keep_record(code):
+    head = KEEP_MAGIC + bytes([len(code)]) + code.encode()
+    return head + _sha(b"noknok-code-v1", head)[:8]
+
+
+def kept_code():
+    """The code in its own flash sector, or None."""
+    keep = _keep()
+    if keep is None:
+        return None
+    raw = bytes(keep.read())
+    try:
+        code = raw[5:5 + raw[4]].decode()
+    except UnicodeError:
+        return None
+    return code if code_ok(code) and raw.startswith(_keep_record(code)) else None
+
+
+def keep_code(code):
+    """Bring that sector in line: `code`, or None = erase it. Writes only when something changes. Never
+    raises: a start must not fail here. False = the flash refused it (tried again at the next start)."""
+    keep = _keep()
+    if keep is None:
+        return True
+    try:
+        if code is None:
+            if any(b != 0xFF for b in keep.read()):
+                keep.write(b"")
+        elif code_ok(code) and kept_code() != code:
+            keep.write(_keep_record(code))
+        return True
+    except OSError:
+        return False
+
+
 def setup_code(env, store, event):
     """This brain's setup code, or None (then the hotspot is open, as before DEV-398).
-    `NOKNOK_SETUP_CODE = ""` removes a stored code; a missing line does not."""
+    `NOKNOK_SETUP_CODE = ""` removes a stored code; a missing line does not.
+    Order of the copies: settings.toml, Store, own sector. Each call repairs what is missing. Written one after
+    the other, Store first: a power cut can destroy the one being written, never both."""
     kept = store.get(CODE_KEY)
     code = env("NOKNOK_SETUP_CODE")
     if code is not None:
         code = str(code).strip()
         if not code:
+            keep_code(None)              # first: a cut after the Store alone would bring the code back
             if kept:
                 store.delete(CODE_KEY)
             return None
         if code_ok(code):
             if code != kept:
                 store.set(CODE_KEY, code)
+            keep_code(code)
             return code
         event("[CFG] NOKNOK_SETUP_CODE ignored: it needs 8 to 63 letters or digits")
-    return kept or None
+    if kept:
+        keep_code(kept)
+        return kept
+    kept = kept_code()
+    if kept:
+        store.set(CODE_KEY, kept)
+        event("[CFG] the saved setup code was lost - restored from its own place")
+    return kept

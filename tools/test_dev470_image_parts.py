@@ -82,7 +82,7 @@ for path in sys.argv[1:]:
     def without(names):
         return [m for m in names if not have & {m.strip("_") + "_module", "mp_module_" + m, *ALIAS.get(m, ())}]
     s3_ = not without(["_bleio"])
-    missing = without(NEEDED + (BLE if s3_ else KEPT))
+    missing = without(NEEDED + (BLE if s3_ else KEPT + ["noknok_keep"]))        # DEV-507: the setup code's own sector
     check("%s: every promised module and all the brain needs are in the image" % ("ESP32-S3" if s3_ else "Pico"), not missing, missing)
     there = sorted(set(GONE) - set(BLE if s3_ else ()) - set(without(GONE)))
     check("...and none of the modules on no noknok brain", not there, there)

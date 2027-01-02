@@ -32,6 +32,11 @@ for i in range(0, 4096, 1024):
     print("@n%d" % i, b[i:i + 1024].hex())
 with open("/settings.toml", "rb") as f:
     print("@toml", f.read().hex())
+try:
+    import noknok_keep
+    print("@keep", noknok_keep.read().hex())
+except ImportError:
+    pass
 import noknok as nk
 for p in nk.Conductor._RESET_FILES:
     try:
@@ -51,6 +56,11 @@ BACK = '''
 import microcontroller, noknok as nk
 microcontroller.nvm[0:4096] = bytes.fromhex(%r)
 nk.write_atomic("/settings.toml", bytes.fromhex(%r))
+try:                                      # DEV-507: without this the next start brings the TEST code back
+    import noknok_keep
+    noknok_keep.write(bytes.fromhex(%r))
+except ImportError:
+    pass
 with open("/settings.toml", "rb") as f:
     print("@back", int(bytes(microcontroller.nvm[0:4096]).hex() == %r and f.read().hex() == %r))
 '''
@@ -65,7 +75,7 @@ def result(ok, text):
 def run(port, keep):
     usb = S.Usb(port)
     a = usb.run(SAVE)
-    data = {"nvm": "".join(a["n%d" % i] for i in range(0, 4096, 1024)), "toml": a["toml"],
+    data = {"keep": a.get("keep", ""), "nvm": "".join(a["n%d" % i] for i in range(0, 4096, 1024)), "toml": a["toml"],
             "files": {k[1:]: v for k, v in a.items() if k.startswith("f")}}
     print("  saved files: %s" % ", ".join(sorted(data["files"])), flush=True)
     if len(data["nvm"]) != 8192 or not data["toml"]:
@@ -102,7 +112,7 @@ def restore(port, keep):
         d = json.load(f)
     usb = S.Usb(port)
     ok = all(usb.run(FILE % (v, p, p)).get("file") == "1" for p, v in d.get("files", {}).items())
-    ok = ok and usb.run(BACK % (d["nvm"], d["toml"], d["nvm"], d["toml"])).get("back") == "1"
+    ok = ok and usb.run(BACK % (d["nvm"], d["toml"], d.get("keep", ""), d["nvm"], d["toml"])).get("back") == "1"
     usb.run(S.RESTART, answer=False)
     if ok:
         os.remove(keep)

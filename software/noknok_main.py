@@ -1,6 +1,8 @@
 # noknok_main.py — noknok Pico W provisioning + launcher (the body of code.py)
 # Version: 0.78 (code.py is a stub; this file ships precompiled as noknok_main.mpy — DEV-283)
 #
+# v0.143 (Sam): DEV-507 - Pico 2 W: the setup code has a third copy in a flash sector of its own (noknok_secret 1.1.0). It survives
+#   the -wipe file and a lost Store; every cold start completes the copies before a hotspot can open.
 # v0.142 (Sue): DEV-59 - an update that starts on software without the signature check (before 0.140) gets through: the saved release
 #   record has no signature, so the new software downloads it once more (noknok_update 1.3.1).
 # v0.141 (Sue): DEV-505 - a module that cannot be updated no longer keeps the brain on its old software (noknok_update 1.3.0). The release
@@ -786,7 +788,7 @@ import adafruit_requests
 import adafruit_connection_manager
 from adafruit_httpserver import Server, Request, Response, POST
 
-CODE_VERSION = "0.142"
+CODE_VERSION = "0.143"
 _vm_start = time.monotonic()    # DEV-418: runs on over a soft reload, starts at 0 after a hard reset
 
 LOG_FILE    = nk.DATA_DIR + "/log.txt"        # bench only (marker), see below
@@ -5879,6 +5881,7 @@ def _main():
     # compile (precompiled .mpy / frozen modules, DEV-38) — then drop this.
     if _is_fresh_start():                # DEV-457: the start markers below are in the Store's flash sector
         _pair_back()                     # not after a reload: the TLS block comes before the Store (DEV-331)
+        _setup_code()                    # DEV-507: its copies are complete before any hotspot, also without one
     _rewifi_boot(_is_fresh_start())      # DEV-418: plugged in? Before the reload below
     if _is_fresh_start():
         # DEV-303 / DEV-212: our own hard reset keeps the strikes

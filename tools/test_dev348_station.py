@@ -46,7 +46,8 @@ def uf2(addresses, family=S.RP2350):
 
 GOOD = uf2([0x10000000, 0x10002000, 0x101D2000, 0x103A3000])
 WIPES = {"two-slot": uf2([0x10000000, 0x103A2000, 0x103A3000]), "old layout": uf2([0x10000000, 0x10180F00]),
-         "last bytes": uf2([0x103A1F80])}
+         "last bytes": uf2([0x103A1F80]),
+         "the code's own sector": uf2([0x10000000, 0x103A1000])}
 
 
 class Brain:
@@ -64,6 +65,7 @@ class Brain:
         self.uid, self.image, self.state = uid, None if blank else "0.1", "confirmed"
         self.serial, self.flashed, self.ran, self.extra = None, [], [], 0
         self.break_write = self.break_match = False
+        self.sector = ...               # DEV-507: what the own sector holds; ... = software without one
 
     def consoles(self):
         return [("COM%d" % n, "SN%d" % n) for n in range(int(self.mode == "console") + self.extra)]
@@ -74,7 +76,7 @@ class Brain:
     def copy(self, drive, data):
         self.flashed.append(data)
         for at in range(0, len(data), 512):         # what the flash would do
-            if 0x103A2000 <= struct.unpack_from("<I", data, at + 12)[0] < 0x103A3000:
+            if 0x103A1000 <= struct.unpack_from("<I", data, at + 12)[0] < 0x103A3000:
                 self.store = {}
         self.toml, self.image, self.mode = "NOKNOK_USB_DRIVE = 0\n", "9.9", "console"
 
@@ -126,6 +128,11 @@ class Brain:
                 "noknok_secret": types.SimpleNamespace(CODE_KEY="setup_code"),
                 "noknok_rpc": types.SimpleNamespace(device_name=lambda: "noknok-" + brain.uid),
                 "noknok_image": types.SimpleNamespace(VERSION=brain.image)}
+        if self.sector is not ...:
+            sec = mods["noknok_secret"]
+            sec.kept_code = lambda: brain.sector
+            sec.keep_code = lambda c: brain.break_write or setattr(brain, "sector", c)
+            mods["noknok_keep"] = types.SimpleNamespace()
         out = io.StringIO()
         was = {k: sys.modules.get(k) for k in mods}
         sys.modules.update(mods)
@@ -251,6 +258,18 @@ for how in ({"blank": True}, {}, {"button": True}):
           and len(c) == 10 and set(c) <= set(S.ALPHABET) and 'NOKNOK_SETUP_CODE = "%s"' % c in b.toml
           and "NOKNOK_USB_DRIVE = 0" in b.toml and c not in seen)
 check("every brain gets another code", len(codes) == 3)
+for code, answers in ((None, ["yes"]), (OWN, ["yes"]), (OWN, ["no", "a324", "yes"])):       # DEV-507
+    b = Brain(code)
+    b.sector = code and "OLDER23456"
+    r, labels, seen = go(b, answers)
+    check("own sector: follows the code %s" % answers, r[1] in ("kept", "new label") and b.sector == b.store["setup_code"]
+          and (b.sector == OWN) == (r[1] == "kept"))
+b = Brain()
+b.sector = None
+keep_bad = Brain.run
+b.run = lambda p, answer=True: (keep_bad(b, p, answer), setattr(b, "sector", None))[0]       # the sector does not hold it
+r, labels, seen = go(b, [])
+check("own sector empty after the write: no label", "does not use the new code" in r and not labels)
 b = Brain(wifi=True)
 r, labels, seen = go(b, [""])
 check("a used brain without a code: only after its name", r.startswith("STOP") and "wifi" in b.store and not labels)

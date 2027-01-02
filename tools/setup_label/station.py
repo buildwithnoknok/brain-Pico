@@ -46,7 +46,7 @@ PUBLISHED = os.path.join(HERE, "..", "image", "published.json")
 NORMAL = "noknok-brain-recovery.uf2"              # the normal image: keeps the Store
 USB_ID = (0x239A, 0x8162)                         # CircuitPython on a Pico 2 W
 RP2350 = 0xE48BFF57                               # UF2 family "absolute", what our images use
-STORE_AREAS = ((0x103A2000, 0x103A3000),          # the Store of a two-slot image
+STORE_AREAS = ((0x103A1000, 0x103A3000),          # two-slot image: the code's own sector (DEV-507) and the Store
                (0x10180000, 0x10181000))          # the Store of the older one-copy image
 
 
@@ -65,7 +65,7 @@ def check_image(data):
             raise Stop("This is not an image for the Pico 2 W.")
         for lo, hi in STORE_AREAS:
             if addr < hi and addr + size > lo:
-                raise Stop("REFUSED: this is a -wipe image. It would erase the setup code of a brain that "
+                raise Stop("REFUSED: this is a -wipe image. It can erase the setup code of a brain that "
                            "already has a label. Use the normal image.")
 
 
@@ -141,8 +141,8 @@ print("@code", code)
 print("@used", used)
 '''
 
-# CODE None = the code the brain already has. It is written to both places: an image replaces
-# settings.toml, and the Store alone can be lost in a power cut.
+# CODE None = the code the brain already has. It is written to every place: an image replaces
+# settings.toml, the Store alone can be lost in a power cut, and only the own sector survives a -wipe file.
 WRITE = '''
 import microcontroller, noknok as nk, noknok_secret as sec
 KEY = "NOKNOK_SETUP_CODE"
@@ -163,6 +163,8 @@ if new != old:
     nk.write_atomic("/settings.toml", new)
 if nk.store().get(sec.CODE_KEY) != code:
     nk.store().set(sec.CODE_KEY, code)
+if code and hasattr(sec, "keep_code"):         # DEV-507: the sector that survives a -wipe file
+    sec.keep_code(code)
 print("@wrote", int(bool(code)))
 '''
 
@@ -170,7 +172,13 @@ MATCH = '''
 import noknok as nk, noknok_secret as sec
 code = %(code)r
 e, k = nk.env("NOKNOK_SETUP_CODE"), nk.store().get(sec.CODE_KEY)
-print("@match", int(bool(k) and e == k and (code is None or k == code)))
+s = k                                          # the own sector; older software and other boards have none
+try:
+    import noknok_keep
+    s = sec.kept_code()
+except ImportError:
+    pass
+print("@match", int(bool(k) and e == k == s and (code is None or k == code)))
 '''
 
 TO_LOADER = "import microcontroller as m\nm.on_next_reset(m.RunMode.UF2)\nm.reset()\n"

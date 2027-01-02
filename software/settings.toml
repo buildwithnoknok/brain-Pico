@@ -57,8 +57,8 @@ NOKNOK_SWITCH_RESETS = 0
 # ── Setup code (DEV-398) ──────────────────────────────────────────────────
 # Password of the setup hotspot, and the code for setup over Bluetooth: 8 to 63
 # letters or digits. The app asks for it. Without this line the setup hotspot is
-# open. The brain keeps a copy, a factory reset does not delete it;
-# NOKNOK_SETUP_CODE = "" removes it.
+# open. The brain keeps copies: a factory reset does not delete them, on a
+# Pico 2 W not even the -wipe file. NOKNOK_SETUP_CODE = "" removes them.
 # NOKNOK_SETUP_CODE = "..."
 
 # ── CIRCUITPY drive visibility (DEV-18) ──────────────────────────────────────

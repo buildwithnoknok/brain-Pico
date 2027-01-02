@@ -78,8 +78,13 @@ ok(b.FRESH_MARK.decode() in c, "fresh mark")
 nk = open(os.path.join(pico.SW, "noknok.py"), encoding="utf-8").read()
 ok('STORE_MAGIC      = b"NKS1"' in nk and "STORE_NVM_OFFSET = 64" in nk
    and '"NKS1"' in c and "STORE_AT (64)" in c, "Store magic in board.c = noknok.py")
-ok("(%d * 1024)" % (b.SLOT_SIZE // 1024) in mk
-   and "%dk;" % (b.SLOT_SIZE // 1024) in open(os.path.join(board, "link.ld")).read(), "slot size")
+k = open(os.path.join(board, "keep.c")).read()
+sh = open(os.path.join(HERE, "cpbuild", "build_pico.sh")).read()
+ok(b.KEEP == b.SLOT_B + b.IMAGE_MAX == b.NVM - 4096 and "#define KEEP_OFFSET (0x%X)" % b.KEEP in k
+   and "boards/$(BOARD)/keep.c" in mk, "setup code: last sector of slot B (DEV-507)")
+ok("SLOT=$((%d * 1024))" % (b.IMAGE_MAX // 1024) in sh, "image limit in build_pico.sh")
+ok("(%d * 1024)" % (b.IMAGE_MAX // 1024) in mk
+   and "%dk;" % (b.IMAGE_MAX // 1024) in open(os.path.join(board, "link.ld")).read(), "image limit")
 
 # slot images
 update, first = b.slot_images(fw, version)
@@ -102,6 +107,14 @@ for bad in ("9.9.9", "0.1"):
         ok(False, "wrong version accepted")
     except SystemExit:
         ok(True, "")
+for size, good in ((b.IMAGE_MAX - b.MIN_FREE - 32, True), (b.IMAGE_MAX - b.MIN_FREE - 28, False)):
+    big = fake(version)
+    big += b"\x55" * (size - len(big))
+    try:
+        b.slot_images(big, version)
+        ok(good, "an image that is too large was accepted")
+    except SystemExit:
+        ok(not good, "an image of the largest size was refused")
 ok(b.rom_version("0.99.1") > b.rom_version("0.99") and b.rom_version("1.0") > b.rom_version("0.200.9"), "order")
 
 # recovery files, on an old one-copy brain and on a two-slot brain
@@ -118,9 +131,17 @@ for name, before, at in (("old brain", old, b.OLD_NVM), ("two-slot brain", two, 
     ok(f[b.SLOT_B:b.SLOT_B + len(first)] == first, name + ": slot B")
     ok(f[b.FRESH:b.FRESH + 8] == b.FRESH_MARK and f[:len(b.partition_table())] == b.partition_table(), name)
     ok(f[b.DRIVE:b.DRIVE + len(drive)] == drive, name + ": drive")
+    ok(b.KEEP // 4096 not in _e, name + ": setup code not touched")
     f, _e = flash_after(b.recovery(first, drive, True), before)
+    ok(b.KEEP // 4096 not in _e and f[b.KEEP:b.KEEP + 4096] == before[b.KEEP:b.KEEP + 4096], name + ": wipe keeps the setup code")
     ok(store[64:1068] not in f, name + ": wipe leaves no Store")
     ok(f[b.NVM:b.NVM + 4096] == f[b.OLD_NVM:b.OLD_NVM + 4096] == b"\xFF" * 4096, name + ": wipe")
+
+try:
+    b.recovery(first + bytes(b.IMAGE_MAX - len(first) + 1), drive, False)
+    ok(False, "a file over the setup code was made")
+except SystemExit:
+    ok(True, "")
 
 # what gets frozen
 with tempfile.TemporaryDirectory() as t:

@@ -8,7 +8,7 @@
 # firmware.elf, version.txt, SHA256SUMS. tools/image/build_brain_pico_slots.py makes the files to install.
 set -euo pipefail
 TAG=11.0.0; COMMIT=490c2d0460ba38a6e25a71f16db35cf96d3fe7e5
-BOARD=noknok_pico2w; SLOT=$((1856 * 1024)); FREE=$((100 * 1024))
+BOARD=noknok_pico2w; SLOT=$((1852 * 1024)); FREE=$((100 * 1024))
 GCC_URL='https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel1/arm-gnu-toolchain-15.3.rel1-x86_64-arm-none-eabi.tar.xz'
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd); CP=$W/cp
